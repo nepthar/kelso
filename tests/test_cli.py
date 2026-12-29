@@ -1561,10 +1561,25 @@ ROUTES_DEMO_PUBLISHED = [
 ]
 
 
-def test_stop_leaves_routes_published(kelso_env, monkeypatch, stub_provider):
+def test_a_stop_before_a_start_leaves_routes_published(
+  kelso_env, monkeypatch, stub_provider
+):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   lifecycle.stop(app, KelsoCtx(load_config_file(kelso_env.config)))
   assert provider.unregistered == []
+
+
+def test_an_operator_stop_unpublishes_routes_until_the_next_start(
+  kelso_env, monkeypatch, stub_provider
+):
+  provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
+  provider.registered.clear()
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  lifecycle.stop(app, ctx, keep_stopped=True)
+  assert provider.unregistered == ROUTES_DEMO_PUBLISHED
+
+  lifecycle.start(app, KelsoCtx(load_config_file(kelso_env.config)))
+  assert [r[2] for r in provider.registered] == ["photos", "api-photos"]
 
 
 def test_reload_takes_routes_down_then_publishes_them_again(
@@ -2563,3 +2578,40 @@ def test_init_human_yes_is_only_for_the_web_ui(kelso_env, fresh):
   assert result.returncode == 1
   assert "--human-yes answers for the web UI" in result.stderr
   assert not fresh.exists()
+
+
+@pytest.mark.parametrize(
+  "exit_code, running, rest",
+  [(0, False, None), (3, False, "not started"), (3, True, "left running as it was")],
+  ids=["exits 0", "fails", "fails while running"],
+)
+def test_start_runs_the_awaited_unit_first_and_shows_its_output(
+  kelso_env, exit_code, running, rest
+):
+  await_unit = '[run.build]\nimage = "alpine:3"\nstartup_await = true\n'
+  _bundle(kelso_env, "await-app", rest=await_unit + '[run.side]\nimage = "alpine:3"\n')
+  assert kelso_env.run("load", "await-app").returncode == 0
+  if running:
+    kelso_env.set_containers(
+      [{"app_id": "await-app", "run_unit": "main", "id": "c1", "state": "running"}]
+    )
+  kelso_env.docker_state.with_name("fake-await-exit").write_text(str(exit_code))
+
+  started = kelso_env.run("start", "await-app")
+
+  calls = _docker_calls(kelso_env)
+  ups = [c for c in calls if c[:2] == ["compose", "up"]]
+  awaited = ["compose", "up", "--exit-code-from", "build", "--no-log-prefix", "build"]
+  log = (kelso_env.root / "var" / "logs" / _runs(kelso_env)[0]["log"]).read_text()
+  assert "build says hello" in started.stderr
+  assert "build says hello" in log
+  if rest is None:
+    assert started.returncode == 0, started.stderr
+    assert ups == [awaited, ["compose", "up", "-d", "main", "side"]]
+  else:
+    assert started.returncode == 1
+    assert f"build exited with code 3, so the rest of await-app was {rest}" in (
+      started.stderr
+    )
+    assert ups == [awaited]
+    assert (["compose", "stop"] in calls) is not running

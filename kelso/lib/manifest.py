@@ -2,7 +2,7 @@ import posixpath
 import re
 import shlex
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -256,6 +256,7 @@ class RunEntry(BaseModel):
   routes: dict[Identifier, RouteEntry] = Field(default_factory=dict)
   ports: dict[Identifier, PortEntry] = Field(default_factory=dict)
   restart: Literal["yes", "no"] = "yes"
+  startup_await: bool = False
   shell: list[str] = Field(default_factory=lambda: ["/bin/sh", "-c"], min_length=1)
   # Unset, the image's own healthcheck applies.
   healthcheck: str | list[str] | None = Field(default=None, min_length=1)
@@ -326,9 +327,16 @@ class CronEntry(BaseModel):
   args: str = ""
 
 
-SignInLevel = Literal["header", "session"]
+SignInKind = Literal["header", "session"]
 _HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
 HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
+
+
+class SignInCommandsEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  session: Identifier | None = None
+  accounts: Identifier | None = None
 
 
 class SignInCheckEntry(BaseModel):
@@ -339,32 +347,118 @@ class SignInCheckEntry(BaseModel):
   query: list[str] = Field(default_factory=list)
 
 
+def _template_refs(values: Iterable[str]) -> tuple[str, ...]:
+  return tuple(
+    sorted({ref for v in values for ref in EnvTemplate(v).get_identifiers()})
+  )
+
+
 class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   # None still leaves `open_paths`, `login_paths` and `check`.
-  level: SignInLevel | None = None
+  kind: SignInKind | None = None
   user_header: HeaderName | None = None
-  command: Identifier | None = None
+  commands: SignInCommandsEntry | None = None
   # Values may reference secrets.
   headers: dict[HeaderName, str] = Field(default_factory=dict)
-  accounts: list[str] = Field(default_factory=list)
   entry_path: str | None = None
   open_paths: list[str] = Field(default_factory=list)
   login_paths: list[str] = Field(default_factory=list)
   check: SignInCheckEntry | None = None
 
+
+@dataclass(frozen=True)
+class HeaderBrowserSignIn:
+  user_header: str
+  headers: tuple[tuple[str, str], ...] = ()
+  entry_path: str | None = None
+  accounts_command: str | None = None
+
   @property
   def config_refs(self) -> tuple[str, ...]:
-    return tuple(
-      sorted(
-        {
-          ref
-          for value in self.headers.values()
-          for ref in EnvTemplate(value).get_identifiers()
-        }
+    return _template_refs(value for _, value in self.headers)
+
+  @property
+  def header_names(self) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((self.user_header, *(name for name, _ in self.headers))))
+
+
+@dataclass(frozen=True)
+class SessionBrowserSignIn:
+  command: str
+  accounts_command: str | None = None
+
+
+BrowserSignIn = HeaderBrowserSignIn | SessionBrowserSignIn
+
+
+@dataclass(frozen=True)
+class TokenCheck:
+  path: str
+  headers: tuple[str, ...] = ()
+  query: tuple[str, ...] = ()
+
+  def __post_init__(self) -> None:
+    if not self.headers and not self.query:
+      raise ValueError("TokenCheck requires headers or query")
+
+
+@dataclass(frozen=True)
+class ClientAccess:
+  open_paths: tuple[str, ...] = ()
+  login_paths: tuple[str, ...] = ()
+  check: TokenCheck | None = None
+
+  def __post_init__(self) -> None:
+    if not self.open_paths and not self.login_paths and self.check is None:
+      raise ValueError("ClientAccess requires open_paths, login_paths, or check")
+
+
+@dataclass(frozen=True)
+class SignInSpec:
+  browser: BrowserSignIn | None = None
+  client: ClientAccess | None = None
+
+  def __post_init__(self) -> None:
+    if self.browser is None and self.client is None:
+      raise ValueError("SignInSpec requires browser or client")
+    if (
+      isinstance(self.browser, HeaderBrowserSignIn)
+      and self.client is not None
+      and self.client.check is not None
+    ):
+      sent = {name.lower() for name in self.browser.header_names}
+      if clash := [h for h in self.client.check.headers if h.lower() in sent]:
+        raise ValueError(
+          f"TokenCheck headers overlap gateway-sent headers: {', '.join(clash)}"
+        )
+
+
+def sign_in_of(entry: SignInEntry) -> SignInSpec:
+  browser: BrowserSignIn | None = None
+  if entry.kind is not None:
+    accounts_cmd = entry.commands.accounts if entry.commands else None
+    if entry.kind == "header":
+      assert entry.user_header is not None
+      browser = HeaderBrowserSignIn(
+        entry.user_header, tuple(entry.headers.items()), entry.entry_path, accounts_cmd
       )
+    else:
+      assert entry.commands is not None and entry.commands.session is not None
+      browser = SessionBrowserSignIn(entry.commands.session, accounts_cmd)
+  client = (
+    ClientAccess(
+      tuple(entry.open_paths),
+      tuple(entry.login_paths),
+      TokenCheck(entry.check.path, tuple(entry.check.headers), tuple(entry.check.query))
+      if entry.check
+      else None,
     )
+    if entry.open_paths or entry.login_paths or entry.check
+    else None
+  )
+  return SignInSpec(browser, client)
 
 
 class Manifest(BaseModel):
@@ -439,6 +533,25 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   ]
   if len(metrics_ports) > 1:
     errors.append(f"{', '.join(metrics_ports)}: an app has one prometheus port at most")
+
+  awaited = [unit for unit, entry in manifest.run.items() if entry.startup_await]
+  if len(awaited) > 1:
+    errors.append(
+      f"{', '.join(f'[run.{unit}]' for unit in awaited)}: an app awaits one unit "
+      "at most; set startup_await = true on only one"
+    )
+  errors.extend(
+    f"[run.{unit}]: a startup_await unit runs once each start and is never "
+    'restarted; remove restart = "yes"'
+    for unit in awaited
+    if manifest.run[unit].restart == "yes"
+    and "restart" in manifest.run[unit].model_fields_set
+  )
+  if main_run_unit in awaited:
+    errors.append(
+      f"[run.{main_run_unit}]: startup_await is for a unit that runs before the "
+      f"main unit ({main_run_unit}), not the main unit itself"
+    )
 
   errors.extend(_validate_config(manifest))
   errors.extend(_validate_volumes(manifest))
@@ -574,29 +687,36 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
 
 def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
   errors: list[str] = []
-  if sign_in.level is None:
+  cmds = sign_in.commands
+  session_cmd = cmds.session if cmds else None
+  accounts_cmd = cmds.accounts if cmds else None
+  if sign_in.kind is None:
     if not sign_in.open_paths and not sign_in.login_paths and sign_in.check is None:
-      errors.append("needs a level, open_paths, login_paths or check")
+      errors.append("needs a kind, open_paths, login_paths or check")
     errors.extend(
-      f"{name} needs a level"
-      for name in ("user_header", "headers", "entry_path", "command", "accounts")
+      f"{name} needs a kind"
+      for name in ("user_header", "headers", "entry_path", "commands")
       if getattr(sign_in, name)
     )
-  elif sign_in.level == "header":
+  elif sign_in.kind == "header":
     if sign_in.user_header is None:
-      errors.append('level "header" needs user_header')
-    if sign_in.command is not None:
-      errors.append('command is only for level "session"')
+      errors.append('kind "header" needs user_header')
+    if session_cmd is not None:
+      errors.append('commands.session is only for kind "session"')
   else:
-    if sign_in.command is None:
-      errors.append('level "session" needs command, a [commands] entry')
-    elif sign_in.command not in manifest.commands:
-      errors.append(f"command {sign_in.command!r} is not declared in [commands]")
+    if session_cmd is None:
+      errors.append('kind "session" needs commands.session, a [commands] entry')
     errors.extend(
-      f'{name} is only for level "header"'
+      f'{name} is only for kind "header"'
       for name in ("user_header", "headers", "entry_path")
       if getattr(sign_in, name)
     )
+  if sign_in.kind is not None and cmds is not None:
+    if session_cmd is None and accounts_cmd is None:
+      errors.append("commands needs session or accounts")
+    for role, cmd in (("session", session_cmd), ("accounts", accounts_cmd)):
+      if cmd is not None and cmd not in manifest.commands:
+        errors.append(f"commands.{role} {cmd!r} is not declared in [commands]")
   if sign_in.entry_path is not None:
     if (
       not sign_in.entry_path.startswith("/")
@@ -617,7 +737,7 @@ def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
   config = manifest.config.keys() | manifest.adv_config.keys()
   errors.extend(
     f"headers references ${{{ref}}}, which is not declared in [config] or [adv_config]"
-    for ref in sign_in.config_refs
+    for ref in _template_refs(sign_in.headers.values())
     if ref not in config
   )
   return errors

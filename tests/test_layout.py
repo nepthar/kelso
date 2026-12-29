@@ -11,6 +11,7 @@ from kelso.jobs.update import UpdateJob
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load
+from kelso.lib.lifecycle.run import blank_env
 
 BASIC = "net.klso.basic-features"
 
@@ -226,6 +227,71 @@ def test_a_dangling_volume_kind_link_blocks_load(kelso_env):
   assert refused.returncode == 1
   assert f"links to {missing}, which does not exist" in refused.stderr
   assert not missing.exists()
+
+
+LINKED = "linked"
+LINKED_MANIFEST = """\
+[app]
+version = "1"
+network_mode = "open"
+
+[run.main]
+image = "alpine:3"
+"""
+
+
+def _load_linked(kelso_env, link: str, *, dev: bool):
+  bundle = _write_bundle(kelso_env, LINKED, LINKED_MANIFEST)
+  outside = kelso_env.root / "elsewhere"
+  outside.mkdir()
+  (outside / "leak").write_text("host secret")
+  if link == "web/lib":
+    (bundle / "shared").mkdir()
+    (bundle / "shared" / "leak").symlink_to(outside / "leak")
+    (bundle / "web").mkdir()
+    (bundle / "web" / "lib").symlink_to("../shared")
+  else:
+    (bundle / link).parent.mkdir(parents=True, exist_ok=True)
+    (bundle / link).symlink_to(outside / "leak")
+  if dev:
+    kelso_env.config.write_text("dev_mode = true\n" + kelso_env.config.read_text())
+    return kelso_env.run("load", "--dev", str(bundle))
+  return kelso_env.run("load", str(bundle))
+
+
+@pytest.mark.parametrize("link", ["web/leak", "web/lib"])
+def test_a_link_out_of_the_bundle_is_refused(kelso_env, link):
+  refused = _load_linked(kelso_env, link, dev=False)
+  assert refused.returncode == 1
+  assert "outside the bundle. Remove the link, or copy what it" in refused.stderr
+  assert not (kelso_env.run_root / LINKED).exists()
+
+
+# A --dev load copies only the manifest, so links in the bundle leak nothing.
+@pytest.mark.parametrize("link", [".venv/bin/python", "web/leak", "web/lib"])
+def test_a_dev_bundle_may_link_out(kelso_env, link):
+  loaded = _load_linked(kelso_env, link, dev=True)
+  assert loaded.returncode == 0, loaded.stderr
+
+
+@pytest.mark.parametrize(
+  ("text", "blanked"),
+  [
+    ("$HOME", {"HOME"}),
+    ("${HOME}", {"HOME"}),
+    ("${HOME:-x}", {"HOME"}),
+    ("$$HOME", set()),
+    ("$$${HOME}", {"HOME"}),
+    ("$$$HOME", {"HOME"}),
+    ("$$$$HOME", set()),
+    ("a $X and ${Y}", {"X", "Y"}),
+  ],
+)
+def test_compose_variables_are_blanked_but_literal_dollars_are_not(
+  tmp_path, text, blanked
+):
+  (tmp_path / "compose.yml").write_text(f"x: {text}\n")
+  assert blank_env(tmp_path) == dict.fromkeys(blanked, "")
 
 
 def test_app_volumes_are_mounted_read_only(kelso_env):

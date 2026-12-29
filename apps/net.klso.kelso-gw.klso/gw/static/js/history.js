@@ -1,12 +1,23 @@
-const graphs = document.querySelector(".graphs");
-if (graphs) {
-  const since = Number(graphs.dataset.since), until = Number(graphs.dataset.until);
-  function whens(text) {
-    for (const el of graphs.querySelectorAll(".graph-when")) el.textContent = text;
-  }
+// One ruler for every graph on the page: pointing at one marks the same moment
+// on the others.
+const roots = [...document.querySelectorAll("[data-since]")];
+function whens(text) {
+  for (const el of document.querySelectorAll(".graph-when")) el.textContent = text;
+}
+for (const root of roots) {
+  const since = Number(root.dataset.since), until = Number(root.dataset.until);
   window.scrubGraphs(
-    graphs,
-    (at) => whens(new Date((since + at * (until - since)) * 1000).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })),
-    () => whens(""),
+    root,
+    (at) => {
+      for (const other of roots) {
+        other.style.setProperty("--at", at);
+        other.classList.add("pointing");
+      }
+      whens(new Date((since + at * (until - since)) * 1000).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }));
+    },
+    () => {
+      for (const other of roots) other.classList.remove("pointing");
+      whens("");
+    },
   );
 }

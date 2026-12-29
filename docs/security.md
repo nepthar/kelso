@@ -117,36 +117,37 @@ still answered through kelso-gw on that host.
 
 ## Putting an app on the internet
 
-- **kelso-gw has not had a security review.** Forward ports 80 and 443 to it
-  at your own risk. Its README lists
+- **kelso-gw has not had a security review.** Turn on Internet access and
+  forward ports 80 and 443 (or connect a relay/tunnel) at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
-- **A new route is behind the gateway's sign-in.** Its app's auth gateway
-  starts on, so routing an app publishes nothing: until you make a passcode
-  or a grant, no one gets in, from the LAN or the internet. An app routed
-  before this default keeps its auth gateway off.
-- **The gateway serves no app to the internet until you say so.** Each app
-  has an Internet switch on the gateway's Routes page, off at first, also on
-  a gateway that served the app to the internet before this switch existed.
-  Turn it on, and visitors from the internet meet the same gateway sign-in as
-  the LAN, or none if the app's sign-in is off, and a client carrying a token
-  the app vouches for passes as on the LAN. Open and login paths stay the
-  LAN's alone until you also turn on "open and login paths too".
-- **With Internet off, every request passes through the gateway service.**
-  That holds for an app with its sign-in off too, and for any app with login
-  paths. The service sees those requests' headers, cookies included, though
-  it keeps none of them, except, for a client an app vouched for, its address
-  and the first word of its User-Agent, in memory for an hour. If it is down, Traefik refuses the request rather
-  than passing it on, so such an app is unreachable, from the LAN as well.
-- **The gateway decides the LAN from the connection.** A private address with
-  no front proxy's headers is the LAN; [the sign-in
+- **A new route is open at home and closed to the internet.** A route that is
+  not marked `admin` starts with one grant: Anyone, Local, Normal. Normal
+  leaves sign-in to the app, so an app with none is open to everyone on your
+  network until you remove that grant. An `admin` route, or one you add by
+  hand, starts with no grant, and no one gets in.
+- **The gateway serves no app to the internet until you say so.** Internet
+  access starts off on a fresh gateway. Turn it on under Status and add an
+  Internet or Any network grant for each hostname you want to expose; every
+  grant change previews who gains or loses access before you save it. While
+  Internet is off or no route has an Internet grant, direct internet visitors
+  get `403` for every name, the sign-in host included. Anyone with Normal there means every page of that hostname is as
+  safe as the app's own sign-in. App only opens the paths the app declares,
+  and the rest to a client carrying a token the app vouches for.
+- **Every request to an app passes through the gateway service.** It sees the
+  requests' headers, cookies included, though it keeps none of them, except,
+  for a client an app vouched for, its address and the first word of its
+  User-Agent, in memory for an hour. If it is down, the frontend answers `502`
+  rather than passing the request on, from the LAN as well.
+- **The gateway decides the LAN from the connection.** Its frontend decides,
+  and a visitor cannot claim it. A private address with no front proxy's
+  headers is the LAN; [the sign-in
   protocol](sign-in.md#the-lan-and-the-internet) lists the rule. The address
   of the gateway's own Docker network never counts, so a connection Docker's
   userland proxy or a forwarder on the host carries is from the internet. On
   Docker Desktop that is every visitor. One thing it cannot see: a front proxy
-  on your network that sends none of those headers, such as nginx or Caddy
-  adding only `X-Forwarded-For`, makes every visitor look like the LAN,
-  because Traefik replaces that header. None of this has been checked on a
-  live host.
+  on your network that adds none of those headers, such as one passing TCP
+  straight through, makes every visitor look like the LAN. None of this has
+  been checked on a live host.
 - **An app's `open_paths` and `login_paths` skip the gateway's sign-in.** Its
   bundle lists them in `[sign_in.<route>]`, for API clients, `/.well-known/` files and
   the app's own login, and the app's access card shows them before it loads.
@@ -155,14 +156,16 @@ still answered through kelso-gw on that host.
   headers, so the app must check those requests itself, such as by a token in
   `Authorization`. The gateway counts requests to login paths per address and
   refuses past the limit, but cannot tell a wrong password from a right one;
-  visitors behind one address, such as a tunnel's, share its limit. Many
+  visitors behind one address (such as a household router or an unconfigured
+  tunnel) share its limit, while a configured Cloudflare Tunnel carries each
+  visitor's address in `CF-Connecting-IP`. Many
   addresses together trip the app's lockdown instead. An app login endpoint listed in `open_paths` instead has no limit
   at all. Paths are matched in lower case, so on an app that tells `/API`
   from `/api`, opening `/api` opens both. The gateway refuses a path the app
   might read as another, such as `/api/../admin` or `/api/logi%6E`, with
-  `400` for everyone; an app with its sign-in off, on the internet and with
+  `400` for everyone; an app with its sign-in off and
   no login paths skips the gateway service and that check. The gateway's
-  Routes page counts both for each app, with the paths in a tooltip. Details are in
+  Apps page lists these paths under each hostname’s **Route details**. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 - **An app's own token gets a client past the gateway's sign-in, where the
   bundle has a `check`.** A request carrying one in a header or parameter the
@@ -172,18 +175,20 @@ still answered through kelso-gw on that host.
   the internet too once its Internet switch is on, can make the gateway ask
   the app about a token they made up: 20 a minute per address, with login
   paths, and the app's lockdown past that.
-- **Guessing from the internet ends in a lockdown, not a fight.** Past
-  per-address limits, 100 failures from the internet in ten minutes close the
-  app, or domain account sign-in, to the internet for 5 minutes. Anyone who
-  keeps failing keeps it closed, and real visitors from the internet with it;
-  the LAN is never locked down, and the Routes page lifts a lockdown.
+- **Guessing from the internet ends in a lockdown, not a fight.** 300 possible
+  guesses in ten minutes, at most 20 of them from one network (a `/24`, or a
+  `/56` for IPv6), close the app, or domain account sign-in, to the internet for 5
+  minutes. Anyone with enough networks can keep it closed, and real visitors from
+  the internet with it; the LAN is never locked down, and the gateway's Status
+  page lifts a lockdown. An address refused 250 times in a minute is turned away
+  for a minute, with everyone behind it.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
   shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
 - **Both gateway containers run without root.** Read-only, with no
-  capabilities, as uid 65534, so a flaw in Traefik or the gateway service can
+  capabilities, as uid 65534, so a flaw in the frontend or the gateway service can
   write only the gateway's own volumes. The gateway service can still open
   kelso's sign-in socket, and so start a sign-in to any app as any of its
   accounts.

@@ -31,8 +31,8 @@ an agent can walk them through it.
 
 0.6 priorities, in order.
 
-- **A gateway that is safe to publish through.** Done: auth gateway on by
-  default for a new route, both containers read-only without root or
+- **A gateway that is safe to publish through.** Done: grants per hostname
+  and network, both containers read-only without root or
   capabilities, a doc for a DNS token limited to one zone, and tests for the
   admin page, header stripping, the sign-in flow and a visitor's address.
   Still to do: run the hardened gateway on a live host as kelso loads it, and
@@ -62,7 +62,7 @@ an agent can walk them through it.
   in the incoming bundle before stopping a running app. Next, show what
   access would change and let the operator review it before the stop.
   Report the backup and route outcome separately from container health.
-- **Jellyfin's TV and phone apps behind the auth gateway.** `open_paths` and
+- **Jellyfin's TV and phone apps behind the gateway.** `open_paths` and
   `login_paths` let an app find the server and sign in, and
   `[sign_in.main.check]` lets its later calls through when Jellyfin vouches
   for the token they carry. Treat browser sign-in across apps, playback on
@@ -117,13 +117,16 @@ Timing is open.
 
 Parked post-0.6 reminders, not committed specs.
 
+- **Standalone Bouncer agent.** Bring back a tunnel client for homes without
+  Kelso if someone needs one.
+
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
   the internet" list: a second factor for domain accounts, limits on guessing
-  from many addresses, passcode expiry if we keep passcodes, and a way
-  to learn that Traefik needs a newer image.
+  from many addresses, and a way
+  to learn that the frontend's Go image or modules need updating.
 - **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.
-- **Kelso auth, the rest.** `headers` in a session-level result, and bundle
+- **Kelso auth, the rest.** `headers` in a `session` result, and bundle
   commands that create and remove app accounts.
 - **Published bundles.** A bundle as one file an author publishes and anyone
   can verify. Roughly in order:

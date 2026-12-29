@@ -1,0 +1,139 @@
+{% from "macros.html" import count, network_card %}
+{% from "shared.html" import card, empty, notice, status %}
+{% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
+{% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
+{% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
+{% if lockdowns %}<div class="notice">{{ status(count(lockdowns | length, "lockdown"), "danger") }} <a href="#lockdowns">Review lockdowns</a></div>{% endif %}
+{% if broken %}<div class="notice">{{ status(count(broken | length, "grant") ~ " giving less than saved", "warning") }}
+  <ul>{% for host, account, who, note in broken %}<li><a href="/admin/domain-accounts/{{ "anyone" if account is none else account }}">{{ who }}</a> on {{ host }}: {{ note }}</li>{% endfor %}</ul></div>{% endif %}
+{% if orphaned %}<div class="notice">{{ status("Domain accounts have grants for " ~ count(orphaned | length, "hostname") ~ " with no route", "attention") }}
+  <ul>{% for o in orphaned %}<li><a href="/admin/apps#unrouted">{{ o.host or "none recorded" }}</a>, saved for {{ o.app }}{% if o.owner %}, now belongs to {{ o.owner }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+{% set certs = frontend.status.certificates if frontend.status else [] %}
+{% set issues = (certs | rejectattr("ready") | list | length) + (certs | selectattr("ready") | selectattr("error") | list | length) %}
+{% if issues %}<a class="notice" href="#certificates">{{ count(issues, "certificate") }} needing attention</a>{% endif %}
+{% set live_internet = None if frontend.unreachable or not frontend.status else internet %}
+<div class="overview">
+  {% call network_card("lan", "Local", local_off) %}
+    {{ local_active }} route{{ "" if local_active == 1 else "s" }} active
+  {% endcall %}
+  {% call network_card("internet", "Internet", internet_off) %}
+    {% if internet_off %}Off
+    {% elif not internet %}{{ internet_active }} route{{ "" if internet_active == 1 else "s" }} active
+    {% elif not live_internet %}Relay status unavailable
+    {% elif live_internet.connected %}
+    <div>Connected to relay at <span class="mono">{{ live_internet.address }}</span></div>
+    <div>Your address: <span class="mono">{{ live_internet.seen_from or "not reported" }}</span></div>
+    <div>{{ live_internet.active }}{% if live_internet.ceiling %} of {{ live_internet.ceiling }}{% endif %} connection{{ "" if live_internet.active == 1 and not live_internet.ceiling else "s" }} open</div>
+    {% elif live_internet.error %}<span class="bad">Relay error: {{ live_internet.error }}</span>
+    {% else %}Connecting to relay at <span class="mono">{{ live_internet.address }}</span>{% endif %}
+  {% endcall %}
+</div>
+{% call card("All Traffic", note="Local and internet · Last minute") %}
+<dl class="vitals">
+  <div><dt>Requests/sec</dt><dd>{{ "%.2f" | format(minute.requests / 60) }}</dd></div>
+  <div><dt>Throttled</dt><dd{% if minute.throttled %} class="caution"{% endif %}>{{ minute.throttled }}</dd></div>
+  <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
+</dl>
+{% endcall %}
+{% if lockdowns %}
+{% call card("Locked down", id="lockdowns", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
+<div class="scroll"><table>
+  <tbody>
+  {% for key, (name, minutes) in lockdowns.items() %}
+  <tr><td class="name">{{ name }}</td><td class="muted">{{ minutes }} more minute{{ "" if minutes == 1 else "s" }}</td>
+    <td class="act"><form method="post" action="/admin/lockdowns/lift"><input type="hidden" name="key" value="{{ key }}"><button>Lift</button></form></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<div class="card-buttons"><a href="/admin/live?show=denied">See the denied requests</a></div>
+{% endcall %}
+{% endif %}
+{% call card("Visitor sessions", note=count(sessions | length, "browser")) %}
+{% if sessions %}
+<div id="scroll-visitors" class="scroll"><table>
+  <thead><tr><th>Browser</th><th>Address</th><th>Domain account</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for session in sessions %}
+  <tr>
+    <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
+    <td class="mono" data-address>{{ session.address }}</td>
+    <td><b>{{ session.username }}</b></td>
+    <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
+    <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
+    <td class="act"><button type="button" class="icon danger" data-end="/admin/sessions/{{ session.id }}/end" data-question="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app." title="End session" aria-label="End session">{{ mdi("delete-outline") }}</button></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No one is signed in.") }}
+{% endif %}
+{% endcall %}
+
+{% if checked %}
+<details class="more" id="token-sessions"><summary>App sessions by token · {{ checked | length }}</summary>
+{% call card("App sessions by token", note="Phone and TV apps the gateway let through because the app accepted their token, in the last hour. The gateway cannot end one: revoke the device in the app.") %}
+<div id="scroll-tokens" class="scroll"><table>
+  <thead><tr><th>Session</th><th>Address</th><th>Client</th><th>Last seen</th><th>First seen</th></tr></thead>
+  <tbody>
+  {% for c, app in checked %}
+  <tr>
+    <td class="name">{{ app.name }} session</td>
+    <td class="mono" data-address>{{ c.address }}</td>
+    <td>{{ c.agents | join(", ") }}</td>
+    <td class="mono muted" title="{{ c.last_seen | when }}">{{ c.last_seen | ago }}</td>
+    <td class="mono muted" title="{{ c.first_seen | when }}">{{ c.first_seen | ago }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+</details>
+{% endif %}
+{% call card("Auth Log", note="Latest 20 sign-in attempts") %}
+{% if auth_log %}
+<div id="scroll-auth" class="scroll auth-log"><table>
+  <thead><tr><th>Time</th><th>Result</th><th>Account or source</th><th>Address</th><th>App</th></tr></thead>
+  <tbody>
+  {% for a in auth_log %}
+  <tr>
+    <td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td>
+    <td>
+      {% if a.outcome == "ok" %}{{ status("Accepted" if a.kind == "app" else "Success", "ok") }}
+      {% elif a.outcome == "refused" %}{{ status("Throttled", "warning") }}
+      {% elif a.outcome == "blocked" %}{{ status("Gateway blocked", "warning") }}
+      {% elif a.outcome == "redirect" %}{{ status("Redirected", "warning") }}
+      {% elif a.outcome == "error" %}{{ status("Error", "danger") }}
+      {% else %}{{ status("Failed", "danger") }}{% endif %}
+      {% if a.http_status %}<span class="mono muted">{{ a.http_status }}</span>{% endif %}
+    </td>
+    <td>{{ "App login" if a.kind == "app" else a.name or a.kind | replace("_", " ") }}</td>
+    <td class="mono" data-address>{{ a.address }}</td>
+    <td>{{ app_name(a.app) if a.app else "—" }}{% if a.host %}<div class="sub">{{ a.host }}</div>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}{{ empty("No sign-in attempts yet.") }}{% endif %}
+{% endcall %}
+<details class="more" id="certificates"><summary>Certificates · {{ certs | length }} managed</summary>
+{% call card("Certificates", note="Kept by the frontend, from Let's Encrypt or acme_ca by DNS-01") %}
+{% if frontend.status %}
+<div id="scroll-certs" class="scroll"><table>
+  <thead><tr><th>Certificate</th><th>State</th><th>Issuer</th><th>Until</th></tr></thead>
+  <tbody>
+  {% for c in frontend.status.certificates %}
+  <tr><td class="name">{{ c.name }}</td>
+    <td>{% if c.ready %}{{ status("ready", "ok") }}{% if c.error %} <span class="sub">renewal failed: {{ c.error }}</span>{% endif %}{% elif c.error %}{{ status("failed", "danger") }} <span class="sub">{{ c.error }}</span>{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
+    <td>{{ c.issuer }}</td><td class="mono muted">{{ c.not_after }}</td></tr>
+  {% endfor %}
+  <tr><td class="name">this admin page</td><td>{{ status("ready", "ok") }}</td><td>the frontend, self-signed</td><td></td></tr>
+  </tbody>
+</table></div>
+{% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
+{% else %}
+{{ empty(frontend.unreachable or "The frontend has not answered yet.") }}
+{% endif %}
+{% endcall %}
+
+</details>

@@ -24,7 +24,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
 from kelso.lib.net import waiting_note
-from kelso.lib.observations import observe
+from kelso.lib.observations import finished_one_shots, observe
 from kelso.lib.receipt import published_urls, status_receipt
 from kelso.lib.run_layout import load_run_data, moved_route_binds
 from kelso.lib.spec import AppSpec
@@ -301,7 +301,11 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
         containers={c.run_unit: c.status or c.state for c in containers},
         notes=notes,
         bundle_line=_bundle_line(entry, loaded is not None, dev),
-        state_line=_state_line(len(containers), running, facts),
+        state_line=_state_line(
+          len(containers) - len(finished_one_shots(containers, spec.one_shots)),
+          running,
+          facts,
+        ),
         last_action=last_action or "-",
       )
     )

@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -30,6 +31,43 @@ class KelsoApp:
   def extract_to(self, target: Path): ...
 
 
+def check_bundle_links(root: Path) -> None:
+  root_resolved = root.resolve()
+
+  def walk(folder: Path, ancestors: frozenset[Path]) -> None:
+    try:
+      entries = sorted(folder.iterdir())
+    except OSError as e:
+      raise ValueError(
+        f"kelso cannot read {folder}: {e.strerror}. Make it readable, as with "
+        f"`chmod u+rx {shlex.quote(str(folder))}`, or remove it from the bundle."
+      ) from e
+    for path in entries:
+      if path.is_symlink():
+        if not path.exists():
+          raise ValueError(
+            f"{path} is a link to {path.readlink()}, which is not there. "
+            f"Remove it from the bundle, or point it at a file that is."
+          )
+        target = path.resolve()
+        if not target.is_relative_to(root_resolved):
+          raise ValueError(
+            f"{path} links to {target}, outside the bundle. Remove the "
+            "link, or copy what it points to into the bundle."
+          )
+        if target.is_dir():
+          if target in ancestors:
+            raise ValueError(
+              f"{path} links to {target}, which loops back inside the bundle. "
+              "Remove the link."
+            )
+          walk(path, ancestors | {target})
+      elif path.is_dir():
+        walk(path, ancestors | {path.resolve()})
+
+  walk(root, frozenset({root_resolved}))
+
+
 class BundleFolder(KelsoApp):
   SUFFIX = KLSO_SUFFIX
 
@@ -44,12 +82,7 @@ class BundleFolder(KelsoApp):
     return AppSpec.from_file(self.path / "manifest.toml", self.app_id)
 
   def extract_to(self, target: Path):
-    for path in self.files():
-      if path.is_symlink() and not path.exists():
-        raise ValueError(
-          f"{path} is a link to {path.readlink()}, which is not there. "
-          f"Remove it from the bundle, or point it at a file that is."
-        )
+    check_bundle_links(self.path)
     target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(self.path, target, dirs_exist_ok=True)
 

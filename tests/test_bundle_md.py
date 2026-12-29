@@ -6,6 +6,7 @@ from kelso.lib.bundle import BundleFolder, BundleMdFile, load_bundle, scan_bundl
 from kelso.lib.config import load_config_file
 from kelso.lib.doctor import diagnose
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest import SessionBrowserSignIn
 
 MD_APP = """\
 # A tiny bundle, as one auditable file.
@@ -189,20 +190,29 @@ def test_status_md_bundle_by_path(kelso_env):
   assert "alpine:latest" in result.stdout
 
 
+@pytest.mark.parametrize("name", ["adguard-pause", "mirror"])
+def test_bundled_controls_without_sign_in_are_admin_routes(name):
+  bundle = Path(__file__).parent.parent / "apps" / f"net.klso.{name}.klso"
+  assert load_bundle(bundle).app_spec().routes["main"].admin
+
+
 def test_the_immich_bundle_leaves_its_api_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.immich.klso.md"
   sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
-  assert sign_in.level is None
-  assert sign_in.open_paths == ["/api/", "/.well-known/immich"]
+  assert sign_in.browser is None
+  assert sign_in.client.open_paths == ("/api/", "/.well-known/immich")
+  assert sign_in.client.login_paths == ("/api/auth/login", "/api/shared-links/login")
 
 
 def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
   sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
-  assert sign_in.level == "session"
-  assert sign_in.open_paths == [
+  assert sign_in.browser == SessionBrowserSignIn(
+    command="sign-in", accounts_command="accounts"
+  )
+  assert sign_in.client.open_paths == (
     "/system/info/public",
     "/users/public",
     "/quickconnect/connect",
@@ -211,9 +221,9 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
     "/branding/splashscreen",
     "/userimage",
     "/items/*/images",
-  ]
-  assert sign_in.login_paths == [
+  )
+  assert sign_in.client.login_paths == (
     "/users/authenticatebyname",
     "/users/authenticatewithquickconnect",
     "/quickconnect/initiate",
-  ]
+  )

@@ -21,7 +21,7 @@ from kelso.lib.connections import (
   web_rules,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
+from kelso.lib.manifest import PROXIED_MODES, Scheme
 from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
@@ -224,7 +224,7 @@ class AppRunData:
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
-  sign_ins: Mapping[str, SignInEntry] = field(default_factory=dict)
+  route_specs: Mapping[str, AppRoute] = field(default_factory=dict)
   kelso_id: str = ""
   run_group: str = DEFAULT_RUN_GROUP
 
@@ -877,9 +877,7 @@ def build_run_data(
     issues=tuple(issues),
     network_mode=mode,
     restricted=restricted,
-    sign_ins={
-      name: route.sign_in for name, route in spec.routes.items() if route.sign_in
-    },
+    route_specs=spec.routes,
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,

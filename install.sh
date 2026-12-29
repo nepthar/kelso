@@ -38,7 +38,7 @@ ASK
     esac
   fi
 
-  local user joined_docker=no
+  local user joined_docker=no failed=0
   user="$(id -un)"
 
   if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v openssl >/dev/null; then
@@ -79,12 +79,13 @@ ASK
     # Through sudo, which reads $user's groups afresh: this shell started
     # before $user joined the docker group.
     # --human-yes: the person at the top of this script agreed to kelso-ui.
-    sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web --human-yes </dev/null
+    sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web --human-yes </dev/null || failed=$?
   fi
 
   if [ "$joined_docker" = yes ]; then
     printf '\nLog out and back in before using `kelso` in a terminal: a new login has the docker group.\n'
   fi
+  return "$failed"
 }
 
 main "$@"

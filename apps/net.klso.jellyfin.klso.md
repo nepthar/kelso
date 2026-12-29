@@ -4,34 +4,25 @@
 > your media. Stream to any device from your own server, with no strings
 > attached. ~ https://jellyfin.org
 
-Jellyfin presents and streams your media library. Also consider auditing
-where you place your "bulk" data - this kelso app uses a bulk volume to 
-place metadata.
+Metadata (artwork and subtitles) goes in the `bulk` volume; check where `bulk`
+lives on your host.
 
 ## Behind a gateway
 
-A TV or phone app cannot answer a gateway's passcode page, so `[sign_in.main]`
-leaves open the paths these apps use to find the server and sign in: its
-public info, the public user list and its pictures, branding, Quick Connect
-and the password login. The password login and starting or using a Quick Connect code are login
-paths: a gateway counts each request to them against the visitor's address,
-and refuses an address that sends too many. `/QuickConnect/Connect` only reads a
-code's state, and clients ask it again and again while they wait, so it is
-open and not counted.
+TV and phone apps cannot answer a gateway's sign-in page, so `[sign_in.main]`
+leaves open their discovery, branding, public user, and Quick Connect polling
+paths (`/QuickConnect/Connect` is polled continuously, so it is open rather
+than rate-limited). Password login and Quick Connect initiation are
+`login_paths`, which the gateway rate-limits per address.
 
-After it signs in, such an app sends Jellyfin's token with every call, in
-`Authorization`, `X-Emby-Authorization`, `X-Emby-Token`,
-`X-MediaBrowser-Token`, `?api_key=` or
-`?ApiKey=`, which its web client uses on `/socket`. `check`
-has a gateway ask Jellyfin's `/Users/Me` whether a token is real, and let its
-requests through when it is.
+Once signed in, clients send their Jellyfin token in a header or query
+parameter (`?ApiKey=` is used on `/socket`). `[sign_in.main.check]` has the
+gateway verify that token against `/Users/Me` before passing requests through.
+`/items/*/images` stays open because Swiftfin fetches artwork without a token
+(Jellyfin already serves item images by ID without auth).
 
-Swiftfin fetches posters and backdrops with no token at all, so
-`/items/*/images` is open too. Jellyfin serves an item's images to anyone who
-knows its id, with or without a gateway.
-
-Infuse and Swiftfin on iOS work this way. TODO: Roku and Android TV apps, and
-a static API key, are not tried yet.
+Tested with Infuse and Swiftfin on iOS. TODO: Roku, Android TV, and static API
+keys.
 
 ## manifest.toml
 ```toml klso_path="manifest.toml"
@@ -41,9 +32,16 @@ display_name = "Jellyfin Media Server"
 description  = "Stream your own movies, shows and music to any device"
 network_mode = "open"
 
+[config]
+admin_user = { default = "admin", desc = "Initial Jellyfin administrator username" }
+admin_pass = { secret = true, desc = "Initial Jellyfin administrator password (first start only)" }
+
 [adv_config]
-subdomain = { default = "jelly" }
-api_key   = { secret = true, default = "", desc = "An API key made in Jellyfin's dashboard, for a gateway's sign-in" }
+subdomain         = { default = "jelly" }
+api_key           = { secret = true, default = "{hex:32}", desc = "Jellyfin API key for gateway sign-in" }
+ui_culture        = { default = "en-US", desc = "Initial Jellyfin UI locale (first start only)" }
+metadata_country  = { default = "US", desc = "Initial metadata country code (first start only)" }
+metadata_language = { default = "en", desc = "Initial preferred metadata language (first start only)" }
 
 [volumes]
 config     = { kind = "data", desc = "Server config, users, playback state" }
@@ -71,21 +69,37 @@ user = "1000:1000"
 # kelso fills it in from the `main` route once the app is loaded.
 JELLYFIN_PublishedServerUrl = "${routes.main}"
 
-# Jellyfin's image has no python and no JSON tool, so the sign-in command runs here.
+# Jellyfin's image has no python and no JSON tool, so setup and sign-in run here.
 [run.sign-in]
-image   = "python:3.13-alpine"
-cmd     = ["python", "-c", "import signal; signal.signal(signal.SIGTERM, lambda *_: exit()); signal.pause()"]
-volumes = { sign_in = "/sign_in.py" }
-env     = { JELLYFIN_API_KEY = "${api_key}" }
+image       = "python:3.13-alpine"
+cmd         = ["python", "/sign_in.py", "--serve"]
+volumes     = { sign_in = "/sign_in.py", config = "/config" }
+healthcheck = "test -f /tmp/ready"
+
+[run.sign-in.env]
+JELLYFIN_API_KEY           = "${api_key}"
+JELLYFIN_ADMIN_USER        = "${admin_user}"
+JELLYFIN_ADMIN_PASS        = "${admin_pass}"
+JELLYFIN_UI_CULTURE        = "${ui_culture}"
+JELLYFIN_METADATA_COUNTRY  = "${metadata_country}"
+JELLYFIN_METADATA_LANGUAGE = "${metadata_language}"
+
+[run.sign-in.compose]
+# Match main's UID so SQLite WAL/SHM files in /config/data stay writable by Jellyfin.
+user = "1000:1000"
 
 [commands.sign-in]
 cmd      = "python /sign_in.py"
 run_unit = "sign-in"
 desc     = "Answers a gateway's sign-in request, JSON on stdin"
 
+[commands.accounts]
+cmd      = "python /sign_in.py --list"
+run_unit = "sign-in"
+desc     = "List Jellyfin user accounts"
+
 [sign_in.main]
-level   = "session"
-command = "sign-in"
+kind = "session"
 open_paths = [
   "/system/info/public",
   "/users/public",
@@ -102,6 +116,10 @@ login_paths = [
   "/quickconnect/initiate",
 ]
 
+[sign_in.main.commands]
+session  = "sign-in"
+accounts = "accounts"
+
 [sign_in.main.check]
 path    = "/Users/Me"
 headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token", "X-MediaBrowser-Token"]
@@ -109,9 +127,21 @@ query   = ["api_key", "ApiKey"]
 ```
 
 ## sign_in.py
+
+Runs inside the `sign-in` sidecar (Jellyfin's image has no Python or JSON
+tool). On startup (`--serve`), it waits for Jellyfin, completes the first-time
+wizard if needed, and registers Kelso's generated `api_key` in Jellyfin's
+database. On demand, it handles gateway browser sign-in/sign-out (JSON on
+stdin) and lists enabled Jellyfin users (`--list`).
+
 ```python klso_path="sign_in.py"
+from datetime import datetime, timezone
+import http.client
 import json
 import os
+from pathlib import Path
+import signal
+import sqlite3
 import sys
 import time
 import urllib.error
@@ -119,46 +149,67 @@ import urllib.parse
 import urllib.request
 
 JELLYFIN = "http://main:8096"
+DB_PATH = Path("/config/data/jellyfin.db")
+READY_PATH = Path("/tmp/ready")
+API_KEY_NAME = "kelso-sign-in"
 KEY = os.environ.get("JELLYFIN_API_KEY", "")
+ADMIN_USER = os.environ.get("JELLYFIN_ADMIN_USER", "")
+ADMIN_PASS = os.environ.get("JELLYFIN_ADMIN_PASS", "")
+UI_CULTURE = os.environ.get("JELLYFIN_UI_CULTURE", "en-US")
+METADATA_COUNTRY = os.environ.get("JELLYFIN_METADATA_COUNTRY", "US")
+METADATA_LANGUAGE = os.environ.get("JELLYFIN_METADATA_LANGUAGE", "en")
 
 
-def call(method, path, device=None, body=None):
-  if device:
-    auth = 'MediaBrowser Client="Jellyfin Web", Device="kelso-gw", '
-    auth += f'DeviceId="{device}", Version="kelso"'
-  else:
-    auth = f'MediaBrowser Token="{KEY}"'
+def call(method, path, *, device=None, body=None, auth=True):
   data = json.dumps(body).encode() if body is not None else None
   request = urllib.request.Request(JELLYFIN + path, data, method=method)
-  request.add_header("Authorization", auth)
-  request.add_header("Content-Type", "application/json")
+  if device:
+    header = 'MediaBrowser Client="Jellyfin Web", Device="kelso-gw", '
+    header += f'DeviceId="{device}", Version="kelso"'
+    request.add_header("Authorization", header)
+  elif auth:
+    request.add_header("Authorization", f'MediaBrowser Token="{KEY}"')
+  if body is not None:
+    request.add_header("Content-Type", "application/json")
   try:
     with urllib.request.urlopen(request, timeout=10) as response:
       text = response.read()
   except urllib.error.HTTPError as e:
     sys.exit(f"Jellyfin answered {e.code} to {method} {path.split('?')[0]}")
+  except urllib.error.URLError as e:
+    sys.exit(f"Could not reach Jellyfin: {e.reason}")
   return json.loads(text) if text else None
+
+
+def list_accounts():
+  return [u["Name"] for u in call("GET", "/Users?isDisabled=false")]
 
 
 def end(device):
   devices = call("GET", "/Devices")["Items"]
-  if any(d["Id"] == device and d.get("Name") == "kelso-gw" for d in devices):
+  # Jellyfin Web can rename the device after the gateway creates it.
+  if any(d["Id"] == device for d in devices):
     call("DELETE", "/Devices?" + urllib.parse.urlencode({"id": device}))
 
 
 def start(asked):
-  device, name = asked["session_id"], asked["account"]
-  users = [u for u in call("GET", "/Users") if u["Name"].lower() == name.lower()]
+  device, name = asked["app_session_id"], asked["app_account"]
+  users = [
+    u for u in call("GET", "/Users?isDisabled=false") if u["Name"].lower() == name.lower()
+  ]
   if not users:
     return {"refused": f"Jellyfin has no user named {name}"}
   end(device)
   if not call("GET", "/QuickConnect/Enabled"):
     sys.exit("Quick Connect is off; turn it on in Jellyfin's dashboard, General")
-  code = call("POST", "/QuickConnect/Initiate", device)
+  code = call("POST", "/QuickConnect/Initiate", device=device)
   query = urllib.parse.urlencode({"code": code["Code"], "userId": users[0]["Id"]})
   call("POST", "/QuickConnect/Authorize?" + query)
   signed = call(
-    "POST", "/Users/AuthenticateWithQuickConnect", device, {"Secret": code["Secret"]}
+    "POST",
+    "/Users/AuthenticateWithQuickConnect",
+    device=device,
+    body={"Secret": code["Secret"]},
   )
   server = {
     "Id": signed["ServerId"],
@@ -171,24 +222,109 @@ def start(asked):
   }
   credentials = json.dumps({"Servers": [server]})
   storage = {"jellyfin_credentials": credentials, "_deviceId2": device}
-  return {"local_storage": storage, "session": True}
+  return {"local_storage": storage, "session": True, "session_token": signed["AccessToken"]}
 
 
-asked = json.load(sys.stdin)
-if not KEY:
-  sys.exit("Set an API key: kelso config jellyfin api_key=-")
-if asked["do"] == "start":
-  print(json.dumps(start(asked)))
-else:
-  end(asked["session_id"])
-  print("{}")
+def wait_for_jellyfin():
+  # Poll /System/Ping, not /System/Info/Public: Jellyfin's startup SetupServer
+  # answers /System/Info/Public with StartupWizardCompleted=false during migrations.
+  while True:
+    try:
+      with urllib.request.urlopen(JELLYFIN + "/System/Ping", timeout=5) as response:
+        if response.status == 200:
+          return
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+      pass
+    time.sleep(1)
+
+
+def ensure_setup():
+  info = call("GET", "/System/Info/Public", auth=False)
+  if info.get("StartupWizardCompleted"):
+    return
+  if not ADMIN_USER.strip() or not ADMIN_PASS.strip():
+    sys.exit("Set admin_user and a non-empty admin_pass before starting Jellyfin")
+  call(
+    "POST",
+    "/Startup/Configuration",
+    body={
+      "UICulture": UI_CULTURE,
+      "MetadataCountryCode": METADATA_COUNTRY,
+      "PreferredMetadataLanguage": METADATA_LANGUAGE,
+    },
+    auth=False,
+  )
+  # GET /Startup/User triggers UserManager.InitializeAsync so POST /Startup/User finds the first user.
+  call("GET", "/Startup/User", auth=False)
+  call("POST", "/Startup/User", body={"Name": ADMIN_USER, "Password": ADMIN_PASS}, auth=False)
+  call("POST", "/Startup/RemoteAccess", body={"EnableRemoteAccess": True}, auth=False)
+  call("POST", "/Startup/Complete", auth=False)
+  print(f"Completed Jellyfin first-time setup for {ADMIN_USER}", file=sys.stderr, flush=True)
+
+
+def ensure_api_key():
+  if not KEY:
+    sys.exit("JELLYFIN_API_KEY is unset")
+  conn = sqlite3.connect(DB_PATH, timeout=30)
+  try:
+    with conn:
+      exists = conn.execute("SELECT 1 FROM ApiKeys WHERE AccessToken = ?", (KEY,)).fetchone()
+      if not exists:
+        conn.execute("DELETE FROM ApiKeys WHERE Name = ?", (API_KEY_NAME,))
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.0000000")
+        conn.execute(
+          "INSERT INTO ApiKeys (DateCreated, DateLastActivity, Name, AccessToken) VALUES (?, ?, ?, ?)",
+          (now, "0001-01-01 00:00:00", API_KEY_NAME, KEY),
+        )
+  finally:
+    conn.close()
+  call("GET", "/Users")
+
+
+def serve():
+  READY_PATH.unlink(missing_ok=True)
+  for sig in (signal.SIGTERM, signal.SIGINT):
+    signal.signal(sig, lambda *_: sys.exit(0))
+  wait_for_jellyfin()
+  ensure_setup()
+  ensure_api_key()
+  READY_PATH.write_text("ok\n")
+  signal.pause()
+
+
+def main():
+  args = sys.argv[1:]
+  if args == ["--serve"]:
+    serve()
+    return
+  if not KEY:
+    sys.exit("JELLYFIN_API_KEY is unset")
+  if args == ["--list"]:
+    for name in list_accounts():
+      print(name)
+    return
+  if args:
+    sys.exit(f"Unknown arguments: {' '.join(args)}")
+  asked = json.load(sys.stdin)
+  do = asked.get("do")
+  if do == "start":
+    print(json.dumps(start(asked)))
+  elif do == "end":
+    end(asked["app_session_id"])
+    print("{}")
+  else:
+    sys.exit(f"Unknown request: {do}")
+
+
+if __name__ == "__main__":
+  main()
 ```
 
 ## Loading
 
-The media share has to be mounted on the host first — kelso binds a directory,
-it does not speak NFS. Mount your media through fstab, autofs, or
-a systemd `.mount` unit, declare it in config.toml, then bind the app volume:
+Kelso binds a host directory rather than mounting NFS itself. Mount your media
+share on the host, declare it in `config.toml`, then bind it and set the
+initial admin password:
 
 ```toml
 [host_volume.media]
@@ -198,38 +334,28 @@ readonly = true
 
 ```
 kelso config jellyfin volume.media=media
+kelso config jellyfin admin_pass=-
 kelso start jellyfin
 ```
 
-Until that bind exists, `kelso ps` reports jellyfin as needing config and
-refuses to start it.
+On first start, the `sign-in` sidecar runs Jellyfin's setup wizard with
+`admin_user` and `admin_pass` (and the locale defaults in `[adv_config]`) and
+registers Kelso's generated `api_key`.
 
 ## Signing in through the gateway
 
-Behind kelso-gw with passcode access, a passcode or a grant can sign a
-visitor in to Jellyfin as one of its users, at the `session` level: the
-gateway runs `sign_in.py`, which starts a Quick Connect sign-in as a new
-device named by the gateway's session id, approves it for the user with an
-API key, and gives the browser what Jellyfin's web client keeps after a
-sign-in. Signing out of the gateway deletes that device, which ends its
-session. No password is stored.
+Behind `kelso-gw`, a domain account's grant signs its browser in via Quick
+Connect using the auto-generated API key—no user passwords are used, and
+signing out deletes the device to revoke its session.
 
-1. In Jellyfin's dashboard, check that Quick Connect is on (General), and make
-   an API key (API Keys).
-2. `kelso config jellyfin api_key=-` and paste it, then `kelso restart jellyfin`.
-3. On the gateway's admin page, grant a domain account or add a passcode with
-   the Jellyfin user's name as the account. A name Jellyfin does not have is
-   refused when the visitor signs in.
-
-Only the web client is signed in this way; Jellyfin's apps on TVs and phones
-still sign in on their own.
+In **Apps**, open Jellyfin, choose **Give access**, pick the person, and link
+a Jellyfin username (`kelso cmd jellyfin accounts` lists enabled users). Only
+the web client uses gateway sign-in; TV and phone apps sign in directly.
 
 ## Hardware transcoding
 
-This bundle does not pass a GPU through. To use Intel or AMD hardware
-transcoding (VA-API / QSV), add `devices` to the `[run.main.compose]` table the
-manifest already has. TOML allows a table only once, so add the key to it rather
-than writing a second `[run.main.compose]`:
+This bundle does not pass a GPU through. For Intel or AMD hardware transcoding
+(VA-API / QSV), add `devices` to the existing `[run.main.compose]` table:
 
 ```toml
 [run.main.compose]
@@ -237,9 +363,6 @@ user    = "1000:1000"
 devices = ["/dev/dri/renderD128:/dev/dri/renderD128", "/dev/dri/card0:/dev/dri/card0"]
 ```
 
-`devices` is not on kelso's allowlist, so loading the edited bundle warns about
-it and asks before continuing. That is expected: a device is host hardware the
-container can reach. The user it runs as must be able to open the device, which
-on most distros means being in the `render` group; check with
-`ls -l /dev/dri`. Then enable hardware acceleration in Jellyfin's own
-dashboard.
+Loading the edited bundle will prompt because `devices` exposes host hardware.
+Ensure UID `1000` can open `/dev/dri` (usually membership in the `render`
+group), then enable hardware acceleration in Jellyfin's dashboard.

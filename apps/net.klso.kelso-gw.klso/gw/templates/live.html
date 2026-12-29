@@ -1,0 +1,66 @@
+{% extends "frame.html" %}
+{% from "macros.html" import graph %}
+{% from "shared.html" import card, empty %}
+{% block content %}
+<div class="live-top">
+<div class="stack">
+{% call card("Route traffic", note="Response bytes per second") %}
+<div class="scroll rows-5"><table id="route-traffic">
+  <thead><tr>
+  {% for key, label in [("host", "Host"), ("rate", "Bytes/sec"), ("app", "App"), ("state", "Access")] %}
+    <th{% if key == "rate" %} class="rate" aria-sort="descending"{% endif %}><button type="button" class="link" data-sort="{{ key }}">{{ label }}</button></th>
+  {% endfor %}
+  </tr></thead>
+  <tbody></tbody>
+</table></div>
+{% endcall %}
+{% call card("Top addresses", note="Most requests, last 24 hours. Errors are 500 or more.") %}
+{% if top_addresses %}
+<div class="scroll rows-5"><table>
+  <thead><tr><th>Address</th><th class="num">Requests</th><th class="num">Errors</th></tr></thead>
+  <tbody>
+  {% for a in top_addresses %}
+  <tr><td class="name" data-address>{{ a.address }}</td><td class="mono num">{{ a.requests }}</td><td class="mono num">{{ a.errors }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No requests yet.") }}
+{% endif %}
+{% endcall %}
+{% if history and relay_set %}
+{% call card("Relay", note="The last 24 hours") %}
+<div class="card-body relay-graph" data-since="{{ history.since }}" data-until="{{ history.until }}">{{ graph(history.relay) }}</div>
+{% endcall %}
+{% endif %}
+</div>
+{% call card("History", note="The last 24 hours, by app") %}
+{% if history %}
+<div class="graphs tall" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
+{% else %}
+{{ empty("History needs kelsod.") }}
+{% endif %}
+{% endcall %}
+</div>
+{% call card("Requests", note="The last 100 entries, newest first. Click an internet request to start a rule. Denied includes a sample of connections refused by the relay, requests the gateway turned away, app responses of 401, 403, 421 or 429, and login paths. The admin page's own requests are left out.") %}
+<div class="card-buttons filters" id="requests-filters">
+  <label>Show <select name="show">{% for value, label in [("all", "all"), ("allowed", "allowed"), ("denied", "denied")] %}<option value="{{ value }}"{{ " selected" if show == value }}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Host <select name="host"><option value="">all</option>{% for h in hosts %}<option>{{ h }}</option>{% endfor %}</select></label>
+  <label>From <select name="from"><option value="">all</option><option value="lan">LAN</option><option value="internet">internet</option></select></label>
+</div>
+<p class="card-body muted" id="requests-stamp" hidden></p>
+<div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests" hidden>
+  <thead><tr><th>Time</th><th>Address</th><th>From</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th><th>Blocked by</th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<p class="empty" id="requests-empty">Waiting for a request.</p>
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/poll.js') }}"></script>
+<script type="module" src="{{ asset('js/rows.js') }}"></script>
+<script type="module" src="{{ asset('js/requests.js') }}"></script>
+<script type="module" src="{{ asset('js/graphs.js') }}"></script>
+<script type="module" src="{{ asset('js/history.js') }}"></script>
+{% endblock %}

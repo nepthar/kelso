@@ -27,7 +27,7 @@ from kelso.lib.lifecycle.run import logs_text
 from kelso.lib.lifecycle.volumes import volumes_on_disk
 from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
-from kelso.lib.observations import AppObservation, observe
+from kelso.lib.observations import AppObservation, finished_one_shots, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
 from kelso.lib.run_layout import (
   AppRunData,
@@ -58,6 +58,7 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
     return view
   run_data = facts.run_data or load_run_data(spec, ctx)
   containers = {c.run_unit: c for c in observation.containers}
+  done = finished_one_shots(observation.containers, spec.one_shots)
   view.update(
     {
       "description": spec.description,
@@ -65,7 +66,7 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
         "running": sum(
           _unit_state(containers.get(name)) == "running" for name in spec.run_units
         ),
-        "total": len(spec.run_units),
+        "total": len(spec.run_units) - len(done),
       },
       **_route_view(describe(spec, run_data, ctx)),
       "issues": [
@@ -508,6 +509,7 @@ def _summary(
     configured = "broken manifest"
   elif observation.config_exists and spec is not None:
     configured = "missing" if facts.needs_config else "ready"
+  done = finished_one_shots(observation.containers, spec.one_shots if spec else ())
   return {
     "app_id": str(observation.app_id),
     "display_name": spec.display_name if spec else "",
@@ -518,7 +520,7 @@ def _summary(
     "state": observation.state,
     "containers": {
       "running": observation.running_count,
-      "total": len(observation.containers),
+      "total": len(observation.containers) - len(done),
     },
     "configured": configured,
     "volume_count": len(spec.volumes) if spec else 0,

@@ -8,6 +8,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -25,6 +26,7 @@ from kelso.lib.run_layout import load_run_data
 WEB_UI = "kelso-ui"
 MIN_PASSWORD = 8
 MAX_BODY = 4096
+WAIT_SECONDS = 5 * 60
 
 BY_HAND = f"""\
 To set up the web UI yourself, choose its admin password (typed at a hidden
@@ -233,11 +235,20 @@ def ask_in_browser(words: list[str], host: str, save: Callable[[str], None]) -> 
     f"Your browser will warn about the certificate, which this machine just "
     f"made for itself: choose to continue. The page asks for two of those words "
     f"and for the web UI's admin password.\n"
-    f"Ctrl-C skips this: kelso is set up either way.",
+    f"The page closes after {WAIT_SECONDS // 60} minutes. Ctrl-C skips it: kelso "
+    f"is set up either way.",
     flush=True,
   )
+  deadline = time.monotonic() + WAIT_SECONDS
   try:
     while not setup.done:
+      httpd.timeout = deadline - time.monotonic()
+      if httpd.timeout <= 0:
+        raise RuntimeError(
+          f"Setup was not finished in the browser within {WAIT_SECONDS // 60} "
+          f"minutes, so its page is closed. Kelso itself is set up; the web UI "
+          f"is not. {BY_HAND}"
+        )
       httpd.handle_request()
   except KeyboardInterrupt:
     return False

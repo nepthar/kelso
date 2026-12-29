@@ -1,0 +1,39 @@
+-- A route can disappear during a restart. Keep its settings independently
+-- of registration and never hand them to another app using the same host.
+ALTER TABLE access RENAME TO app_access;
+CREATE TABLE access (
+  app TEXT NOT NULL,
+  host TEXT NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0,
+  internet INTEGER NOT NULL DEFAULT 0,
+  any_grant TEXT CHECK (any_grant IN ('pass','api')),
+  lan_grant TEXT CHECK (lan_grant IN ('pass','api')),
+  internet_grant TEXT CHECK (internet_grant IN ('pass','api')),
+  PRIMARY KEY (app, host)
+) STRICT;
+
+-- A previously unloaded app has no known hostname. Retain its settings
+-- for cleanup, without granting access to a future hostname.
+INSERT INTO access (app, host, paused, internet)
+SELECT a.app, coalesce(r.subdomain || '.' || r.domain, ''),
+       a.paused, a.internet
+FROM app_access a LEFT JOIN routes r ON r.app = a.app;
+DROP TABLE app_access;
+
+CREATE TABLE account_grants (
+  app TEXT NOT NULL,
+  host TEXT NOT NULL,
+  account INTEGER NOT NULL REFERENCES domain_accounts ON DELETE CASCADE,
+  app_account TEXT,
+  scope TEXT NOT NULL CHECK (scope IN ('any','lan','internet')),
+  PRIMARY KEY (app, host, account, scope),
+  FOREIGN KEY (app, host) REFERENCES access ON DELETE CASCADE
+) STRICT;
+
+-- Bind a credential delivered by a sign-in command to its browser. Keep
+-- the hash through failed cleanup, never the credential itself.
+ALTER TABLE host_links ADD COLUMN app_account TEXT;
+CREATE TABLE session_credentials (
+  digest TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES app_sessions(id) ON DELETE CASCADE
+) STRICT;

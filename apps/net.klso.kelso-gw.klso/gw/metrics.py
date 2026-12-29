@@ -1,12 +1,9 @@
 import asyncio
 import json
 import logging
-import os
 import re
-import shutil
 import time
 from collections import Counter, deque
-from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -17,100 +14,41 @@ import apps
 
 log = logging.getLogger("kelso.gw")
 HOUR = 3600
-DAY = 86400
-ACCESS_LOG_BYTES = 32 * 1024 * 1024
-ACCESS_LOG_KEEP = 3
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
-KINDS = ("admin", "domain_account", "passcode")
+KINDS = ("admin", "domain_account", "app")
 OUTCOMES = ("ok", "refused", "wrong")
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"
-
-
-# Parsed instead of using Traefik's metrics endpoint, which lacks client addresses.
-class AccessLog:
-  def __init__(self, path: Path, max_bytes: int = ACCESS_LOG_BYTES):
-    self.path = path
-    self.max_bytes = max_bytes
-    self._file = None
-    self._part = b""
-    # The last start already counted what is logged so far.
-    self._skip = True
-
-  def read(self) -> list[bytes]:
-    if self._file is None:
-      try:
-        self._file = self.path.open("rb")
-      except OSError:
-        # Not made yet: when Traefik makes it, all of it is new.
-        self._skip = False
-        return []
-      if self._skip:
-        self._file.seek(0, os.SEEK_END)
-    *lines, self._part = (self._part + self._file.read()).split(b"\n")
-    if rotate_access_log(self.path, max_bytes=self.max_bytes):
-      self._file.seek(0)
-      self._part = b""
-    return lines
-
-
-# Copy-then-truncate: Traefik holds the file open in another container and
-# can't be signalled to reopen it.
-def rotate_access_log(
-  access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
-) -> bool:
-  tmp = access_log.with_name(f".{access_log.name}.1.tmp")
-  try:
-    if access_log.stat().st_size <= max_bytes:
-      return False
-    if keep > 0:
-      shutil.copyfile(access_log, tmp)
-      for i in range(keep, 1, -1):
-        older = access_log.with_name(f"{access_log.name}.{i - 1}")
-        if older.exists():
-          os.replace(older, access_log.with_name(f"{access_log.name}.{i}"))
-      os.replace(tmp, access_log.with_name(f"{access_log.name}.1"))
-    os.truncate(access_log, 0)
-    return True
-  except OSError:
-    tmp.unlink(missing_ok=True)
-    return False
-
-
-def status_class(status) -> str:
-  code = status if isinstance(status, int) else 0
-  return f"{min(max(code // 100, 2), 5)}xx"
 
 
 def _label(value: str) -> str:
   return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-class Window(NamedTuple):
-  label: str
+class Minute(NamedTuple):
   requests: int
   errors: int
-  failed_sign_ins: int
-  lockouts: int
+  throttled: int
 
 
-# Under two readings there is no `line`; `only` holds the one reading, if any.
-# A graph by app has `series` instead: (app, line) for each app that was ever
-# above zero, against one shared peak.
+# Why the relay refuses a connection: each is published from 0.
+REFUSALS = ("full", "address-limit", "unknown-name", "no-hostname", "busy", "closed", "stalled")
+
+
 class Graph(NamedTuple):
   title: str
-  line: str
   peak: float
-  only: float | None = None
-  series: list[tuple[str, str]] | None = None
+  series: list[tuple[str, str]]
+  stacked: bool = False
 
 
 class History(NamedTuple):
   since: int
   until: int
   graphs: list[Graph]
+  relay: Graph | None = None
 
 
 class Metrics:
@@ -124,45 +62,127 @@ class Metrics:
     self.throttled: Counter = Counter()
     self.lockouts = 0
     self.lockdowns = 0
-    self._lockout_times: deque = deque()
+    self._seconds: deque = deque(maxlen=60)
+    self._connections: deque = deque(maxlen=301)
+    # The relay's part of the frontend's status, and all rules' hits, as last read.
+    self.relay: dict = {}
+    self.blocked = 0
+    self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
 
-  def take(self, line: bytes, now: float) -> None:
-    try:
-      entry = json.loads(line)
-    except ValueError:
-      return
-    if not isinstance(entry, dict) or entry.get("entryPointName") == "admin":
-      return
-    host = str(entry.get("RequestHost", ""))
-    status = entry.get("DownstreamStatus", 0)
-    app = self._routes.by_host(host)
-    self.requests[(app.name if app else "-", status_class(status))] += 1
-    key = (int(now) // HOUR * HOUR, str(entry.get("ClientHost", "")), host)
-    counts = self.traffic.setdefault(key, [0, 0])
-    counts[0] += 1
-    counts[1] += isinstance(status, int) and status >= 500
+  def _bucket(self, now):
+    second = int(now)
+    if not self._seconds or self._seconds[-1][0] != second:
+      self._seconds.append((second, Counter()))
+    return self._seconds[-1][1]
 
-  def attempt(self, kind, outcome, address, app=None, account=None) -> None:
-    self.attempts[(kind, outcome)] += 1
-    # Refused attempts get no row: nothing limits how many a locked-out address sends.
-    if outcome != "refused":
-      self._store.add_sign_in_attempt(kind, address, app, account, outcome)
+  def minute(self, now):
+    totals = Counter()
+    for second, counts in self._seconds:
+      if second > int(now) - 60:
+        totals.update(counts)
+    return Minute(totals["requests"], totals["errors"], totals["throttled"])
+
+  def sample_relay(self, now, relay, blocked=0):
+    self.relay, self.blocked = relay or {}, blocked
+    if not relay or "active" not in relay:
+      self._connections.clear()
+      return
+    point = (int(now), relay["active"])
+    if self._connections and self._connections[-1][0] == point[0]:
+      self._connections.pop()
+    self._connections.append(point)
+
+  # Rows the frontend drained: counts by client, host, app and status class.
+  def count(self, rows: list[dict], now: float) -> None:
+    hour = int(now) // HOUR * HOUR
+    bucket = self._bucket(now)
+    for row in rows:
+      n, cls = row["count"], row["class"]
+      bucket["requests"] += n
+      if cls == "5xx":
+        bucket["errors"] += n
+      app = apps.app_name(row["app"]) if row["app"] else "-"
+      self.requests[(app, cls if cls in CLASSES else "2xx")] += n
+      counts = self.traffic.setdefault((hour, row["client"], row["host"]), [0, 0])
+      counts[0] += n
+      counts[1] += n if cls == "5xx" else 0
+
+  @staticmethod
+  def _app_login(login):
+    status = login["status"]
+    if status == 429:
+      outcome = "refused"
+    elif status >= 500:
+      outcome = "error"
+    elif not login["to_app"]:
+      outcome = "blocked"
+    elif 200 <= status < 300:
+      outcome = "ok"
+    elif 300 <= status < 400:
+      outcome = "redirect"
+    else:
+      outcome = "wrong"
+    return dict(
+      kind="app",
+      outcome=outcome,
+      address=login["client"],
+      app=login["app"],
+      host=login.get("host"),
+      name=None,
+      t=login["time"],
+      http_status=status,
+    )
+
+  def app_logins(self, logins):
+    self._record([self._app_login(login) for login in logins])
+
+  def attempt(self, kind, outcome, address, app=None, name=None) -> None:
+    self._record(
+      [
+        dict(
+          t=int(time.time()),
+          kind=kind,
+          address=address,
+          app=app,
+          name=name,
+          outcome=outcome,
+          http_status=None,
+          host=None,
+        )
+      ]
+    )
+
+  def _record(self, rows):
+    log = self.auth_log()
+    # A blocked or throttled client can flood these, so keep them in memory only.
+    saved = [r for r in rows if r["outcome"] not in ("refused", "blocked")]
+    if saved:
+      with self._store._tx():
+        for row in saved:
+          self._store.add_sign_in_attempt(**row)
+    self.attempts.update((r["kind"], r["outcome"]) for r in rows)
+    # Newest first within the same second, like recent_sign_ins in SQLite.
+    log[:0] = reversed(rows)
+    log.sort(key=lambda r: r["t"], reverse=True)
+    del log[20:]
+
+  def auth_log(self):
+    if self._auth_log is None:
+      self._auth_log = list(self._store.recent_sign_ins())
+    return self._auth_log
 
   # Every 429 the gateway answers itself, by app name, ADMIN or DOMAIN_SIGN_IN.
   def throttle(self, app: str) -> None:
     self.throttled[app] += 1
+    self._bucket(time.time())["throttled"] += 1
 
   def lockdown(self) -> None:
     self.lockdowns += 1
 
   def lockout(self) -> None:
-    now = time.time()
     self.lockouts += 1
-    self._lockout_times.append(now)
-    while self._lockout_times[0] < now - DAY:
-      self._lockout_times.popleft()
 
   async def flush(self, now: float) -> None:
     counts, self.traffic = self.traffic, {}
@@ -176,18 +196,10 @@ class Metrics:
         pending[0] += requests
         pending[1] += errors
 
-  async def run(self, access_log: Path) -> None:
-    follower = AccessLog(access_log)
-    flushed = time.time()
+  async def run(self) -> None:
     while True:
-      lines = await asyncio.to_thread(follower.read)
-      now = time.time()
-      for line in lines:
-        self.take(line, now)
-      if now - flushed >= FLUSH_SECONDS:
-        await self.flush(now)
-        flushed = now
-      await asyncio.sleep(1)
+      await asyncio.sleep(FLUSH_SECONDS)
+      await self.flush(time.time())
 
   # Every series starts at 0: kelso reads a rate from two readings, so a series
   # first seen at 5 would lose the 5.
@@ -201,7 +213,10 @@ class Metrics:
         out.append(f'gw_requests_total{{app="{_label(app)}",class="{cls}"}} {n}')
     out.append("# TYPE gw_sign_in_attempts_total counter")
     for kind in KINDS:
-      for outcome in OUTCOMES:
+      outcomes = (
+        OUTCOMES + ("blocked", "error", "redirect") if kind == "app" else OUTCOMES
+      )
+      for outcome in outcomes:
         n = self.attempts[(kind, outcome)]
         out.append(
           f'gw_sign_in_attempts_total{{kind="{kind}",outcome="{outcome}"}} {n}'
@@ -218,22 +233,25 @@ class Metrics:
       "# TYPE gw_visitor_sessions gauge",
       f"gw_visitor_sessions {self._store.live_visitor_session_count()}",
     ]
+    r = self.relay
+    refused = {k: 0 for k in REFUSALS} | (r.get("closed") or {})
+    out += [
+      # kelso reads every few minutes: the most open at once since, not the
+      # number at that instant.
+      "# TYPE gw_relay_connections gauge",
+      f"gw_relay_connections {max((n for _, n in self._connections), default=0)}",
+      "# TYPE gw_relay_addresses gauge",
+      f"gw_relay_addresses {r.get('addresses', 0)}",
+      "# TYPE gw_relay_refused_total counter",
+      *(f'gw_relay_refused_total{{reason="{_label(k)}"}} {n}' for k, n in refused.items()),
+      "# TYPE gw_relay_bytes_total counter",
+      f'gw_relay_bytes_total{{direction="in"}} {r.get("bytes_in", 0)}',
+      f'gw_relay_bytes_total{{direction="out"}} {r.get("bytes_out", 0)}',
+      # Every request and relayed connection a rule turned away.
+      "# TYPE gw_blocked_total counter",
+      f"gw_blocked_total {self.blocked}",
+    ]
     return "\n".join(out) + "\n"
-
-  def windows(self, now: float) -> list[Window]:
-    found = []
-    for label, span in (("Last hour", HOUR), ("Last 24 hours", DAY)):
-      requests, errors = self._store.traffic_totals(int(now - span) // HOUR * HOUR)
-      found.append(
-        Window(
-          label,
-          requests,
-          errors,
-          self._store.failed_sign_in_count(now - span),
-          sum(t >= now - span for t in self._lockout_times),
-        )
-      )
-    return found
 
   def _ask_kelsod(self) -> dict:
     if not self._socket:
@@ -256,16 +274,31 @@ class Metrics:
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
+      by = lambda name, label: _by_label(metrics, prefix, name, label)
+      # Sign-in attempts are not counted by app: by what was signed in to, a
+      # word such as domain_account.
+      kinds = by("gw_sign_in_attempts_total", "kind")
+      kinds = {k.replace("_", " "): b for k, b in kinds.items()}
       graphs = [
-        _graph(title, _sum(metrics, prefix, name), since, until)
-        for title, name in (
-          ("Requests a second", "gw_requests_total"),
-          ("Sign-in attempts a second", "gw_sign_in_attempts_total"),
-        )
+        _graph_stacked("Requests a second", by("gw_requests_total", "app"), since, until),
+        _graph_stacked("Sign-in attempts a second", kinds, since, until),
+        _graph_stacked("Throttled a second", by("gw_throttled_total", "app"), since, until),
       ]
-      by_app = _by_app(metrics, prefix, "gw_throttled_total")
-      graphs.append(_graph_by("Throttled a second", by_app, since, until))
-      return History(since, until, graphs)
+      bytes_by = by("gw_relay_bytes_total", "direction")
+      relay = _graph_lines(
+        "From the internet, through the relay",
+        {
+          "connections open": _sum(metrics, prefix, "gw_relay_connections"),
+          "addresses": _sum(metrics, prefix, "gw_relay_addresses"),
+          "turned away /s": _sum(metrics, prefix, "gw_relay_refused_total"),
+          "blocked /s": _sum(metrics, prefix, "gw_blocked_total"),
+          "bytes in /s": sorted(bytes_by.get("in", {}).items()),
+          "bytes out /s": sorted(bytes_by.get("out", {}).items()),
+        },
+        since,
+        until,
+      )
+      return History(since, until, graphs, relay)
     except Exception as e:
       log.info("no history from kelsod: %s", e)
       return None
@@ -281,25 +314,54 @@ def _sum(metrics: dict, prefix: str, name: str) -> list[tuple[int, float]]:
   return sorted(buckets.items())
 
 
-def _by_app(metrics: dict, prefix: str, name: str) -> dict[str, list]:
-  found: dict[str, list] = {}
+def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, dict]:
+  found: dict[str, dict[int, float]] = {}
   for key, points in metrics.items():
     series, _, labels = key.removeprefix(prefix).partition("{")
-    if series != name or not (app := re.search(r'app="([^"]*)"', labels)):
+    if series != name or not (value := re.search(label + r'="([^"]*)"', labels)):
       continue
-    found.setdefault(app[1], []).extend((p["t"], p["v"]) for p in points)
-  return {app: sorted(points) for app, points in found.items()}
+    buckets = found.setdefault(value[1], {})
+    for p in points:
+      buckets[p["t"]] = buckets.get(p["t"], 0.0) + p["v"]
+  return found
 
 
-def _graph_by(title, by_app: dict[str, list], since, until) -> Graph:
-  shown = {
-    app: points
-    for app, points in sorted(by_app.items())
-    if len(points) > 1 and any(v for _, v in points)
-  }
-  peak = max((v for points in shown.values() for _, v in points), default=0.0)
-  series = [(app, _line(points, peak, since, until)) for app, points in shown.items()]
-  return Graph(title, "", peak, series=series)
+# One filled band for each series that was ever above zero, each on top of the
+# ones before it, so the top edge is the total.
+def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
+  shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
+  times = sorted({t for b in shown.values() for t in b})
+  if len(times) < 2:
+    return Graph(title, 0.0, series=[], stacked=True)
+  peak = max(sum(b.get(t, 0.0) for b in shown.values()) for t in times)
+  floor = [0.0] * len(times)
+  series = []
+  for name, b in shown.items():
+    top = [low + b.get(t, 0.0) for low, t in zip(floor, times)]
+    up = _line(list(zip(times, top)), peak, since, until)
+    down = _line(list(zip(times, floor))[::-1], peak, since, until)
+    series.append((name, f"{up} {down}"))
+    floor = top
+  return Graph(title, peak, series=series, stacked=True)
+
+
+def _short(v: float) -> str:
+  for unit in ("", "k", "M", "G"):
+    if v < 1000 or unit == "G":
+      break
+    v /= 1000
+  return f"{v:.3g}{unit}"
+
+
+# Unlike things on one plot: each line is drawn against its own peak, which
+# its name gives.
+def _graph_lines(title, by: dict[str, list], since, until) -> Graph:
+  series = [
+    (f"{name}, peak {_short(peak)}", _line(points, peak, since, until))
+    for name, points in by.items()
+    if len(points) > 1 and (peak := max(v for _, v in points))
+  ]
+  return Graph(title, 0.0, series=series)
 
 
 def _line(points, peak, since, until) -> str:
@@ -311,13 +373,6 @@ def _line(points, peak, since, until) -> str:
     return f"{x:.1f},{y:.1f}"
 
   return " ".join(xy(t, v) for t, v in points)
-
-
-def _graph(title, points, since, until) -> Graph:
-  peak = max((v for _, v in points), default=0.0)
-  if len(points) < 2:
-    return Graph(title, "", peak, points[0][1] if points else None)
-  return Graph(title, _line(points, peak, since, until), peak)
 
 
 def build_metrics(gw) -> FastAPI:

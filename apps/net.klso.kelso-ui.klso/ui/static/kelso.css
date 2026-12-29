@@ -189,11 +189,11 @@ th.num, td.num { text-align: right; }
 @media (max-width: 720px) {
   .frame { flex-direction: column; height: auto; min-height: 100vh; }
   .side { width: auto; overflow: visible; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; }
-  .stripes { left: auto; right: 0; transform: scaleX(-1); }
-  .side-burger { display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; }
+  .side > .stripes { transform: scale(.7); transform-origin: top left; }
+  .side-burger { margin-left: 32px; display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; }
   .side-burger .line-icon { width: 18px; height: 18px; }
-  .side-toggle { display: block; position: absolute; top: 6px; left: 8px; width: 30px; height: 28px; margin: 0; opacity: 0; }
-  .side-brand { flex: 1; min-width: 0; padding: 0 40px 0 0; }
+  .side-toggle { display: block; position: absolute; top: 6px; left: 40px; width: 30px; height: 28px; margin: 0; opacity: 0; }
+  .side-brand { flex: 1; min-width: 0; padding: 0; }
   .side-brand .side-version { display: none; }
   .side-name { flex-direction: row; align-items: center; gap: 7px; }
   .side-name > .mark { display: block; }

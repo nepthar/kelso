@@ -16,6 +16,7 @@ from kelso.cli import (
   cron,
   deploy,
   doctor,
+  gateway,
   list_apps,
   load,
   logs,
@@ -75,6 +76,7 @@ COMMANDS = [
   cron,
   repo,
   routes,
+  gateway,
   sign_in,
   secret,
   system,
@@ -128,6 +130,8 @@ Advanced
   net APP           What an app behind kproxy reaches; allow or deny domains
   route             Gateway providers and manual routes:
                     list | add | remove | check | add-provider
+  gateway           A kelso-gw gateway's live requests and blocking rules:
+                    requests | rules | preview | block | unblock
   sign-in           How a gateway would sign a visitor into an app:
                     test | answer
   secret            Host secrets and the recovery phrase:

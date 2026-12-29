@@ -143,6 +143,5 @@ The certificate is self-signed and written into the `tls` data volume on first
 start, so a browser warns once and the fingerprint holds across restarts.
 Removing the volume regenerates it on the next start. The route declares
 `scheme = "https"`, which tells a proxy to dial the container over TLS;
-nginx-proxy-manager accepts a self-signed upstream as is, and a
-Traefik-backed provider needs its `serversTransport` set to skip
-verification.
+nginx-proxy-manager and kelso-gw accept a self-signed upstream as is; a
+proxy that checks upstream certificates must be told to skip that check.

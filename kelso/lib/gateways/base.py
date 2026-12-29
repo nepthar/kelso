@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.apps import AppID
 from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
-from kelso.lib.manifest import Scheme, SignInEntry
+from kelso.lib.manifest import Scheme, SignInSpec
 from kelso.lib.route_address import RouteAddressError
 from kelso.lib.spec import PRIMARY_ROUTE_NAME
 from kelso.lib.store import KelsoStore
@@ -26,7 +26,9 @@ class RouteSpec:
   domain: str
   scheme: Scheme = Scheme.HTTP
   name: str = PRIMARY_ROUTE_NAME
-  sign_in: SignInEntry | None = None
+  sign_in: SignInSpec | None = None
+  desc: str = ""
+  admin: bool | None = None  # Manual registrations have no manifest route.
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,11 @@ class GatewayProviderError(RuntimeError):
 
 
 class GatewayProviderUnreachable(GatewayProviderError):
+  pass
+
+
+# The gateway found the request itself wrong and changed nothing.
+class GatewayProviderRefused(GatewayProviderError):
   pass
 
 

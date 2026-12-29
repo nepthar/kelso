@@ -68,6 +68,11 @@ class FakeDocker:
         }
       )
       self.state.write_text(json.dumps(containers))
+    elif args[:3] == ["compose", "up", "--exit-code-from"]:
+      unit = args[3]
+      exits = self.state.with_name("fake-await-exit")
+      code = int(exits.read_text()) if exits.exists() else 0
+      return code, f"{unit} says hello\n", ""
     elif args[:2] == ["compose", "down"] or (
       args[:2] == ["compose", "-p"] and args[3:] == ["down"]
     ):

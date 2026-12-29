@@ -59,7 +59,7 @@
     {% for s in sessions %}
     <tr>
       <td class="name" title="{{ s.user_agent }}">{{ s.user_agent | browser }}{% if s.id == this_session %} <span class="muted">(this one)</span>{% endif %}</td>
-      <td class="mono">{{ s.address }}</td>
+      <td class="mono" data-address>{{ s.address }}</td>
       <td class="mono muted" title="{{ s.last_seen | when }}">{{ s.last_seen | ago }}</td>
       <td class="act"><form method="post" action="/own/sessions/{{ s.id }}/end"><button>Sign out</button></form></td>
     </tr>
@@ -70,4 +70,5 @@
   {% endif %}
 </div>
 </main>
+<script type="module" src="{{ asset('js/addresses.js') }}"></script>
 {% endblock %}

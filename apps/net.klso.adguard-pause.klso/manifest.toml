@@ -26,4 +26,4 @@ volumes = { script = "/app/app.py" }
 healthcheck = ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8099/', timeout=3)"]
 
 [run.main.routes]
-main = { port = "8099" }
+main = { port = "8099", admin = true }

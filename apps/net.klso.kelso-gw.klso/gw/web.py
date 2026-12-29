@@ -1,10 +1,10 @@
 import asyncio
-import ipaddress
 import time
-from pathlib import Path
 
+import frontend
 import stripes
 import themes
+import throttle
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 from presentation import environment
@@ -22,30 +22,6 @@ COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
 SIGN_IN_SECONDS = 0.05
 PASSWORD_LENGTH = 8
-LAN_NETWORKS = tuple(
-  ipaddress.ip_network(net)
-  for net in (
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "127.0.0.0/8",
-    "169.254.0.0/16",
-    "::1/128",
-    "fc00::/7",
-    "fe80::/10",
-  )
-)
-# Traefik passes these on untouched. A tunnel such as Cloudflare's connects
-# from the host itself, so only these tell its visitors from the LAN.
-FRONT_PROXY_HEADERS = (
-  "cf-connecting-ip",
-  "cf-ray",
-  "cdn-loop",
-  "true-client-ip",
-  "forwarded",
-  "via",
-)
-
 PAGE_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   "X-Frame-Options": "DENY",
@@ -79,13 +55,21 @@ def browser(agent: str) -> str:
   return f"{name} on {system}" if system else name
 
 
-def ago(t: float) -> str:
-  seconds = max(0, time.time() - t)
+def _span(seconds: float) -> str:
   for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
     if seconds >= size:
       n = int(seconds // size)
-      return f"{n} {unit}{'s' if n > 1 else ''} ago"
-  return "just now"
+      return f"{n} {unit}{'s' if n > 1 else ''}"
+  return ""
+
+
+def ago(t: float) -> str:
+  span = _span(time.time() - t)
+  return f"{span} ago" if span else "just now"
+
+
+def time_left(t: float) -> str:
+  return f"in {_span(t - time.time()) or 'under a minute'}"
 
 
 def client_address(request) -> str:
@@ -93,54 +77,15 @@ def client_address(request) -> str:
   return forwarded.split(",")[-1].strip() or request.client.host
 
 
-def network_gateways(proc: Path = Path("/proc/net")) -> frozenset | None:
-  try:
-    v4 = (proc / "route").read_text().splitlines()[1:]
-    v6 = (proc / "ipv6_route").read_text().splitlines()
-  except OSError:
-    return None
-  found = {
-    ipaddress.IPv4Address(bytes.fromhex(fields[2])[::-1])
-    for fields in map(str.split, v4)
-    if len(fields) > 2 and fields[1] == "00000000" and int(fields[2], 16)
-  }
-  if not found:
-    return None
-  found |= {
-    ipaddress.IPv6Address(bytes.fromhex(fields[4]))
-    for fields in map(str.split, v6)
-    if len(fields) > 4 and int(fields[0], 16) == 0 and fields[1] == "00"
-    if int(fields[4], 16)
-  }
-  return frozenset(found)
+def from_lan(request) -> bool:
+  return request.headers.get(frontend.ORIGIN_HEADER) == "lan"
 
 
-def from_lan(request, gateways: frozenset | None) -> bool:
-  """`gateways` are the Docker network's own addresses: Docker's userland proxy
-  and anything forwarding on the host arrive from them. None when unknown, and
-  then nothing is the LAN.
-  """
-  if gateways is None:
-    return False
-  h = request.headers
-  # Traefik replaces both with the address it saw, so any other value came
-  # past it.
-  seen = h.getlist("x-forwarded-for")
-  if len(seen) != 1 or "," in seen[0]:
-    return False
-  address = seen[0].strip()
-  if h.get("x-real-ip", address) != address:
-    return False
-  if any(name in h for name in FRONT_PROXY_HEADERS):
-    return False
-  try:
-    ip = ipaddress.ip_address(address)
-  except ValueError:
-    return False
-  ip = getattr(ip, "ipv4_mapped", None) or ip
-  if ip.version == 6:
-    ip = ipaddress.IPv6Address(int(ip))
-  return ip not in gateways and any(ip in net for net in LAN_NETWORKS)
+# The internet's addresses are apart from the LAN's: a relay or web gateway
+# reports any address it likes, the LAN's own included.
+def throttle_key(request) -> str:
+  place = "lan" if from_lan(request) else "internet"
+  return f"{place} {throttle.address_key(client_address(request))}"
 
 
 def set_cookie(response, name: str, token: str, max_age: int = COOKIE_MAX_AGE) -> None:
@@ -169,31 +114,52 @@ def parse_cookies(
   return token, "; ".join(kept)
 
 
+# Waits until SIGN_IN_SECONDS after a password check started, so that how long it
+# took says nothing about the account.
+async def steady(started: float) -> None:
+  await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+
+
 async def steadily(checking):
   started = time.monotonic()
   response = await checking
-  await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+  await steady(started)
   return response
 
 
 class Web:
-  def __init__(self, instance_id: str = "", *, dev_mode: bool = False, theme=None):
+  def __init__(
+    self,
+    instance_id: str = "",
+    *,
+    dev_mode: bool = False,
+    theme=None,
+    assets_under: str = "",
+  ):
     self.dev_mode = dev_mode
     # Browsers keep a Secure cookie from http://localhost, but not a __Host- one.
     self.visitor_cookie = "kelso_gw" if dev_mode else VISITOR_COOKIE
     self.admin_cookie = "kelso_gw_admin" if dev_mode else ADMIN_COOKIE
     self.host_cookie = HOST_COOKIE
     self.state_cookie = STATE_COOKIE
-    self.our_cookies = {self.visitor_cookie, self.host_cookie, self.state_cookie}
+    self.our_cookies = {
+      self.visitor_cookie,
+      self.host_cookie,
+      self.state_cookie,
+      self.admin_cookie,
+    }
 
     self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
-    self.templates = Jinja2Templates(env=environment(self.theme, instance_id))
+    self.templates = Jinja2Templates(
+      env=environment(self.theme, instance_id, assets_under)
+    )
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
     )
     self.templates.env.filters["browser"] = browser
     self.templates.env.filters["ago"] = ago
+    self.templates.env.filters["time_left"] = time_left
     self.templates.env.globals["app_name"] = apps.app_name
 
   def page(self, request, name: str, status: int = 200, **context):

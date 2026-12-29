@@ -1,58 +1,109 @@
 # Kelso Gateway (kelso-gw)
 
 One HTTPS proxy for every app's routes, on ports 80 and 443, that can ask
-visitors for a passcode before they reach an app. A kelso gateway provider
+visitors to sign in before they reach an app. A kelso gateway provider
 (`kind = "kelso_gw"`): assign an app's route to it and the app answers at
-`https://<name>.<domain>`, with one wildcard certificate from Let's Encrypt by
-DNS-01.
+`https://<name>.<domain>`, with a wildcard certificate for each of your
+domains from Let's Encrypt by DNS-01.
 
-Two containers. `proxy` is stock Traefik. `main` is the gateway service in
-`gw/`: it receives routes from kelso over its admin API, writes Traefik's
-config, serves the sign-in host and the admin page, and tells Traefik whether
-a request may go through to apps behind sign-in. Its state is one SQLite
-database, `gateway.db`, in the `data` volume.
+Two containers, and a one-shot. `proxy` is the frontend, a small Go program
+in `fe/`: it holds the certificates, tells the LAN from the internet, and
+passes requests on to apps. Before it starts, `build` compiles `fe/` into the
+`fe_bin` volume, or exits at once if the program there was compiled from the
+same source, for the same machine, with the same Go. So the first start, and
+the first after an update that changes `fe/`, needs the internet and takes
+longer, most of all on a Raspberry Pi. `main` is the
+gateway service in `gw/`: it receives routes from kelso over its admin API,
+sends the frontend every route, serves the sign-in host and the admin page,
+and tells the frontend whether a request may go through to apps behind
+sign-in. Its state is one SQLite database, `gateway.db`, in the `data`
+volume. The two trust each other by `link_key`, which kelso makes.
 
 ## Set it up
 
-DNS-01 proves you control the domain by writing a DNS record, so no port has
+DNS-01 proves you control a domain by writing a DNS record, so no port has
 to be open to the internet and the domain can be one you use only on your own
 network. The certificate covers `<domain>` and `*.<domain>`. The domain's DNS
 must be hosted at Cloudflare, the only provider kelso-gw knows.
 
 ```bash
 kelso load kelso-gw
-kelso config kelso-gw --edit     # domain, acme_email, dns_provider, dns_api_token, admin_password
+kelso config kelso-gw --edit     # acme_email, dns_provider, admin_password
 kelso start kelso-gw
-kelso route add-provider home --kind kelso_gw   # domain: yours
+```
+
+The gateway starts with no domain and serves only its admin page. Open [it](#the-admin-page),
+the app's `main` route, and on Settings choose **Add domain**:
+the domain's name and [a Cloudflare token for its zone](#a-dns-token-for-one-zone).
+The Domains card then shows its certificate arriving. Then tell kelso to send
+routes there:
+
+```bash
+kelso route add-provider home --kind kelso_gw   # domain: the one you added
 kelso config <app> route.main=home
 kelso restart <app>
 ```
 
-The app is now at `https://<its subdomain>.<domain>`, behind its auth
-gateway: no one gets in until you make it a passcode or grant it to a domain
-account on the admin page, or turn its auth gateway off. An app routed here
-before the auth gateway was on by default keeps it off.
+The app now answers at `https://<its subdomain>.<domain>`. Kelso advertises
+non-admin routes to everyone on the LAN by default: the hostname starts with
+one grant, Anyone, Local, Normal. Normal leaves sign-in to the app, so
+**anyone on the LAN can use an app that has no sign-in of its own**. Review
+the hostname's grants before enabling Internet access. A port the app
+publishes separately still has only the app's own security.
 
-kelso-gw's access card shows one DANGER item: it holds `kelso.sign_in`, which
-lets it ask kelsod to start app sign-ins for apps whose bundle declares
-`[sign_in.<route>]`. It never holds the admin socket.
+kelso-gw's access card shows two DANGER items. `kelso.sign_in` lets it ask
+kelsod to start app sign-ins for apps whose bundle declares
+`[sign_in.<route>]`. `kelso.app` lets it read recorded metrics and app icons.
+It never holds the admin socket.
 
 On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
+Every visitor there arrives from Docker's own address, so every visitor,
+yours included, is from the internet: turn **Internet** on in **Status** and
+select **Internet** when sharing each app you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
 destination's certificate is not checked. A name may be nested, such as
 `tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
 
+### Several domains
+
+Register routes on the sign-in domain: the first one you added, or the one
+`sign_in_domain` names in `kelso config kelso-gw --edit`. Visitors sign in at
+`home.<that domain>`. Changing it takes a restart of kelso-gw, signs visitors
+out, stops serving routes under the old domain and changes each web gateway's
+Origin Server Name.
+
+Other domains cannot serve routes yet.
+
+- **A domain under another one**, such as `lab.example.com` beside
+  `example.com`, takes the names under it: they get its certificate and
+  token, and are outside the sign-in domain if the other one is it. It
+  cannot be added while such a name is already routed under the other
+  domain. Remove that route first, then add it under the new domain.
+- **A domain is removed only when no route uses it.** Remove its routes first.
+- **Upgrading from a gateway whose domain was in `kelso config`** is done by
+  hand, and its routes start over. Update kelso on every host that sends this
+  gateway routes, a `kelso_gw_remote` host included. Add the domain again
+  with Add domain, before any other, so that it is the sign-in domain: its
+  stored certificates are used. Restart each app so kelso sends its routes
+  again, and add manual routes again. Each route's switches come back with
+  its name.
+
 ### A DNS token for one zone
 
-`dns_api_token` is a Cloudflare API token. Traefik uses it to look up the
-zone's id and to write a `_acme-challenge` TXT record whenever it gets or
-renews the certificate, about every 60 days. Make one that reaches only the
-zone holding `<domain>`: for `apps.example.com` that is `example.com`, so the
-token can change every record in `example.com`.
+Each domain has a Cloudflare API token, entered with Add domain. The frontend
+uses it to look up the zone's id and to write a `_acme-challenge` TXT record
+whenever it gets or renews the certificate, about every 60 days. Make one that
+reaches only the zone holding the domain: for `apps.example.com` that is
+`example.com`, so the token can change every record in `example.com`.
+
+The token is kept in `gateway.db`, in the gateway's `data` volume, as the relay
+key is: not in kelso's encrypted config, so a backup of that volume holds it,
+and whoever has the admin password can replace it but never read it back.
+Entering a domain that is already there, with a new token, replaces its token.
 
 In Cloudflare's dashboard, under My Profile, API Tokens, Create Token, start
 from the "Edit zone DNS" template or from scratch, and give it:
@@ -64,36 +115,171 @@ from the "Edit zone DNS" template or from scratch, and give it:
 - **TTL:** none, or remember to make a new token before it ends: renewals
   fail without one.
 
-Cloudflare shows the token once. Paste it into `kelso config kelso-gw
---edit`. Traefik's DNS library suggests a token for all zones, so that it can
-find the zone's id; kelso-gw has not yet been tried with one limited to a
-single zone. If the certificate fails with an error about finding the zone,
-`kelso logs kelso-gw` says so.
+Cloudflare shows the token once. Paste it into Add domain. If the certificate
+fails, the Domains card on Settings and `kelso logs kelso-gw` say why. The
+gateway tries once when it first has the domain, a new token for it or a new
+name to cover, and once each time it restarts still without one. It does not go on trying,
+because Let's Encrypt allows few failures an hour. Fix the cause, then press
+**Recheck DNS** on the Domains card. Renewals are tried again by themselves.
 
 ### Your own network
 
-To use the domain on your own network, point `<domain>` and `*.<domain>` at
-the kelso host's LAN address, in public DNS or your network's own DNS. Some
-routers refuse public names that resolve to private addresses ("DNS rebinding
-protection"); their DNS settings have an exception list for that.
+To use a domain on your own network, point `<domain>` and `*.<domain>` at
+the kelso host's LAN address, in public DNS or your network's own DNS (see
+[split DNS](#at-home-dns-picks-the-way-in)). Some routers refuse public names
+that resolve to private addresses ("DNS rebinding protection"); their DNS
+settings have an exception list for that.
 
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Routes, leave **Internet** off. New apps start with **Auth gateway**
-on. For a shared page anyone at home can open, turn **Auth gateway** off
-for that app. An app can still ask for its own login.
+In **People**, open **Anyone** and select only **Local network**.
+Check that the hostname appears under **Group Access** with **Local network**.
+If it is missing, add that grant. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
 settings apply to this gateway. The app's own host port and any other
 gateway provider are separate ways to reach it.
 
+## The LAN and the internet
+
+The frontend sorts every request by how it arrived, never by what it claims.
+A request is from the LAN when it came straight from a private, loopback or
+link-local address—or a CIDR listed in `extra_lan_subnets` (`kelso config kelso-gw --edit`, e.g. a Tailnet)—that is not the Docker network's own gateway, and carries
+no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
+`CF-Connecting-IP`, `CF-Ray`, `CDN-Loop` or `True-Client-IP`, in any
+spelling). Anything else is the internet. [The sign-in
+protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
+
+**Internet access** starts off on a new gateway. Turn it on under **Status**
+when you want to serve visitors outside your network (through direct
+connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
+direct connections to ports 80 and 443 are refused until at least one route has
+an Internet grant, so the sign-in host is not left open on an idle gateway. On
+Docker Desktop every visitor arrives from Docker's gateway address and counts as
+Internet.
+
+### Through a Bouncer relay
+
+A relay is a small public machine, such as a cheap VPS, that passes visitors
+to this gateway through a tunnel the gateway dials out. No port is opened at
+home, it works behind CGNAT, and HTTPS still ends here: the relay sees names,
+addresses and how much traffic, never what is in it. Its port 80 only
+redirects to HTTPS. While the relay is down, the household still reaches apps
+directly, as long as your own network's DNS points at this host.
+
+We recommend a dedicated VPS with **512 MiB of RAM** for the default
+256 simultaneous visitor connections. See [Bouncer's memory measurements](fe/bouncer/README.md#relay-memory-and-capacity)
+before raising the limit.
+
+1. On Settings, under Relay, open "Set up the relay machine". On the VPS
+   allow TCP 80, TCP 443 and UDP 43010. We recommend Linux with systemd 250
+   or newer, sudo, Git and Go 1.21 or newer with toolchain downloads enabled.
+   Run the systemd command and paste the key at the prompt. The command builds
+   the latest release and installs a non-root service. Settings also has a
+   Docker alternative. Use only one. For an unreleased gateway, build the
+   matching checkout as described in [Bouncer's README](fe/bouncer/README.md#running-the-relay).
+2. Enter one of the gateway's domains there and Save. On each connection the
+   gateway looks up `_bouncer-check.<that domain>` through the public DNS
+   servers it uses for CAA and connects on UDP 43010. To dial a specific
+   machine instead, enter `host:port` (for example, `203.0.113.7:43010`).
+   One relay carries every domain: it routes by name.
+3. For each domain with a name to publish, add the CAA record Settings shows
+   under Certificates to that domain's DNS, and remove any other. Whoever controls the machine public DNS points at could otherwise
+   get a certificate for your names; with the record, only this gateway's ACME
+   account can. Settings shows it field by field as Cloudflare's DNS form asks
+   for it, and as one record for other tools. If the domain already has a CAA
+   record, such as one naming an earlier install's ACME account, edit it instead
+   of adding a second. The gateway never writes this record, only shows it, and
+   offers the relay no name until it is in place. Until then it checks every
+   minute, and afterwards every hour.
+4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
+   for the domain. While it is on, Cloudflare answers with CAA records of its
+   own beside yours, and every name is refused.
+5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
+   record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
+   DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
+6. In Apps, open each hostname to publish and give access over the Internet. Nothing is offered
+   to the relay before that.
+
+**New key** replaces the key if someone else saw it or the Docker command.
+Repeat setup with the new key. Until then the two ends refuse each other and
+no relay visitor gets through. Anyone with the key can take
+over the relay and publish any name. The gateway checks certificates and CAA
+before it sends names to the relay.
+
+The Domains card on Settings has a row for each domain: whether its
+certificate is ready, whether its CAA record is in public DNS, where public
+DNS and this gateway's own resolver point one of its names, and whether the
+relay carries any of them. The resolver the gateway asks may not be the one
+your devices use, so check LAN DNS from a device when it matters. The card is
+not live: the gateway looks again each minute while a lookup fails or a
+record needs changing, and each hour after. **Recheck DNS** looks at once, and
+tries again for a certificate that is not ready. Under Relay,
+only names that need attention appear, each with a reason. Removing a route's
+Internet grants (or turning Internet off on Status)
+withdraws its name and ends the connections it has open from the internet.
+A name the relay carries has been sent to the connected relay, which does
+not show that a visitor can reach it: open the app from outside your network
+before sharing its link.
+
+A visitor through a relay is always from the internet, whatever address the
+relay reports. An address of a private network is passed to apps as
+`192.0.0.8`, which belongs to no one, so an app that trusts its own network
+does not trust a relay's word for it.
+
+### Through a Cloudflare Tunnel
+
+New web gateway, on Settings, makes a name that identifies your tunnel, and
+shows what to type into Cloudflare: the service, and an **Origin Server Name**
+under the tunnel's TLS settings, a name under the sign-in domain. Give the tunnel a public hostname for each route
+with an Internet grant, and one for the sign-in host. Connecting it
+publishes nothing by itself. Treat the Origin Server Name as a secret: a
+visitor who knows it can claim any address from the internet, never the LAN.
+After connecting it, open an app through Cloudflare and check **Live** on the
+admin page: the request should show `internet, web gateway` with the visitor's
+own address. Any direct connection carrying forwarding IP headers
+(`CF-Connecting-IP`, `CF-Ray`, `True-Client-IP`, `X-Forwarded-For`,
+`X-Real-IP`, `Forwarded`) without matching a configured web gateway's Origin
+Server Name is refused with `403` (`Untrusted proxy` in Live), so a
+misconfigured or removed proxy fails closed rather than losing visitor addresses.
+
+Cloudflare ends HTTPS on this path, so it can read what passes through. Its
+proxied names need certificates from Cloudflare's own CAs, which the relay's
+CAA record forbids, so one domain can use a relay or a Cloudflare Tunnel, not
+both.
+
+## At home, DNS picks the way in
+
+A device at home goes wherever DNS sends it. If public DNS points the
+domain's names somewhere other than the kelso host, such as a relay or a web
+gateway, a phone at home follows it out and back, counts as a visitor
+from the internet, and loses the app when the home's internet connection is
+down. With split DNS, your network's own resolver answers with the kelso
+host's LAN address instead, so devices at home connect straight to it and
+count as the LAN, while the rest of the world keeps the public answer. Kelso
+runs no DNS server; use your router's or AdGuard Home.
+
+- **A router** with local DNS records (often "host overrides", "local DNS" or
+  "static DNS"): add `<domain>` and a wildcard for `*.<domain>`, both to the
+  kelso host's LAN address. Where it takes dnsmasq options, as OpenWrt does,
+  `address=/apps.example.com/192.168.1.10` covers the name and every name
+  under it.
+- **AdGuard Home**: under Filters, DNS rewrites, add `apps.example.com` and
+  `*.apps.example.com`, each answering `192.168.1.10`. Point the router's
+  DHCP at AdGuard Home as the network's DNS server, so every device asks it.
+
+Check from a phone on Wi-Fi: the admin page's Live lists its requests from
+its LAN address. A device or browser set to its own encrypted DNS skips your
+resolver and takes the public way.
+
 ## The admin page
 
 The gateway's `main` route, on HTTPS with a self-signed certificate made at
-first start and kept in the `traefik` temp volume, so the browser's warning
-exception lasts until that volume is cleared. It asks for `admin_password`
+first start and kept in the `admin_cert` temp volume, so the browser's warning
+exception lasts until that volume is cleared. It answers before the domain's
+certificate arrives, and when getting one fails. It asks for `admin_password`
 (`kelso config kelso-gw --edit`). It answers only a request that came in
 through its own port, and never one that came in on port 443, even through a
 route whose address is the gateway itself. A
@@ -103,55 +289,112 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Five pages:
+The sidebar groups Apps, People and Status under **Gateway** and All Grants, Live, Rules,
+Settings and Manual under **Advanced**.
 
-- **Status**: requests, errors, failed sign-ins and lockouts in the last hour
-  and day; the top addresses by requests and the latest failed sign-ins; 24
-  hours of history from kelso; every route, the certificates and their
-  issuers, every visitor session (with a button to end it), the clients an
-  app vouched for by its `check` in the last hour, and live requests through
-  Traefik.
-- **Routes**: every app routed here, with its icon (for an app on this host),
-  its auth gateway and Internet switches, and who made its route: `kelso`,
-  `you` (added on this page), or a token's name. Any route can be removed;
-  kelso puts its own back the next time the app is loaded or restarted.
-  Turning an app's auth gateway off signs out its visitors. An app's open and
-  login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
-  are counted under its switch, with the paths in a tooltip: requests there
-  skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
-  carrying the app's own token also skips sign-in once the app has said the
-  token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
-  read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
-  `400` whoever asks, except on an app with its sign-in off, on the internet
-  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
-  visitors see that it is paused.
-- **Internet**, on Routes: off, the default, a visitor from the internet is
-  refused before any sign-in page. On, a request carrying a token the app
-  accepts on its `check` passes from the internet as from the LAN. For an app
-  with its auth gateway on and open or login paths, a second switch, "open and
-  login paths too", decides whether the internet gets them or meets the sign-in
-  there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
-  says how a request is sorted. An app served to the internet before this
-  switch existed is not served there until you turn it on.
-- **Accounts**: every domain account, with deactivate and delete. A
+- **Apps** opens first. Each hostname has its own row with local and internet
+  access. Open a row and choose **Give access**, then pick a person. Local
+  network is checked to start. Check Internet to include it. Link an existing
+  app account for automatic sign-in in a browser. **Account Access** lists
+  individual permissions, including overlapping ones. **Group Access** lists
+  permissions for Anyone. Open **Route details** for the destination, who
+  added the route and the option to remove it when Kelso doesn't manage it.
+- **Status** has the **Local** and **Internet** switches. Turning one off
+  closes access from that network and keeps permissions. Status counts active
+  local routes and shows the connected relay, the address it sees and open
+  connections against the limit. Direct and web gateway connections do not
+  count toward this limit. Traffic, visitor sessions and recent sign-in
+  results refresh every five seconds. See **Settings → Network Ranges** for
+  the local and internet address ranges, including any `extra_lan_subnets`.
+- **All Grants** lists each saved grant separately, including overlapping grants,
+  deactivated accounts and hostnames the original app no longer has. Search by
+  person, hostname or linked account and filter by network or status. Open a
+  status to see why a grant may be inactive. A grant without a current route
+  on the sign-in domain can only be removed.
+- **Live** sorts routes by outgoing response bytes per second, including
+  streams and WebSockets. Click a column heading to change the sort order.
+  A dash means no rate is available yet. Live also shows
+  the busiest addresses and the latest 100 matching entries by event time.
+  Relay refusals arrive in batches and appear at the time they happened.
+  Click an internet request to block similar requests.
+  All, Allowed and Denied filter requests.
+  Denied includes sampled relay refusals, requests the gateway turned away and app responses of `401`,
+  `403`, `421` or `429`. Denied also shows requests from the internet to login
+  paths, which count toward a lockdown whatever the app answers. The frontend
+  keeps the last 1000 allowed and the last 1000 denied, so a busy app does not push
+  out what led to a lockdown. `GET /api/requests?show=denied&limit=1000` reads
+  the retained denied entries, oldest first. The API defaults to 100 entries.
+- **Rules** shows active and recently ended rules. Click an active rule to
+  edit it. Saving keeps its expiration, shown with the time left, unless you
+  choose another duration.
+  A change to the conditions ends the original and starts a new rule with
+  its own ID and counts. The original retains the last reported counts.
+  Editing just the note or duration keeps the current rule.
+  Reapply starts a new rule with the same conditions, note and full duration.
+  A rule blocks matching requests from the internet with
+  `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
+  never applies to a visitor on the LAN or to this admin page. Its conditions
+  are addresses or ranges, hosts, methods, a path or path prefix, and text in
+  the user agent; all given must hold. An IPv6 address stands for its whole
+  `/64`, since one visitor can usually pick any address in it; write `/128`
+  after it to block it alone. A path is compared as an app reads it:
+  decoded, with `.` and `..` resolved, in any case. The dialog shows what the
+  rule would have matched among the frontend's last 1000 requests, or the last
+  1000 denied when opened from there, before Block works. The gateway enforces every rule itself. Rules of only addresses and
+  hosts also go to the relay, as many as it has room for, so that those
+  connections are dropped before they reach home. The count adds both: requests
+  blocked here and connections the relay dropped, which it reports every few
+  seconds. Where Docker's port mapping
+  shows every direct visitor as the container's gateway, the LAN cannot be
+  told from the internet, and no rule applies to direct visitors; Live shows
+  them as "LAN or internet".
+- The **Enabled** switch in Apps pauses both networks and keeps the grants.
+  A route you create with **Add route** starts closed unless
+  you tick **Let anyone on your network open it**.
+- **Every change shows its effect first**: who gains or loses access on each
+  network, what they keep and through which grant. A grant for a closed
+  network says what it is waiting for. The preview comes from the same code
+  that decides requests.
+- **No route now**, in Apps, lists what is saved for an app that no
+  longer has the hostname. It lets no one in. It counts again only if the same
+  app ID takes the same hostname back. Status links here when a domain account
+  has such a grant. For a grant whose app account the app no longer lists, it
+  links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
+- **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and its grants. A new domain account's first
+  password and shows it once, and two tables. **Account Access** shows the apps,
+  networks and linked accounts for that person. **Group Access** shows what
+  everyone can use. Select a status to see details for that grant.
+  Its status is `ok`, `warning` when a stronger grant overrules it or it waits
+  for a switch, or `alert` when it cannot do what it says. **Manage access for everyone**
+  below the list opens the grants that cover everyone. A new domain account's first
   password is made the same way.
-- **Passcodes**: every passcode, its app and the account it signs in as.
-- **Settings**: the welcome message, how long a visitor stays signed in, when
-  a lockdown starts and how long it lasts, and tokens.
+- **Settings**: the welcome message, how long a visitor stays signed in, how
+  long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
+  certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
-Status page graphs the last 24 hours of them: requests, sign-in attempts, and
-throttled requests by app, meaning every `429` the gateway answers itself, with
-an app left out until it has been throttled. Each address's requests by hour,
-and every sign-in attempt, stay in `gateway.db` for 30 days.
+Live page graphs the last 24 hours of them: requests, sign-in attempts, and
+throttled requests by app, meaning every `429` from a per-address limit or a
+sign-in refused for a lockdown, with
+an app left out until it has been throttled. The frontend answers for a
+locked-down app, and for an address it is turning away, without counting those.
+Each address's requests by hour,
+and successful and failed sign-ins stay in `gateway.db` for 30 days.
+The Auth Log shows the latest 20 attempts, including requests to declared
+app login paths. Successful GETs and GET redirects are omitted because they
+can simply load a form. App login results are HTTP responses. Accepted means a 2xx
+response, which can also start a multi-step login such as Quick Connect.
+The gateway records the client address, app, hostname and status without inspecting
+credentials. Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
-A token lets a program add or remove routes through the gateway's route API
-with `Authorization: Bearer <key>`. The key is shown once, when the token is
-made. A token changes only routes it made. Deleting a token stops it working;
-its routes stay.
+A token lets a program use the gateway's API under `/api` with
+`Authorization: Bearer <key>`. The key is shown once, when the token is made,
+with what it may do: add and remove routes, see live requests and rules, or
+see them and add and end rules. The `kelso` token may do all three; `kelso
+gateway` on this host uses it (`kelso agent-help gateway`). A token changes only
+routes it made. Deleting a token stops it working; its routes and rules stay.
 
 A token's address says where its apps are:
 
@@ -175,48 +418,35 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each app's **auth gateway** switch, on for a new route:
+A domain account can have a different grant for each hostname. A grant
+can let Johnny through to Jellyfin's own sign-in or automatically sign him
+in as the app account `family`. If that app account becomes unavailable,
+Johnny still has Normal access. Choose Local network, Internet or both.
+A specific network wins when two grants name different app accounts.
+Apps shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
+for each network.
 
-- **off**: visitors pass straight to the app, and to its own sign-in if it
-  has one.
-- **on**: a visitor must type one of the app's passcodes, or sign in with a
-  domain account granted the app.
-
-A domain account is a username and password for the whole domain, with a
-**grant** for each app it may open: "grant johnny access to jellyfin as
-family". One domain account can be `steve` in one app and `family` in
-another. A grant with no account lets the visitor through to the app's own
-sign-in. Grants only matter where the auth gateway is on; a domain account
-with no grant for such an app is told it is unauthorized.
-
-A passcode has a name and one meaning: **sign in as** an account in the app
-(apps whose bundle has a `[sign_in.<route>]` level), or **pass through** to the app's own
-login. Deleting a passcode or changing its value signs out everyone who used
-it.
-
-At the `header` level the gateway sends the app's headers on every request.
-At the `session` level it asks the app's host to start an app session for
+With kind `header` the gateway sends the app's headers on every request.
+With kind `session` it asks the app's host to start an app session for
 each browser it links to the app, gives the browser the result's cookies, and
 writes its browser storage from `/.kelso/handoff` on the app's own host. When
-that browser's sign-in ends (sign-out, ended session, changed grant or
-passcode, auth gateway turned off, removed route), the gateway asks for the
+that browser's sign-in ends (sign-out, ended session, changed grant,
+removed route), the gateway asks for the
 app session to be ended, within a minute, and keeps asking until it is. A
 visitor who signs out inside such an app sees the app's own login; opening
 the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 
-A visitor to an app whose auth gateway is on is sent to `https://home.<domain>`,
-types a passcode or signs in with a domain account, and lands in the app. A
-sign-in ends after 14 days without a visit. An app with no passcode and no
-grant says that no one can sign in to it yet.
+A visitor who needs a domain account goes to `https://home.<sign-in domain>`
+to sign in and return to the requested hostname. A sign-in ends after
+14 days without a visit.
 
 The sign-in host's front page shows:
 
-- **Signed out**: "Welcome to `<domain>`" (changed under Settings) and the
+- **Signed out**: "Welcome to `<sign-in domain>`" (changed under Settings) and the
   username and password form.
-- **Signed in with a passcode**: a card for the app it opens, and Sign out.
-- **Signed in with a domain account**: a card for each granted app. Settings,
+- **Signed in**: a card for each granted app. Settings,
   beside Sign out, has its name, email and password, and every browser it is
   signed in from.
 
@@ -230,71 +460,117 @@ know which routes are for admins, so every visitor with a grant sees them.
 The sign-in host says "username" and "user" to visitors; everywhere else it is
 a domain account.
 
-Signing out there signs that browser out of every app on the domain. A
-visitor signed in with a domain account that has no grant for an app cannot
-use a passcode for it without signing out.
+Signing out there signs that browser out of every app on the domain.
 
-Two guards stop guessing. **Per-address limits**, fixed in the code, slow one
-noisy client (an IPv6 address counts by its `/64`), each minute: 20 wrong
-passcodes, 5 wrong domain account passwords, 5 wrong admin passwords, and 20
+**Per-address limits**, fixed in the code, slow one noisy client (an IPv6
+address counts by its `/64`), each minute: 5 wrong
+domain account passwords, 5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are
 counted in 4,096 bins for each kind, so some share one and are limited
-together, and visitors behind one address, such as everyone through a
-tunnel, share its limits.
+together, and visitors behind one address share its limits. An address on the
+LAN and the same address reported from the internet are counted apart.
 
-A **lockdown** stops many addresses. Failures from the internet that get
-past those limits count against the app they were for, or against domain
-account sign-in: 100 in ten minutes lock it down for 5 minutes. A locked-down
-app is closed to the internet, signed-in visitors and vouched-for tokens
-included, with `429` and a `Retry-After`, and a page saying so to a browser;
-a locked-down domain account sign-in refuses every domain account sign-in from
-the internet. The LAN is never locked down, and nothing it sends counts. The
-Routes page lists each lockdown with a Lift button; a restart of the gateway
-lifts them all too. This is not meant to outlast an attack, only to stop
-guessing: anyone who keeps sending failures keeps the app closed to the
-internet. Every attempt and lockdown is one line in `kelso logs kelso-gw`.
-The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
+Past those, the gateway counts what it or an app turns away from the internet.
+Each request counts once at most:
+
+| What happens | What closes |
+| --- | --- |
+| One address is refused 250 times in a minute | That address, for a minute |
+| Many networks may be guessing at one app | That app, or domain account sign-in, for 5 minutes |
+
+**An address that hammers** gets `429` with a `Retry-After` from every app and
+the sign-in host for a minute, and a browser a line asking it to try again later. This starts at once, costs
+the gateway little, and shows in `kelso logs kelso-gw` but not on Live. Any
+refusal counts: no sign-in, a wrong password, a host no app serves. A whole `/24`,
+or `/56` for IPv6, is turned away at 500, which takes at least two of its
+addresses. Connections already open carry on. Everyone behind the address is
+out with it, such as a whole household. No one is turned away where the gateway
+cannot tell visitors apart: through Docker's port mapping, or from a proxy on
+this host or a private network.
+
+**A lockdown** starts at 300 possible guesses in ten minutes. Those are wrong
+domain account passwords, tokens an app's `check` refuses, every request to a
+login path, and a `401`, `403` or `429` from the app itself. A network adds 20
+at most, so it takes at least 15; the rest of what it sends counts against its
+addresses. Requests that only lack a sign-in never count, so the internet's usual
+scans do not lock an app down.
+
+A locked-down app is closed to the internet, signed-in visitors and vouched-for
+tokens included. The gateway ends open internet requests, including websockets
+and streams. New requests get `429` with a `Retry-After`, and browsers a line of
+text. Bouncer gets a temporary filter for the app's names. When the filter
+applies, the relay drops connections before they reach the gateway, so the
+browser gets a failed connection instead.
+
+A domain account sign-in lockdown stays at the gateway and refuses domain
+account sign-ins from the internet. Status lists each lockdown with a
+Lift button. Anyone who keeps guessing from enough networks keeps the app closed
+to the internet.
+
+What a rule blocks, or a lockdown refuses, counts nowhere. The LAN is never
+turned away or locked down, and nothing it sends counts. Restarting the gateway
+lifts every lockdown. Every attempt and lockdown is one line in
+`kelso logs kelso-gw`. The 14 days and a lockdown's 5 minutes are set under
+Settings.
+
+Signing out or changing a grant takes effect at once. It also closes the open
+websockets and streams on that hostname. Other people's reconnect without
+signing in again.
 
 ## Before you put it on the internet
 
 kelso-gw has not had a security review. Until the two lists below are done,
-forward ports 80 and 443 to it from the internet at your own risk: a domain
+open it to the internet at your own risk, by any of the ways above: a domain
 account signs in from the internet with a password alone. The goal:
-a stranger can reach only the gateway's sign-in pages and the apps whose auth
-gateway you turned off.
+a stranger can reach only the gateway's sign-in pages and the hostnames
+you granted to Anyone on the internet.
 
 That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it
 will not stay up through a flood aimed at it, least of all on a small
-machine. If you need that, put a service such as Cloudflare in front of it,
-or keep the ports closed and reach it over a VPN.
+machine: apps close to the internet, and the LAN keeps working. Anyone with
+enough addresses can cause that. If you need more, put a service such as
+Cloudflare in front of it, or reach it only over a VPN.
 
 ### Design changes still to make
 
 - **A second factor for domain accounts.** A password alone is the weakest
   part of signing in from the internet.
-- **Lockdowns a stranger can cause.** Anyone who sends enough failures
-  keeps an app, or domain account sign-in, closed to the internet. The LAN
-  still gets in.
-- **Passcodes that expire.** The minimum is six characters, the one secret
-  here short enough to guess. Expire a passcode after a time set by its
-  length: the shorter, the sooner.
-- **A way to get security updates.** Traefik's image is pinned by digest;
-  nothing says when it needs a newer one.
+- **A way to get security updates.** The frontend is compiled with a Go image
+  pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
+  image pinned by version; nothing says when they need newer ones.
 
 ### Still to verify
 
-- **The LAN and the internet:** what Traefik v3 passes to the gateway's
-  forward-auth check (which forwarded headers it replaces, and which reach it
-  untouched), that a Cloudflare Tunnel's requests carry its headers, that a
-  connection through Docker's userland proxy arrives from the network
-  gateway the service reads from its default route, and that Traefik refuses
-  a request when the forward-auth check cannot be reached.
+- **The LAN and the internet:** that a Cloudflare Tunnel's requests carry
+  its headers, and that a connection through Docker's userland proxy arrives
+  from the network gateway the frontend reads from its default route.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it
+
+### What the frontend does, and what the gateway does
+
+The gateway is two programs. The frontend (`fe/`, Go) is everything a
+connection passes through, and is kept small so it can be read whole. The
+gateway service (`gw/`, Python) decides, remembers and shows.
+
+- **The frontend** ends TLS, routes by host name, asks the gateway service
+  whether a visitor is signed in, applies rules, turns visitors away under
+  load, carries the relay's tunnel and counts what it served. It also gets
+  and renews the certificates, because it holds their keys. It keeps nothing
+  between restarts but those certificates, and looks up one thing in DNS:
+  where the relay is.
+- **The gateway service** holds every setting, serves the admin and sign-in
+  pages, and sends the frontend its whole configuration. Anything that asks
+  the outside world a question on a timer is its job: it checks each name's
+  CAA record and tells the frontend which names the relay may carry, and it
+  looks up where each domain's names point for the Domains card.
+
+When adding something, put it in the gateway service unless it must happen
+on every connection or needs a certificate's key.
 
 The gateway and kelso-ui share the Jinja setup, document, frame, centered
 card, component macros, styles, icons, themes, fonts and scripts for
@@ -304,10 +580,12 @@ copies each file to the same path under `gw/` and kelso-ui's `ui/`.
 Gateway pages load their own browser modules from `static/js/`.
 `gw.css` holds only what the gateway adds.
 
-Use `dev.sh`, which keeps the virtualenv out of `gw/`:
+Use `dev.sh`, which keeps the virtualenv out of `gw/`. Its `test` runs the
+gateway service's tests, then the frontend's with Go:
 
 ```bash
 apps/net.klso.kelso-gw.klso/dev.sh test
 apps/net.klso.kelso-gw.klso/dev.sh preview visitor   # pages with made-up data, over plain http
 apps/net.klso.kelso-gw.klso/dev.sh preview admin
+apps/net.klso.kelso-gw.klso/dev.sh rig               # the whole gateway and a relay, to visit with curl
 ```

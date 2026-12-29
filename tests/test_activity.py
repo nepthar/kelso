@@ -266,9 +266,17 @@ def test_a_subprocess_streams_each_line_as_it_comes(ctx):
   assert first - start < 0.15
 
 
-def test_docker_can_be_left_uncaptured(ctx):
-  with activity.Activity(ctx, "start", capture_docker=False, started_by="test"):
+def test_docker_left_uncaptured_can_be_captured_for_a_block(ctx):
+  echo = io.StringIO()
+  with activity.Activity(
+    ctx, "start", echo=echo, capture_docker=False, started_by="test"
+  ) as act:
     assert kelso.lib.docker._output_sink.get() is None
+    with activity.capture_docker_output():
+      kelso.lib.docker._output_sink.get().write("\x1b[Kcompiled\x1b[0m\n")
+    assert kelso.lib.docker._output_sink.get() is None
+  assert echo.getvalue() == "\x1b[Kcompiled\x1b[0m\n"
+  assert "\ncompiled\n" in (ctx.config.activity_root / act.log).read_text()
   with activity.Activity(ctx, "start", started_by="test"):
     assert kelso.lib.docker._output_sink.get() is not None
 

@@ -5,6 +5,12 @@ kelso knows about an app; the compose file, run directory and volume links are
 generated from it. For a manifest built from nothing, read the
 [case study](case_study.md).
 
+Loading copies a bundle folder under `app_bundle/`, and the copy follows links.
+So `kelso load` refuses a bundle with a link that leads out of it, points at
+nothing, or loops back into itself. Remove the link, or copy what it points to
+into the bundle. A `--dev` app is not copied, so its folder may hold such links,
+such as a `.venv`.
+
 It is TOML. Unknown sections and keys are refused, so a typo fails at load.
 
 ---
@@ -44,9 +50,10 @@ reach each other by unit name as hostname, on a private network kelso creates.
 | `cmd` | list of strings | image default | Overrides the image's command. Passed as written: a `$VAR` is the container's to expand, not kelso's or compose's. |
 | `volumes` | `{ <volume> = "<path in container>" }` | `{}` | Every name must be declared in `[volumes]`. Nothing may go under `/kelso` (reserved). |
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see [Substitution in `env`](#substitution-in-env). |
-| `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | HTTP or HTTPS services a gateway provider can publish. |
-| `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Raw TCP or UDP ports, reachable on the host's address only. |
+| `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | Advertise HTTP or HTTPS services for publication through a gateway. |
+| `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Open TCP or UDP ports directly on the host without gateway publication. |
 | `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a crashed container up to five times since the app was last started, then it stays down and the app shows as failed. `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot (kelsod starts apps then, by `run_group`), except `"yes"` in run_group `always`, written as `unless-stopped` so docker starts it as soon as docker is up. |
+| `startup_await` | boolean | `false` | Runs this unit by itself, to completion, each time the app starts, before any other unit. Its output goes to the console and the activity log. If it exits non-zero, nothing else starts. It never restarts, so it needs no `restart`. One unit at most, and not `main`. See [Compiling the app's own source](#compiling-the-apps-own-source). |
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. Must exist in the image, or they fail with docker's "not found". |
 | `connections` | list of strings | `[]` | [Connections](#connectionsname) to give this unit even though its `env` references none of their properties. |
 | `healthcheck` | string or list of strings | the image's own | Exits 0 when healthy. A list runs as is; a string runs in `shell`. See [Healthchecks](#healthchecks). |
@@ -64,6 +71,47 @@ env     = { MONGO_HOST = "unifi-db", MONGO_PASS = "${mongo_pass}" }
 image   = "docker.io/mongo:8.0.11"
 volumes = { db_data = "/data/db" }
 ```
+
+### Compiling the app's own source
+
+An app compiles its own source with a one-shot unit that runs before the
+others. Here `build` compiles the Go source the bundle ships in `src/` into a
+`data` volume, which is backed up, and `main` runs the result:
+
+```toml
+[volumes]
+src = { kind = "app" }
+bin = { kind = "data" }
+go_cache = { kind = "temp" }
+
+[run.build]
+image   = "golang:1.27.3-alpine"
+cmd     = ["/src/build.sh"]
+startup_await = true
+volumes = { src = "/src", bin = "/out", go_cache = "/cache" }
+env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
+
+[run.main]
+image   = "docker.io/library/alpine:3.25.1"
+cmd     = ["/app/server"]
+volumes = { bin = "/app" }
+```
+
+`build.sh` hashes the source, `uname -m` and `go version`, and exits at once
+when the hash matches the one it wrote beside the program last time, so only a
+start after a change compiles. With `startup_await`, `kelso start` runs `build`
+first and shows the compiler's output as it goes. `main` starts only if `build`
+exits 0; if it fails, the error is already on screen and in the activity log.
+`build`'s finished container stays, and `kelso ps` counts it as done, not
+missing. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
+this, with `fe/build.sh`.
+
+Since this happens on app startup, the app is transitioning between two
+states. This means that kelso holds the lock the entire time your awaited
+container runs: another kelso command that needs the lock gives up after 5
+seconds until `build` finishes. That includes `kelso net` and the web UI's
+network page, so in `ask` mode a domain the unit needs can't be approved while
+it waits: list it in `[connections]` or allow it before the start.
 
 ## `[volumes]`
 
@@ -396,14 +444,20 @@ kelsod runs `kelso up` when it starts; `[kelsod] up_at_boot` says how much:
 
 ## `[run.<unit>.routes.<name>]`
 
-A named HTTP or HTTPS service a gateway provider can publish. The route `main`
-is published at the app's bare subdomain; any other at `<name>-<subdomain>`.
+Declare a **route** to advertise an HTTP or HTTPS service to Kelso and
+your network. Kelso can give it a hostname through a gateway provider.
+The route `main` uses the app's bare subdomain. Other routes use
+`<name>-<subdomain>`.
+
+To open a service on the host without advertising it through a gateway,
+declare a [port](#rununitportsname) instead. This works for HTTP too.
+Anyone who can reach the host port connects directly to the app.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"8080"` (kelso picks the host port) or `"8443:8443"` (pinned). Always TCP. |
 | `scheme` | `http` \| `https` | `http` | How a reverse proxy should *dial the container*, not what a browser sees. |
-| `admin` | bool | `false` | Not handed to the default gateway provider on first load; the operator can still publish it. |
+| `admin` | bool | `false` | Set to `true` to skip the default gateway provider on first load and the initial Anyone, Local, Normal grant in kelso-gw. The operator can still publish the route explicitly. |
 | `desc` | string | `""` | Shown beside the URL. |
 
 ```toml
@@ -411,6 +465,13 @@ is published at the app's bare subdomain; any other at `<name>-<subdomain>`.
 main    = { port = "8443", scheme = "https" }
 console = { port = "9443", scheme = "https", admin = true, desc = "Admin console" }
 ```
+
+Every non-admin route on kelso-gw's sign-in domain starts with one grant:
+Anyone, Local, Normal. Normal leaves sign-in to the app. If the
+app has no sign-in, anyone on the LAN could use it. Set `admin = true`
+for sensitive controls. The gateway records this default once per hostname
+and owning app. Changing `admin` later leaves existing assignments and
+grants in place.
 
 Pin a host port only when something outside kelso already expects it (a TV that
 expects `:8096`, an app that advertises its own port); otherwise let kelso
@@ -431,9 +492,10 @@ other providers.
 
 ## `[run.<unit>.ports.<name>]`
 
-A named non-HTTP TCP or UDP port: discovery, STUN, a game server. Reachable on
-the host's address, never published by a gateway provider. Nothing in kelso
-stands in front of it, so the access card lists each host port as caution.
+Declare a **port** for direct TCP or UDP access by host address and port
+number. A port gets no gateway hostname. Gateway grants, sign-in and pause
+controls do not protect it. Use the app's own authentication or network
+restrictions if access should be limited.
 Route and port names share one namespace in an app.
 
 | Key | Type | Default | Meaning |
@@ -444,6 +506,7 @@ Route and port names share one namespace in an app.
 
 ```toml
 [run.main.ports]
+web     = { port = "8080", desc = "Direct HTTP access" }
 stun    = { port = "3478:3478/udp" }
 metrics = { port = "9090", type = "prometheus" }
 ```
@@ -495,30 +558,29 @@ An operator can require a gateway sign-in even if the app has no accounts.
 When an app needs more, keep the facts for one route together. `<route>`
 is the name in `[run.<unit>.routes]`. A route can use either direction or both.
 
-- **The gateway vouches for a visitor.** Use `level = "header"` for an app
-  that accepts an account name from a trusted gateway. Use `level = "session"`
+- **The gateway vouches for a visitor.** Use `kind = "header"` for an app
+  that accepts an account name from a trusted gateway. Use `kind = "session"`
   when a command has to sign the browser in to the app.
 - **The app vouches for a client.** A phone or TV can sign in directly to
   the app. Describe its discovery and login paths and, where supported,
-  the app's token check here. These work without `level`.
+  the app's token check here. These work without `kind`.
 
 The operator decides who may reach the route. The bundle describes how
 the app works on any host.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths`, `login_paths` and `check` and nothing else. |
-| `user_header` | string | **required** at `header` | The request header the app reads the account's name from. |
-| `headers` | table | `{}` | `header` level. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
-| `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
-| `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
-| `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
-| `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
-| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
-| `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). At either level, or with none. |
+| `kind` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths`, `login_paths` and `check` and nothing else. |
+| `user_header` | string | **required** for `header` | The request header the app reads the account's name from. |
+| `headers` | table | `{}` | `header` only. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
+| `entry_path` | string | none | `header` only. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
+| `commands` | table | none | `[sign_in.<route>.commands]` names `[commands]` entries used by sign-in: `session` (**required** for `session`) starts and ends app sessions; `accounts` (optional for `header` or `session`) prints one account name per line on stdout. |
+| `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. With either kind, or none. |
+| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. With either kind, or none. |
+| `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). With either kind, or none. |
 
-Without a `level`, any other key is refused, and so is a section with none of
-`level`, `open_paths`, `login_paths` and `check`.
+Without a `kind`, any other key is refused, and so is a section with none of
+`kind`, `open_paths`, `login_paths` and `check`.
 
 ```toml
 [adv_config]
@@ -528,13 +590,13 @@ proxy_secret = { secret = true, default = "auto" }
 REVERSE_PROXY_AUTH_SECRET = "${proxy_secret}"
 
 [sign_in.main]
-level       = "header"
+kind        = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
 entry_path  = "/login?redirect=${return_path}"
 ```
 
-At the `header` level the app must not trust `user_header` from just anyone.
+With `header`, the app must not trust `user_header` from just anyone.
 Its own host port stays reachable on the network, so it must require something
 only the gateway sends: a secret header, as above, or a check on the sender's
 address.
@@ -544,30 +606,40 @@ for that account, secret values hidden, and refuses if a config they reference
 is unset. It sends no request. An app that signs visitors in on several routes
 needs `--route <name>`.
 
-At the `session` level a gateway asks kelso to run `command` each time it links
+With `session`, a gateway asks kelso to run `commands.session` each time it links
 a browser to the app, and again when the visitor signs out. The command runs in
 its `run_unit`, which must be running.
 
 - **Input:** one JSON request on stdin. `do` is `start` or `end`, with `app`,
-  `route`, `session_id`, and for `start` also `account`, `origin` (`https://<host>`) and
+  `route`, `app_session_id`, and for `start` also `app_account`, `origin` (`https://<host>`) and
   `accepts`.
 - **Output:** one JSON result on stdout, exit 0, within 15 seconds. A `start`
   prints what the browser needs, such as
   `{"local_storage": {"key": "value"}, "session": true}`, and starts a new app
-  session or replaces the one with that `session_id`; an `end` ends it and
+  session or replaces the one with that `app_session_id`; an `end` ends it and
   prints `{}`.
 - **Failure:** exit non-zero; the last line of stderr says why. That line
   reaches the gateway's log, so keep tokens and passwords out of it.
 - kelso never logs what the command prints, and `kelso sign-in test` does not
   run it. [The sign-in protocol](sign-in.md) defines the request and result.
 
+With `commands.accounts` (on either `header` or `session`), a gateway can ask
+kelso for the app's current accounts on demand. The command takes no stdin and
+prints one account name per line on stdout, exit 0, within 15 seconds.
+
 ```toml
 [commands.sign-in]
 cmd = "python3 /app/sign_in.py"
 
+[commands.accounts]
+cmd = "python3 /app/sign_in.py --list"
+
 [sign_in.main]
-level   = "session"
-command = "sign-in"
+kind = "session"
+
+[sign_in.main.commands]
+session  = "sign-in"
+accounts = "accounts"
 ```
 
 `open_paths` is for what cannot follow a browser to a sign-in page: an API a
@@ -603,10 +675,10 @@ These rules hold for both lists:
 - A path in both lists is a login path.
 
 A gateway cannot see whether a sign-in worked, so it counts every request to a
-login path from a visitor it has not signed in, against that visitor's address
-and against the app. Over the limit the answer is `429` with no body, and the
-app never sees the request. kelso-gw allows 20 a minute per address and 200 a
-minute per app by default; visitors behind one address share its 20. See
+login path from a visitor it has not signed in against that visitor's address.
+Over the limit the answer is `429` with no body, and the app never sees the
+request. kelso-gw allows 20 a minute per address, which visitors behind one
+address share. Requests from the internet also count toward the app's lockdown. See
 [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 
 The app never says where a visitor may come from. Which apps the internet
@@ -616,11 +688,12 @@ operator's choice.
 An app the gateway cannot sign anyone in to can still have open and login paths
 (`[sign_in.<route>]` with `open_paths` or `login_paths` alone). Immich's
 phone app finds its server by `/.well-known/immich`, then talks to `/api/`, and
-cannot answer a passcode page:
+cannot answer a gateway's sign-in page:
 
 ```toml
 [sign_in.main]
-open_paths = ["/api/", "/.well-known/immich"]
+open_paths  = ["/api/", "/.well-known/immich"]
+login_paths = ["/api/auth/login", "/api/shared-links/login"]
 ```
 
 ### `check`
@@ -823,10 +896,11 @@ kelso load <app>         # parse errors, one list, with the key that caused each
 
 `kelso check` reads a bundle folder or `.klso.md` file and lists its problems
 together: a manifest kelso would refuse, an `app` volume whose files are
-missing, a start script missing or not executable. It exits 1 when there are
-any. Warnings are guesses and exit 0: an image with no version, a server that
-seems to listen on loopback, a route on a port nothing in the bundle mentions.
-`--json` prints both lists as `{subject, message}` records.
+missing, a link that loading would refuse, a start script missing or not
+executable. It exits 1 when there are any. Warnings are guesses and exit 0: an
+image with no version, a server that seems to listen on loopback, a route on a
+port nothing in the bundle mentions. `--json` prints both lists as
+`{subject, message}` records.
 
 `kelso status APP` on an unloaded app reads the manifest it *would* load from:
 the fastest way to see whether an edit did what you meant.

@@ -2,19 +2,26 @@
 {% from "shared.html" import card %}
 {% block content %}
 {% call card("Route", note="To something kelso does not run: another machine, or a service on this one") %}
+{% if not domains %}
+<p class="empty">This gateway has no domain yet. <a href="/admin/settings">Add one on Settings</a> first.</p>
+{% else %}
 <div class="card-body narrow">
 <form method="post" action="/admin/routes" class="fields">
   <div class="field-row-stacked"><label for="subdomain">Name</label>
-    <span class="suffix"><input id="subdomain" name="subdomain" value="{{ form.get("subdomain", "") }}" placeholder="nas" required autofocus>.{{ domain }}</span></div>
+    <span class="suffix"><input id="subdomain" name="subdomain" value="{{ form.get("subdomain", "") }}" placeholder="nas" required autofocus>.<select name="domain" aria-label="Domain">{% for d in domains %}<option{{ " selected" if d == (form.get("domain") or sign_in_domain) }}>{{ d }}</option>{% endfor %}</select></span>
+</div>
   <div class="field-row-stacked"><label for="address">Address</label>
     <input id="address" name="address" value="{{ form.get("address", "") }}" placeholder="10.0.0.20" required></div>
   <div class="field-row-stacked"><label for="port">Port</label>
     <input id="port" name="port" type="number" min="1" max="65535" value="{{ form.get("port") or "" }}" required></div>
   <div class="field-row-stacked"><label for="scheme">Scheme</label>
     <select id="scheme" name="scheme">{% for s in ["http", "https"] %}<option{{ " selected" if form.get("scheme") == s }}>{{ s }}</option>{% endfor %}</select></div>
+  <label class="check"><input type="checkbox" name="lan" value="1"{{ " checked" if form.get("lan") }}> Let anyone on your network open it</label>
+  <p class="muted">Without this, no one can open it until you give access in Apps or People. Internet access requires a grant covering Internet.</p>
   <p class="muted">Over https the destination's certificate is not checked. A nested name such as <code>tv.media</code> gets a certificate of its own.</p>
-  <div class="form-buttons"><button class="default">Add route</button><a class="btn" href="/admin/routes">Cancel</a></div>
+  <div class="form-buttons"><button class="default">Add route</button><a class="btn" href="/admin/apps">Cancel</a></div>
 </form>
 </div>
+{% endif %}
 {% endcall %}
 {% endblock %}

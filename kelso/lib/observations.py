@@ -46,6 +46,12 @@ def _active(unit: KelsoRunUnitStatus, one_shot: bool) -> bool:
   return one_shot and unit.finished
 
 
+def finished_one_shots(
+  containers: Iterable[KelsoRunUnitStatus], one_shots: Collection[str]
+) -> set[str]:
+  return {c.run_unit for c in containers if c.finished and c.run_unit in one_shots}
+
+
 LOADED = "loaded"  # its run dir holds a frozen bundle kelso can start from
 UNLOADED = "unloaded"  # not loaded, but kelso still holds state for it
 AVAILABLE = "available"  # a catalog entry and nothing else

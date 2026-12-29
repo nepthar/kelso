@@ -15,10 +15,16 @@ from urllib3.exceptions import InsecureRequestWarning
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import (
+  HeaderBrowserSignIn,
+  SessionBrowserSignIn,
+  SignInSpec,
+)
 
 from .base import (
   GatewayProvider,
   GatewayProviderError,
+  GatewayProviderRefused,
   GatewayProviderUnreachable,
   PublishedRoute,
   RouteSpec,
@@ -42,6 +48,33 @@ def _main_port(app: AppID, ctx: KelsoCtx) -> int | None:
   entry = ctx.kelso_db.list_routes(str(app)).get("main")
   port = entry.get("host_port") if entry else None
   return port if isinstance(port, int) and port > 0 else None
+
+
+def _sign_in_payload(spec: SignInSpec) -> dict[str, Any]:
+  b, c = spec.browser, spec.client
+  match b:
+    case HeaderBrowserSignIn():
+      kind, header_names = "header", list(b.header_names)
+    case SessionBrowserSignIn():
+      kind, header_names = "session", []
+    case None:
+      kind, header_names = None, []
+  return {
+    "kind": kind,
+    "header_names": header_names,
+    "lists_accounts": bool(b and b.accounts_command),
+    "open_paths": list(c.open_paths) if c else [],
+    "login_paths": list(c.login_paths) if c else [],
+    "check": (
+      {
+        "path": c.check.path,
+        "headers": list(c.check.headers),
+        "query": list(c.check.query),
+      }
+      if c and c.check
+      else None
+    ),
+  }
 
 
 class KelsoGatewayProvider(GatewayProvider):
@@ -130,42 +163,38 @@ class KelsoGatewayProvider(GatewayProvider):
       body = resp.json()
     except ValueError:
       body = {}
-    if resp.status_code == 409:
+    if resp.status_code == 409 and path.startswith("/api/routes/"):
       raise refuse_foreign_route(
         body.get("host") or path,
         body.get("owner"),
       )
     if resp.status_code >= 400:
       detail = body.get("error") or resp.text or f"HTTP {resp.status_code}"
-      raise GatewayProviderError(f"{self.app}: {detail}")
+      refused = resp.status_code == 400
+      kind = GatewayProviderRefused if refused else GatewayProviderError
+      raise kind(f"{self.app}: {detail}")
     return body
 
   def register_route(self, route: RouteSpec):
-    sign_in = None
-    if route.sign_in is not None:
-      user = route.sign_in.user_header
-      names = list(dict.fromkeys([user, *route.sign_in.headers])) if user else []
-      sign_in = {
-        "level": route.sign_in.level,
-        "header_names": names,
-        "accounts": list(route.sign_in.accounts),
-        "open_paths": list(route.sign_in.open_paths),
-        "login_paths": list(route.sign_in.login_paths),
-        "check": check.model_dump() if (check := route.sign_in.check) else None,
-      }
     payload = {
       "app": str(route.app),
       "name": route.name,
+      "desc": route.desc,
+      "admin": route.admin,
       "domain": route.domain,
       "address": self.route_address,
       "port": route.port,
       "scheme": route.scheme,
-      "sign_in": sign_in,
+      "sign_in": _sign_in_payload(route.sign_in) if route.sign_in else None,
     }
-    self._request("PUT", f"/api/routes/{quote(route.subdomain, safe='')}", json=payload)
+    self._request("PUT", self._route_path(route.subdomain, route.domain), json=payload)
 
   def unregister_route(self, subdomain: str, domain: str):
-    self._request("DELETE", f"/api/routes/{quote(subdomain, safe='')}")
+    self._request("DELETE", self._route_path(subdomain, domain))
+
+  # A gateway can serve several domains, so it knows a route by its host name.
+  def _route_path(self, subdomain: str, domain: str) -> str:
+    return f"/api/routes/{quote(f'{subdomain}.{domain}', safe='')}"
 
   def _state(self) -> dict[str, Any]:
     return self._request("GET", "/api/routes")
@@ -183,20 +212,37 @@ class KelsoGatewayProvider(GatewayProvider):
   def route_owners(self) -> dict[str, str | None]:
     data = self._state()
     owners = {r["subdomain"]: r["app"] for r in self._routes(data)}
-    if auth := data.get("auth_subdomain"):
+    auth = data.get("auth_subdomain")
+    if auth and data.get("sign_in_domain") == self.domain:
       owners[auth] = self.app
     return owners
+
+  def recent_requests(self, **filters: str | int | None) -> dict[str, Any]:
+    params = {k: v for k, v in filters.items() if v not in (None, "", False)}
+    return self._request("GET", "/api/requests", params=params)
+
+  def rules(self) -> dict[str, Any]:
+    return self._request("GET", "/api/rules")
+
+  def preview_rule(self, when: dict[str, Any]) -> dict[str, Any]:
+    return self._request("POST", "/api/rules/preview", json={"when": when})
+
+  def add_rule(self, when: dict[str, Any], note: str, lasts: str) -> dict[str, Any]:
+    payload = {"when": when, "note": note, "lasts": lasts}
+    return self._request("POST", "/api/rules", json=payload)
+
+  def end_rule(self, rule_id: str) -> dict[str, Any]:
+    return self._request("POST", f"/api/rules/{quote(rule_id, safe='')}/end")
 
   def validate(self) -> list[str]:
     try:
       data = self._state()
     except GatewayProviderError as e:
       return [str(e)]
-    gw_domain = data.get("domain", "")
-    if gw_domain != self.domain:
+    if self.domain not in data.get("domains", []):
       return [
-        f"{self.app} is configured for domain {gw_domain!r}, not {self.domain!r}; "
-        f"set it with `kelso config {self.app} domain={self.domain}`"
+        f"{self.app} does not serve {self.domain!r}; add the domain on its admin "
+        "page, under Settings"
       ]
     return []
 

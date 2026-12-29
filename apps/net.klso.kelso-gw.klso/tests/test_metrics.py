@@ -1,78 +1,33 @@
 import asyncio
-import json
 import time
 
-import metrics
 from starlette.testclient import TestClient
-from test_visitor import MEALIE_HOST, forward_auth, post_passcode, setup_mealie
+from test_visitor import MEALIE_HOST, forward_auth, post_password, setup_mealie
 
 
-def line(host="mealie.example.com", status=200, address="10.0.0.9", entry="websecure"):
-  return json.dumps(
-    {
-      "entryPointName": entry,
-      "RequestHost": host,
-      "ClientHost": address,
-      "DownstreamStatus": status,
-    }
-  )
-
-
-def test_follower_reads_each_line_once_and_trims_a_long_log(tmp_path):
-  log = tmp_path / "access.log"
-  log.write_text("old\n")
-  follower = metrics.AccessLog(log)
-  assert follower.read() == []
-
-  with log.open("a") as f:
-    f.write("a\nb")
-  assert follower.read() == [b"a"]
-  with log.open("a") as f:
-    f.write("c\nd\n")
-  assert follower.read() == [b"bc", b"d"]
-  assert follower.read() == []
-
-  follower.max_bytes = 1
-  with log.open("a") as f:
-    f.write("e\nf\n")
-  assert follower.read() == [b"e", b"f"]
-  assert log.read_text() == "" and (tmp_path / "access.log.1").read_text().endswith(
-    "f\n"
-  )
-  with log.open("a") as f:
-    f.write("g\n")
-  assert follower.read() == [b"g"]
-
-
-def test_follower_reads_a_log_made_after_it_started_from_its_first_line(tmp_path):
-  log = tmp_path / "access.log"
-  follower = metrics.AccessLog(log)
-  assert follower.read() == []
-  log.write_text("a\n")
-  assert follower.read() == [b"a"]
+def row(app="net.klso.mealie", cls="2xx", client="10.0.0.9", count=1, host=""):
+  host = host or ("mealie.example.com" if app else "nowhere.example.com")
+  return {"client": client, "host": host, "app": app, "class": cls, "count": count}
 
 
 def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   setup_mealie(gateway)
-  m = gateway.metrics
-  for text in (
-    line(),
-    line(status=302),
-    line(status=503),
-    line(host="nowhere.example.com", status=404),
-    line(entry="admin"),
-    "not json",
-  ):
-    m.take(text.encode(), time.time())
+  gateway.metrics.count(
+    [row(), row(cls="3xx"), row(cls="5xx"), row(app="", cls="4xx")], time.time()
+  )
   admin.post("/admin/sign-in", data={"password": "wrong"})
   start = forward_auth(visitor, MEALIE_HOST)
   for _ in range(4):
-    post_passcode(visitor, start, "000000")
+    post_password(visitor, start, "wrong")
 
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 1 + 3 + 2 + 2
+  assert (
+    got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 1 + 3 + 2 + 2 + 17
+  )
+  assert "# TYPE gw_relay_connections gauge" in lines
+  assert 'gw_relay_bytes_total{direction="out"} 0' in lines
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
   assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
   assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
@@ -81,12 +36,12 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   assert 'gw_requests_total{app="mealie",class="5xx"} 1' in lines
   assert 'gw_sign_in_attempts_total{kind="admin",outcome="ok"} 1' in lines
   assert 'gw_sign_in_attempts_total{kind="admin",outcome="wrong"} 1' in lines
-  assert 'gw_sign_in_attempts_total{kind="passcode",outcome="refused"} 1' in lines
-  assert 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"} 3' in lines
+  assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="refused"} 1' in lines
+  assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="wrong"} 3' in lines
   assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="ok"} 0' in lines
-  assert 'gw_throttled_total{app="mealie"} 1' in lines
+  assert 'gw_throttled_total{app="mealie"} 0' in lines
   assert 'gw_throttled_total{app="admin"} 0' in lines
-  assert 'gw_throttled_total{app="domain sign-in"} 0' in lines
+  assert 'gw_throttled_total{app="domain sign-in"} 1' in lines
   assert "gw_lockouts_total 1" in lines and "gw_lockdowns_total 0" in lines
   assert "gw_visitor_sessions 0" in lines
   assert TestClient(gateway.metrics_app).get("/admin/status").status_code == 404
@@ -95,7 +50,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
 def test_attempts_and_traffic_are_written_and_trimmed_at_30_days(gateway, admin):
   store = gateway.store
   admin.post("/admin/sign-in", data={"password": "wrong"})
-  rows = store.q("SELECT kind, address, app, account, outcome FROM sign_in_attempts")
+  rows = store.q("SELECT kind, address, app, name, outcome FROM sign_in_attempts")
   assert [tuple(r) for r in rows] == [
     ("admin", "testclient", None, None, "ok"),
     ("admin", "testclient", None, None, "wrong"),
@@ -103,11 +58,9 @@ def test_attempts_and_traffic_are_written_and_trimmed_at_30_days(gateway, admin)
 
   now = time.time()
   m = gateway.metrics
-  for status in (200, 200, 502):
-    m.take(line(status=status).encode(), now)
-  m.take(line(address="10.0.0.7").encode(), now)
+  m.count([row(count=2), row(cls="5xx"), row(client="10.0.0.7")], now)
   asyncio.run(m.flush(now))
-  m.take(line().encode(), now)
+  m.count([row()], now)
   asyncio.run(m.flush(now))
   assert m.traffic == {}
   hour = int(now) // 3600 * 3600
@@ -151,50 +104,41 @@ HISTORY = {
 }
 
 
-def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
+def test_live_page_with_and_without_kelsod_history(gateway, admin, visitor):
   setup_mealie(gateway)
-  gateway.metrics.take(line(status=500).encode(), time.time())
+  gateway.metrics.count([row(cls="5xx")], time.time())
   asyncio.run(gateway.metrics.flush(time.time()))
-  post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "000000")
+  post_password(visitor, forward_auth(visitor, MEALIE_HOST), "wrong")
 
   page = admin.get("/admin/status").text
-  assert "History needs kelsod." in page
-  assert "10.0.0.9" in page and "100.0%" in page
-  assert "passcode" in page and "mealie" in page
+  live = admin.get("/admin/live").text
+  assert "History needs kelsod." in live and "History" not in page
+  assert "10.0.0.9" in live and "100.0%" in page
+  assert "Auth Log" in page and "Failed" in page
+  assert "domain account" in page and "mealie" in page
 
   gateway.metrics._app_id = "net.klso.kelso-gw"
   gateway.metrics.fetch = lambda: HISTORY
-  page = admin.get("/admin/status").text
-  assert "History needs kelsod." not in page
-  assert 'points="0.0,75.0 3.5,0.0"' in page
-  assert 'data-since="1000" data-until="87400"' in page
-  assert "peak 4" in page
-  assert "Throttled a second" in page and "peak 0.5" in page
-  assert '<polyline class="s0" points="0.0,100.0 3.5,0.0"/>' in page
-  assert '<span class="s0">mealie</span>' in page and ">wiki<" not in page
+  live = admin.get("/admin/live").text
+  assert "History needs kelsod." not in live
+  # Stacked: mealie's band sits on the unrouted requests' one.
+  assert '<polygon class="s0" points="0.0,100.0 3.5,50.0 3.5,100.0 0.0,100.0"/>' in live
+  assert '<polygon class="s1" points="0.0,75.0 3.5,0.0 3.5,50.0 0.0,100.0"/>' in live
+  assert 'data-since="1000" data-until="87400"' in live
+  assert "peak 4" in live
+  assert "Throttled a second" in live and "peak 0.5" in live
+  assert '<polygon class="s0" points="0.0,100.0 3.5,0.0 3.5,100.0 0.0,100.0"/>' in live
+  assert '<span class="s1">mealie</span>' in live and ">wiki<" not in live
 
   gateway.metrics.fetch = lambda: {**HISTORY, "metrics": {}}
-  assert "None throttled" in admin.get("/admin/status").text
-
-
-def test_a_graph_with_one_reading_shows_its_number():
-  from metrics import _graph
-
-  assert _graph("Requests a second", [(50, 1.77)], 0, 100)[:4] == (
-    "Requests a second",
-    "",
-    1.77,
-    1.77,
-  )
-  assert _graph("Requests a second", [], 0, 100).only is None
-  assert _graph("Requests a second", [(0, 1.0), (100, 2.0)], 0, 100).line
+  assert "None throttled" in admin.get("/admin/live").text
 
 
 def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
   import asyncio
 
   m = gateway.metrics
-  m.take(line().encode(), time.time())
+  m.count([row()], time.time())
   pending = dict(m.traffic)
 
   def full_disk(counts, now):
@@ -203,3 +147,127 @@ def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
   monkeypatch.setattr(gateway.store, "record_traffic", full_disk)
   asyncio.run(m.flush(time.time()))
   assert m.traffic == pending
+
+
+def test_status_minute_and_latest_auth_results(gateway, admin):
+  m = gateway.metrics
+  now = time.time()
+  m.count([row(count=900)], now - 61)
+  m.count([row(count=59), row(cls="5xx")], now)
+  m.throttle("mealie")
+  assert m.minute(now) == (60, 1, 1)
+  assert m.minute(now + 61) == (0, 0, 0)
+  for i in range(25):
+    m.attempt("admin", "wrong", f"192.0.2.{i}")
+  m.attempt("domain_account", "ok", "192.0.2.30", name="alice")
+  m.attempt("admin", "refused", "192.0.2.31")
+  page = admin.get("/admin/status/now").text
+  assert page.count(">Failed</span>") == 18
+  assert "Success" in page and "alice" in page and ">Throttled</span>" in page
+  assert "192.0.2.0<" not in page
+
+
+def test_relay_history_survives_a_missed_poll(gateway, fake_frontend):
+  fake_frontend.relay = {"active": 7}
+  asyncio.run(gateway.sync_frontend())
+  fake_frontend.down = True
+  asyncio.run(gateway.sync_frontend())
+  assert "gw_relay_connections 7\n" in gateway.metrics.text()
+  fake_frontend.down = False
+  fake_frontend.relay = None
+  asyncio.run(gateway.sync_frontend())
+  assert "gw_relay_connections 0\n" in gateway.metrics.text()
+
+
+def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
+  # Well before the admin fixture signed in, which is the newest entry.
+  now = int(time.time()) - 60
+  fake_frontend.rows = [row(count=5)]
+  fake_frontend.logins = [
+    dict(
+      time=now - 5 + i,
+      client="192.0.2.9",
+      app="net.klso.jellyfin@dev1",
+      host="admin-jellyfin.example.com",
+      status=status,
+      to_app=sent,
+    )
+    for i, (status, sent) in enumerate(
+      [(401, False), (401, True), (429, False), (502, True), (200, True)]
+    )
+  ]
+  asyncio.run(gateway.sync_frontend())
+  log = gateway.metrics.auth_log()
+  assert [a["outcome"] for a in log] == [
+    "ok",
+    "ok",
+    "error",
+    "refused",
+    "wrong",
+    "blocked",
+  ]
+  assert log[0]["kind"] == "admin"
+  page = admin.get("/admin/status/now").text
+  assert page.count("App login") == 5
+  assert page.count("admin-jellyfin.example.com") == 5
+  assert "Gateway blocked" in page and "Accepted" in page and "Failed" in page
+  assert "192.0.2.9" in page and "jellyfin@dev1" in page and ">502<" in page
+  saved = [r for r in gateway.store.recent_sign_ins() if r["kind"] == "app"]
+  assert [(r["t"], r["http_status"]) for r in saved] == [
+    (now - 1, 200),
+    (now - 2, 502),
+    (now - 4, 401),
+  ]
+  assert all(
+    r["name"] is None and r["host"] == "admin-jellyfin.example.com" for r in saved
+  )
+
+
+def test_login_burst_uses_one_transaction_and_keeps_newest_twenty(gateway):
+  sql = []
+  store = gateway.store
+  store._conn.set_trace_callback(sql.append)
+  try:
+    gateway.metrics.app_logins(
+      [
+        dict(time=123, client=str(i), app="a", to_app=True, status=401)
+        for i in range(1000)
+      ]
+    )
+  finally:
+    store._conn.set_trace_callback(None)
+  assert sql.count("COMMIT") == 1
+  assert [r["address"] for r in gateway.metrics.auth_log()] == [
+    str(i) for i in range(999, 979, -1)
+  ]
+  assert gateway.metrics.attempts["app", "wrong"] == 1000
+
+
+def test_refusal_rates_are_on_live_only(gateway, admin, fake_frontend):
+  key = "app/net.klso.kelso-gw/"
+  gateway.metrics.fetch = lambda: {
+    **HISTORY,
+    "metrics": {
+      key + "gw_blocked_total": [{"t": 1000, "v": 0.01}, {"t": 1300, "v": 0.02}],
+      key + 'gw_relay_refused_total{reason="address-limit"}': [{"t": 1000, "v": 0.1}],
+      key + 'gw_relay_refused_total{reason="full"}': [{"t": 1300, "v": 0.0}],
+    },
+  }
+  gateway.metrics._app_id = "net.klso.kelso-gw"
+  gateway.store.settings["relay_address"] = "r.test:4443"
+  fake_frontend.relay = {
+    "address": "r.test:4443",
+    "connected": True,
+    "names": [],
+    "closed": {"full": 500},
+  }
+  fake_frontend.rules = [{"id": "r-1", "hits": 4, "last": None}]
+  asyncio.run(gateway.sync_frontend())
+  # The running total is the frontend's own, not a sum that falls when a rule goes.
+  assert "gw_blocked_total 4\n" in gateway.metrics.text()
+  for path in ("/admin/status", "/admin/status/now"):
+    page = admin.get(path).text
+    assert "All Traffic" in page and "Turned away" not in page
+    assert "Local and internet · Last minute" in page
+  live = admin.get("/admin/live").text
+  assert "turned away /s" in live and "blocked /s" in live

@@ -1,0 +1,121 @@
+{#- Access tables for apps, Anyone and domain accounts. Rows are
+  grant_view.GrantRow. js/change.js runs the dialogs, through /api/grants. -#}
+{% from "shared.html" import status %}
+{% macro network(g) -%}{{ {"lan": "Local network", "internet": "Internet", "any": "Local and internet"}[g.scope] }}{%- endmacro %}
+
+{% macro client_access(g) -%}{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}{%- endmacro %}
+
+{% macro sentence(g, name) -%}
+Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
+{%- endmacro %}
+
+{#- What a route lets app clients do without a browser sign-in. -#}
+{% macro paths(sign_in) -%}
+{% for line in client_paths(sign_in) %}<p>{{ line }}</p>{% endfor %}
+{%- endmacro %}
+
+{#- Group access on a person's page is read-only. -#}
+{% macro grant_table(rows, visitor=none, for_app=false) -%}
+{% set access_label = "Linked account" if rows[0].grant.account is not none else "Access" %}
+<table class="grants">
+<thead><tr><th>{{ "Person" if for_app else "App" }}</th><th>Network</th><th>{{ access_label }}</th><th>Status</th>{% if for_app or visitor is not none %}<th class="act"></th>{% endif %}</tr></thead>
+<tbody>
+{% for row in rows %}
+  <tr>
+    {% set g = row.grant %}
+    {% if for_app %}
+    <td><a href="/admin/domain-accounts/{{ g.account or 'anyone' }}">{{ row.name }}</a></td>
+    {% else %}
+    <td><b>{{ app_name(g.app) | capitalize }}</b><span class="sub">{{ g.host }}</span></td>
+    {% endif %}
+    <td>{{ network(g) }}</td>
+    <td data-label="{{ access_label }}">{% if g.account is none %}{{ client_access(g) }}{% elif g.app_account %}{{ g.app_account }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
+    {{ grant_controls(row, for_app or visitor is not none) }}
+  </tr>
+{% endfor %}
+</tbody></table>
+{%- endmacro %}
+
+{% macro grant_controls(row, controls=true) -%}
+{% set g, state = row.grant, row.state %}
+    <td class="health">
+      <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ g.host }}: {{ state.label }}" title="{{ state.note or 'View grant details' }}">{{ status(state.label, state.tone) }}</button>
+      <template>
+        <header class="card-head"><h2>{{ g.host }}</h2>{{ status(state.label, state.tone) }}</header>
+        <div class="modal-body"><p>{{ sentence(g, row.name) }}</p>{% if state.note %}<p>{{ state.note }}</p>{% endif %}</div>
+      </template>
+    </td>
+    {% if controls %}
+    <td class="act">
+      {% if row.editable %}<button type="button" class="icon" {{ edit_attrs(g) }} title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
+      <button type="button" class="icon danger" data-grant-remove="{{ g.id }}" data-removal="Remove access to {{ g.host }} for {{ row.name }} over {{ over[g.scope] }}?" title="Remove grant" aria-label="Remove grant">{{ mdi("delete-outline") }}</button>
+    </td>
+    {% endif %}
+{%- endmacro %}
+
+{% macro edit_attrs(g) -%}
+data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scope="{{ g.scope }}" data-level="{{ g.level.value }}" data-app-account="{{ g.app_account or "" }}" data-person="{{ g.account or 'anyone' }}"
+{%- endmacro %}
+
+{% macro add_button(target="") -%}
+<button type="button" class="ribbon" data-grant data-id="" data-scope="lan" data-target="{{ target }}" data-person="">{{ glyph("plus-box-outline") }}<span>Give access</span></button>
+{%- endmacro %}
+
+{% macro grant_dialog(targets, visitor=none, name="", people=none) -%}
+<dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
+  <header class="card-head"><h2 id="grant-title">Give access</h2></header>
+  <form>
+  <div class="modal-body fields">
+    {% if people is not none %}
+    <div class="field-row-stacked"><label for="grant-person">Person</label>
+      <select id="grant-person" name="visitor" required>
+        <option value="">Choose a person</option>
+        {% for d in people %}<option value="{{ d.id }}" data-name="{{ d.username }}"{{ " disabled" if not d.active }}>{{ d.name or d.username }}{% if d.name %} ({{ d.username }}){% endif %}{{ " (deactivated)" if not d.active }}</option>{% endfor %}
+        <optgroup label="Group access"><option value="anyone" data-name="Anyone">Anyone (no gateway sign-in)</option></optgroup>
+      </select></div>
+    {% else %}
+    <input type="hidden" name="visitor" value="{{ visitor }}" data-name="{{ name }}">
+    {% endif %}
+    <div class="field-row-stacked"><label for="grant-target">App</label>
+      <select id="grant-target" name="target" required>
+      <option value="">Choose an app</option>
+      {% for app, route in targets %}
+      <option value="{{ app.id }}/{{ route.host }}" data-name="{{ app.name | capitalize }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-sign-in{% endif %}{% if route.sign_in.lists_accounts %} data-lists-accounts{% endif %}>{{ app.name | capitalize }} · {{ route.host }}</option>
+      {% endfor %}
+      </select></div>
+    <fieldset><legend>Where can they use it?</legend>
+      <label class="check"><input type="checkbox" name="lan">Local network</label>
+      <label class="check"><input type="checkbox" name="internet">Internet</label>
+    </fieldset>
+    {% if visitor == "anyone" or people is not none %}
+    <label class="check" hidden><input type="checkbox" name="api">App clients only</label>
+    {% endif %}
+    {% if visitor != "anyone" %}
+    <details id="grant-link" hidden>
+      <summary></summary>
+      <div class="field-row-stacked">
+        <label for="grant-account">Existing username</label>
+        <input id="grant-account" name="username" autocomplete="off" spellcheck="false">
+        <select id="grant-known" name="known" aria-label="Existing app account"></select>
+        <span class="sub" id="grant-accounts-note" hidden></span>
+        <span class="sub">Linking lets them use this account in a browser without its password.</span>
+      </div>
+    </details>
+    {% endif %}
+    <div class="preview" aria-live="polite"></div>
+  </div>
+  <div class="modal-foot">
+    <button type="button" data-close>Cancel</button><button class="default" disabled>Give access</button>
+  </div>
+  </form>
+</dialog>
+{%- endmacro %}
+
+{#- Asked before a form marked data-preview is sent, or a grant is removed. -#}
+{% macro change_dialog() -%}
+<dialog id="change-dialog" class="modal" aria-labelledby="change-title">
+  <header class="card-head"><h2 id="change-title"></h2></header>
+  <div class="modal-body preview" aria-live="polite"></div>
+  <div class="modal-foot"><button type="button" data-close autofocus>Cancel</button><button type="button" class="default" id="change-go" disabled></button></div>
+</dialog>
+{%- endmacro %}

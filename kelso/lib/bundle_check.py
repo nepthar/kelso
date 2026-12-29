@@ -9,6 +9,7 @@ from kelso.lib.bundle import (
   BundleMdFile,
   KelsoApp,
   app_id_from_path,
+  check_bundle_links,
   load_bundle,
 )
 from kelso.lib.spec import AppRunUnit, AppSpec
@@ -93,6 +94,11 @@ def check_bundle(path: Path) -> BundleReport:
   files = _Files(bundle)
 
   problems = []
+  if path.is_dir():
+    try:
+      check_bundle_links(path)
+    except ValueError as e:
+      problems.append(Finding("", str(e)))
   for name, volume in spec.volumes.items():
     src = volume.src or name
     if volume.kind == "app" and not files.exists(src):

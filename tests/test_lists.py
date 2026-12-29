@@ -382,6 +382,8 @@ UNITS = {
   "svc": '[run.main]\nimage = "alpine"\n',
   "pair": '[run.main]\nimage = "alpine"\n[run.db]\nimage = "alpine"\n',
   "job": '[run.main]\nimage = "alpine"\nrestart = "no"\n',
+  "built": '[run.main]\nimage = "alpine"\n[run.build]\nimage = "alpine"\n'
+  'restart = "no"\n',
 }
 
 
@@ -567,3 +569,34 @@ def test_every_caller_reads_the_same_app_state(
   found = [f.message for f in diagnose(ctx).problems if f.subject == app]
   assert [m for m in found if doctor and m.startswith(doctor)] == found[:1]
   assert bool(found) == bool(doctor)
+
+
+UP = ("running", "Up 1 minute")
+DONE = ("exited", "Exited (0) 1 minute ago")
+
+
+@pytest.mark.parametrize(
+  ("name", "units", "counts"),
+  [
+    ("built", {"main": UP, "build": DONE}, (1, 1)),
+    ("built", {"main": UP, "build": ("exited", "Exited (1) 1 minute ago")}, (1, 2)),
+    ("built", {"main": UP, "build": ("running", "Up 1 second")}, (2, 2)),
+    ("job", {"main": DONE}, (0, 0)),
+  ],
+)
+def test_a_finished_one_shot_is_left_out_of_the_counts(kelso_env, name, units, counts):
+  from kelso.lib.views import apps_view
+
+  _app(kelso_env, name)
+  _ok(kelso_env.run("start", name))
+  app = kelso_env.run("list", "all").stdout.strip()
+  _units(kelso_env, app, *((unit, *state) for unit, state in units.items()))
+
+  [view] = apps_view(_ctx(kelso_env))
+  running, total = counts
+  assert view["containers"] == view["run_units"] == {"running": running, "total": total}
+  count = f" {running}/{total}" if total else ""
+  row = rf"^{app}\s+{view['status']}{count}\s"
+  assert re.search(row, kelso_env.run("status").stdout, re.M)
+  one = kelso_env.run("status", app).stdout
+  assert (f", {running}/{total} containers" in one) == bool(total)

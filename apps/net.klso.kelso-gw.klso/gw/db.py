@@ -1,5 +1,5 @@
-"""Every cookie and token is stored as its SHA-256 hash; passcodes and domain
-accounts' passwords as scrypt hashes.
+"""Every cookie and token is stored as its SHA-256 hash; domain accounts'
+passwords as scrypt hashes.
 """
 
 import asyncio
@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
 
@@ -21,7 +22,6 @@ PATH = Path(os.environ.get("GW_DATA", "/data")) / "gateway.db"
 MIGRATIONS = Path(__file__).parent / "migrations"
 DEFAULTS = {
   "session_days": 14,
-  "lockdown_failures": 100,
   "lockdown_minutes": 5,
   "welcome": "",
 }
@@ -42,12 +42,12 @@ PRAGMA temp_store = MEMORY;
 
 SESSIONS = (
   "SELECT v.*, d.username FROM visitor_sessions v"
-  " LEFT JOIN domain_accounts d ON d.id = v.domain_account_id"
+  " JOIN domain_accounts d ON d.id = v.domain_account_id"
 )
 
 UNLINKED = (
-  "SELECT * FROM app_sessions a WHERE (a.session_id IS NULL OR NOT EXISTS"
-  " (SELECT 1 FROM host_links h WHERE h.session_id = a.session_id"
+  "SELECT * FROM app_sessions a WHERE (a.visitor_session_id IS NULL OR NOT EXISTS"
+  " (SELECT 1 FROM host_links h WHERE h.visitor_session_id = a.visitor_session_id"
   " AND h.app = a.app AND h.host = a.host))"
 )
 
@@ -55,15 +55,20 @@ RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 THIS_HOST = "this host"
 
 
+class Scope(StrEnum):
+  ANY = "any"
+  LAN = "lan"
+  INTERNET = "internet"
+
+
 class Access(NamedTuple):
-  auth: bool = True
   paused: bool = False
-  internet: bool = False
-  internet_open: bool = False
 
 
 class AuthResult(NamedTuple):
-  account: str | None
+  account: int
+  session: int
+  app_account: str | None
 
 
 def migrate(path=PATH):
@@ -87,14 +92,6 @@ async def _hash(value):
   return salt, await asyncio.to_thread(_scrypt, value, salt)
 
 
-def match_passcode_rows(rows, value):
-  found = None
-  for row in rows:
-    if hmac.compare_digest(_scrypt(value, row["salt"]), row["hash"]):
-      found = found or row
-  return found
-
-
 class Store:
   def __init__(self, path: Path):
     self.path = path
@@ -102,10 +99,26 @@ class Store:
     self._conn: sqlite3.Connection | None = None
     # RouteCache compares this; bump it on any route or app change.
     self.routes_version = 0
+    self.grants_version = 0
+    self.revisions = {}
+    self.changed = asyncio.Event()
     self.settings: dict = dict(DEFAULTS)
-    self._access: dict[str, Access] = {}
+    self._access: dict[tuple[str, str], Access] = {}
+    self._domains: dict[str, str] = {}
+    self._sign_in_choice = ""
     self._written: dict[int, float] = {}
     self.connect()
+
+  def invalidate(self, host, app=None):
+    """`app` is whose saved settings changed: they matter to open connections
+    only while it has the hostname."""
+    if app is not None:
+      row = self.route(host)
+      if row is None or row["app"] != app:
+        return
+    # Frontend requests keep the revision they started with.
+    self.revisions[host] = secrets.token_hex(12)
+    self.changed.set()
 
   def set_on_sign_ins_ended(self, callback) -> None:
     self._on_sign_ins_ended = callback
@@ -118,6 +131,7 @@ class Store:
     if self._conn is not None:
       self._conn.close()
     self.routes_version += 1
+    self.grants_version += 1
     # Used by one thread at a time: the event loop, or a test's thread.
     self._conn = sqlite3.connect(
       self.path, isolation_level=None, check_same_thread=False
@@ -129,13 +143,12 @@ class Store:
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
     self._access = {
-      row["app"]: Access(
-        bool(row["auth"]),
-        bool(row["paused"]),
-        bool(row["internet"]),
-        bool(row["internet_open"]),
-      )
+      (row["app"], row["host"]): Access(bool(row["paused"]))
       for row in self.q("SELECT * FROM access")
+    }
+    self._domains = {
+      row["name"]: row["dns_token"]
+      for row in self.q("SELECT * FROM domains ORDER BY added")
     }
     self._written.clear()
 
@@ -168,165 +181,248 @@ class Store:
     self.q("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", name, value)
     self.settings[name] = value
 
+  def new_relay_key(self):
+    self.set_setting("relay_key", secrets.token_hex(32))
+
+  # By name, each with its DNS token.
+  @property
+  def domains(self) -> dict[str, str]:
+    return self._domains
+
+  # The one whose accounts and sign-in host the gateway's sign-in uses.
+  @property
+  def sign_in_domain(self) -> str:
+    return self.settings.get("sign_in_domain", "")
+
+  # The added domain a host name is, or is under: the longest, when one is
+  # under another. The frontend's domainOf answers the same.
+  def domain_of(self, host: str, domains=None) -> str:
+    under = [
+      d
+      for d in (self._domains if domains is None else domains)
+      if host == d or host.endswith("." + d)
+    ]
+    return max(under, key=len, default="")
+
+  # Stored routes that adding `name` would take from the domain they were
+  # registered under.
+  def routes_taken_by(self, name: str) -> list[str]:
+    after = [*self._domains, name]
+    return [
+      row["host"]
+      for row in self.routes()
+      if row["domain"] != name and self.domain_of(row["host"], after) == name
+    ]
+
+  def signs_in(self, host: str) -> bool:
+    return bool(self.sign_in_domain) and self.domain_of(host) == self.sign_in_domain
+
+  def put_domain(self, name, dns_token):
+    with self._tx():
+      self.routes_version += 1
+      self.q(
+        "INSERT INTO domains (name, dns_token, added) VALUES (?, ?, ?)"
+        " ON CONFLICT (name) DO UPDATE SET dns_token = excluded.dns_token",
+        name,
+        dns_token,
+        time.time(),
+      )
+      self._domains[name] = dns_token
+      self._settle_sign_in_domain()
+
+  def delete_domain(self, name):
+    with self._tx():
+      self.routes_version += 1
+      self.q("DELETE FROM domains WHERE name = ?", name)
+      self._domains.pop(name, None)
+      self._settle_sign_in_domain()
+
+  # Every browser signs in again: its cookie was for the old sign-in host,
+  # and must not work again if that host comes back.
+  def _settle_sign_in_domain(self):
+    name = self._sign_in_choice or next(iter(self._domains), "")
+    if name not in self._domains:
+      name = ""
+    if name != self.sign_in_domain:
+      self.set_setting("sign_in_domain", name)
+      self._end_visitor_sessions("1 = 1")
+
+  # From kelso config. Empty chooses the first domain added.
+  def choose_sign_in_domain(self, name):
+    with self._tx():
+      self._sign_in_choice = name
+      self._settle_sign_in_domain()
+
   def routes(self):
-    return self.q("SELECT * FROM routes ORDER BY subdomain")
+    return self.q("SELECT * FROM routes ORDER BY host")
 
-  def route(self, subdomain):
-    return self.one("SELECT * FROM routes WHERE subdomain = ?", subdomain)
-
-  def app_routes(self, app):
-    return self.q("SELECT * FROM routes WHERE app = ? ORDER BY subdomain", app)
+  def route(self, host):
+    return self.one("SELECT * FROM routes WHERE host = ?", host)
 
   def put_route(
-    self, subdomain, app, domain, address, port, scheme, sign_in, made_by, name="main"
+    self,
+    host,
+    app,
+    domain,
+    address,
+    port,
+    scheme,
+    sign_in,
+    made_by,
+    name="main",
+    desc="",
+    *,
+    admin: bool | None = None,
   ):
+    with self._tx():
+      # The access row survives unregistration, even after the last grant goes.
+      first = (app, host) not in self._access
+      previous = self.route(host)
+      if previous and (
+        previous["app"] != app or previous["sign_in"] != json.dumps(sign_in or {})
+      ):
+        self.end_host_links(previous["app"], host)
+      if not previous or (
+        previous["app"],
+        previous["address"],
+        previous["port"],
+        previous["scheme"],
+      ) != (app, address, port, scheme):
+        self.invalidate(host)
+      self.q(
+        "INSERT OR REPLACE INTO routes"
+        " (host, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        host,
+        app,
+        domain,
+        address,
+        port,
+        scheme,
+        made_by,
+        name,
+        json.dumps(sign_in or {}),
+        desc,
+      )
+      if first:
+        self._set_access(app, host, Access())
+        if admin is False and self.signs_in(host):
+          self.put_grant(None, app, host, None, Scope.LAN, "pass", None)
     self.routes_version += 1
-    self.q(
-      "INSERT OR REPLACE INTO routes"
-      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      subdomain,
-      app,
-      domain,
-      address,
-      port,
-      scheme,
-      made_by,
-      name,
-      json.dumps(sign_in or {}),
-    )
 
-  def delete_route(self, subdomain):
+  def delete_route(self, host):
     self.routes_version += 1
     removed = None
     with self._tx():
-      row = self.route(subdomain)
+      row = self.route(host)
       if not row:
         return None
       app = row["app"]
-      self.q("DELETE FROM routes WHERE subdomain = ?", subdomain)
-      self.q(
-        "DELETE FROM host_links WHERE app = ? AND host = ?",
-        app,
-        f"{subdomain}.{row['domain']}",
-      )
+      self.end_host_links(app, host)
+      self.q("DELETE FROM routes WHERE host = ?", host)
       if not self.one("SELECT 1 FROM routes WHERE app = ?", app):
         self.end_app_sign_ins(app)
         removed = app
     self._notify_ended()
     return removed
 
-  def all_access(self):
-    return dict(self._access)
+  def saved_access(self):
+    return self._access.items()
 
-  def access(self, app) -> Access:
-    return self._access.get(app, Access())
+  def route_settings(self, app, host) -> Access:
+    return self._access.get((app, host), Access())
 
-  def _set_access(self, app, access: Access):
+  def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT OR REPLACE INTO access (app, auth, paused, internet, internet_open)"
-      " VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO access (app, host, paused) VALUES (?, ?, ?)"
+      " ON CONFLICT(app, host) DO UPDATE SET paused=excluded.paused",
       app,
-      *map(int, access),
+      host,
+      *access,
     )
-    self._access[app] = access
+    self._access[app, host] = access
+    # Pause is compiled into the policy table with the grants.
+    self.grants_version += 1
 
-  def set_auth(self, app, on: bool):
-    with self._tx():
-      access = self.access(app)._replace(auth=on)
-      self._set_access(app, access if on else access._replace(internet_open=False))
-      if not on:
-        self.end_app_sign_ins(app)
+  def grants(self):
+    """Each with the username of who it is for and whether they are active.
+    Anyone's have neither, and come first."""
+    return self.q(
+      "SELECT g.*, d.username, d.active FROM grants g"
+      " LEFT JOIN domain_accounts d ON d.id = g.account"
+      " ORDER BY d.username, g.scope, g.id"
+    )
 
-  def set_paused(self, app, paused: bool):
-    with self._tx():
-      self._set_access(app, self.access(app)._replace(paused=paused))
+  def grant(self, gid):
+    return self.one("SELECT * FROM grants WHERE id = ?", gid)
 
-  def set_internet(self, app, internet: bool, internet_open: bool):
-    with self._tx():
-      access = self.access(app)._replace(internet=internet, internet_open=internet_open)
-      self._set_access(app, access)
-
-  def passcodes(self):
-    return self.q("SELECT id, app, name, account FROM passcodes ORDER BY app, name")
-
-  def passcode(self, pid):
-    return self.one("SELECT id, app, name, account FROM passcodes WHERE id = ?", pid)
-
-  def app_passcodes(self, app):
-    return self.q("SELECT * FROM passcodes WHERE app = ? ORDER BY id", app)
-
-  async def match_passcode(self, app, value):
-    return await asyncio.to_thread(match_passcode_rows, self.app_passcodes(app), value)
-
-  async def add_passcode(self, app, name, value, account):
-    if await self.match_passcode(app, value):
-      raise ValueError(f"Another passcode on {app} already has that value")
-    salt, hashed = await _hash(value)
-    if self.one("SELECT 1 FROM passcodes WHERE app = ? AND name = ?", app, name):
-      raise ValueError(f"{app} already has a passcode named {name}")
-    self.q(
-      "INSERT INTO passcodes (app, name, salt, hash, account, created)"
-      " VALUES (?, ?, ?, ?, ?, ?)",
+  def grant_like(self, app, host, account, scope):
+    return self.one(
+      "SELECT id FROM grants WHERE app = ? AND host = ? AND account IS ? AND scope = ?",
       app,
-      name,
-      salt,
-      hashed,
+      host,
       account,
-      time.time(),
+      scope,
     )
 
-  async def change_passcode(self, pid, value):
-    row = self.passcode(pid)
-    if not row:
-      raise ValueError("That passcode no longer exists.")
-    match = await self.match_passcode(row["app"], value)
-    if match and match["id"] != pid:
-      raise ValueError(f"Another passcode on {row['app']} already has that value")
-    salt, hashed = await _hash(value)
+  def put_grant(self, gid, app, host, account, scope, level, app_account) -> int:
+    """`gid` None adds one. Returns its id."""
     with self._tx():
-      self.end_passcode_sign_ins(pid)
-      self.q(
-        "UPDATE passcodes SET salt = ?, hash = ? WHERE id = ?",
-        salt,
-        hashed,
-        pid,
+      if gid is not None:
+        self.delete_grant(gid)
+      cur = self._conn.execute(
+        "INSERT INTO grants (id, app, host, account, scope, level, app_account)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (gid, app, host, account, scope, level, app_account),
       )
+      self._grant_changed(app, host, account)
+    return cur.lastrowid
 
-  def delete_passcode(self, pid):
+  def delete_grant(self, gid):
     with self._tx():
-      self.end_passcode_sign_ins(pid)
-      self.q("DELETE FROM passcodes WHERE id = ?", pid)
+      row = self.grant(gid)
+      if not row:
+        return
+      self.q("DELETE FROM grants WHERE id = ?", gid)
+      self._grant_changed(row["app"], row["host"], row["account"])
 
-  def end_passcode_sign_ins(self, pid):
-    with self._tx():
-      self.q(
-        "DELETE FROM host_links WHERE (session_id, app) IN"
-        " (SELECT session_id, app FROM sign_ins WHERE passcode_id = ?)",
-        pid,
-      )
-      self.q("DELETE FROM sign_ins WHERE passcode_id = ?", pid)
-    self._notify_ended()
+  def _grant_changed(self, app, host, account):
+    self.grants_version += 1
+    if account is None:
+      self.invalidate(host, app)
+    else:
+      self.end_host_links(app, host, account)
+
+  def set_paused(self, app, host, paused: bool):
+    self._set_access(app, host, self.route_settings(app, host)._replace(paused=paused))
+    self.invalidate(host, app)
 
   def end_app_sign_ins(self, app):
     with self._tx():
-      self.q("DELETE FROM host_links WHERE app = ?", app)
-      self.q("DELETE FROM sign_ins WHERE app = ?", app)
-    self._notify_ended()
+      self._end_app_links(app, "SELECT id FROM visitor_sessions")
+
+  def forget_host(self, app, host):
+    with self._tx():
+      self.end_host_links(app, host)
+      # Its grants go with it.
+      self.q("DELETE FROM access WHERE app = ? AND host = ?", app, host)
+      self._access.pop((app, host), None)
+      self.grants_version += 1
 
   def forget_app(self, app):
     with self._tx():
       self.end_app_sign_ins(app)
-      self.q("DELETE FROM passcodes WHERE app = ?", app)
-      self.q("DELETE FROM grants WHERE app = ?", app)
       self.q("DELETE FROM access WHERE app = ?", app)
+      self.grants_version += 1
       self.q("DELETE FROM app_sessions WHERE app = ?", app)
-      self._access.pop(app, None)
+      for key in list(self._access):
+        if key[0] == app:
+          del self._access[key]
 
   def domain_accounts(self):
     return self.q(
       "SELECT d.id, d.username, d.name, d.email, d.active, d.created,"
-      " (SELECT count(*) FROM grants g WHERE g.domain_account_id = d.id) AS grants,"
+      " (SELECT count(*) FROM grants g WHERE g.account = d.id) AS grants,"
       " (SELECT count(*) FROM visitor_sessions v"
       "  WHERE v.domain_account_id = d.id AND v.last_seen >= ?) AS browsers"
       " FROM domain_accounts d ORDER BY d.username",
@@ -349,31 +445,46 @@ class Store:
       " VALUES (?, ?, ?, ?, ?)",
       (username, name, salt, hashed, time.time()),
     )
+    self.grants_version += 1
     return cur.lastrowid
 
   async def check_domain_account(self, username, password):
     row = self.one("SELECT * FROM domain_accounts WHERE username = ?", username)
     salt = row["salt"] if row else b"no such name 16b"
     hashed = await asyncio.to_thread(_scrypt, password, salt)
-    right = row and hmac.compare_digest(hashed, row["hash"])
-    return row if right and row["active"] else None
+    if not row or not hmac.compare_digest(hashed, row["hash"]):
+      return None
+    # The password can change, or the account end, while the hash is worked out.
+    return self.one(
+      "SELECT * FROM domain_accounts WHERE id = ? AND hash = ? AND active = 1",
+      row["id"],
+      row["hash"],
+    )
 
   def set_profile(self, aid, name, email):
     self.q(
       "UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid
     )
 
-  async def set_password(self, aid, password, keep=None):
+  # `keep` is the session of a visitor changing their own password. False, with
+  # nothing changed, if it ended meanwhile, as an admin's reset ends it.
+  async def set_password(self, aid, password, keep=None) -> bool:
     salt, hashed = await _hash(password)
     with self._tx():
+      if keep and not self.one(
+        "SELECT 1 FROM visitor_sessions WHERE cookie_hash = ?", keep["cookie_hash"]
+      ):
+        return False
       self.q(
         "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid
       )
-      self.end_domain_account_sessions(aid, keep)
+      self.end_domain_account_sessions(aid, keep and keep["id"])
+    return True
 
   def set_active(self, aid, active):
     with self._tx():
       self.q("UPDATE domain_accounts SET active = ? WHERE id = ?", int(active), aid)
+      self.grants_version += 1
       if not active:
         self.end_domain_account_sessions(aid)
 
@@ -381,6 +492,7 @@ class Store:
     with self._tx():
       self.end_domain_account_sessions(aid)
       self.q("DELETE FROM domain_accounts WHERE id = ?", aid)
+      self.grants_version += 1
 
   def domain_account_sessions(self, aid):
     rows = self.q(
@@ -388,35 +500,38 @@ class Store:
     )
     return [row for row in rows if self._live(row)]
 
-  def grants_of(self, aid):
-    return self.q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
+  def usernames(self):
+    return self.q("SELECT id, username FROM domain_accounts")
 
-  def _unlink(self, aid, app):
+  # Unlike unlink_host_for, lets go of the app sessions too: the next sign-in
+  # may be as another account, and must not carry on one of these.
+  def _end_app_links(self, app, sessions, *args):
     self.q(
-      "DELETE FROM host_links WHERE app = ? AND session_id IN"
-      " (SELECT id FROM visitor_sessions WHERE domain_account_id = ?)",
+      f"DELETE FROM host_links WHERE app = ? AND visitor_session_id IN ({sessions})",
       app,
-      aid,
+      *args,
+    )
+    self.q(
+      "UPDATE app_sessions SET visitor_session_id = NULL"
+      f" WHERE app = ? AND visitor_session_id IN ({sessions})",
+      app,
+      *args,
     )
     self._notify_ended()
 
-  def put_grant(self, aid, app, account):
+  def end_host_links(self, app, host, account=None):
+    where = "app = ? AND host = ?"
+    args = (app, host)
+    if account is not None:
+      where += " AND visitor_session_id IN (SELECT id FROM visitor_sessions WHERE domain_account_id = ?)"
+      args += (account,)
     with self._tx():
-      self._unlink(aid, app)
-      self.q(
-        "INSERT OR REPLACE INTO grants (domain_account_id, app, account)"
-        " VALUES (?, ?, ?)",
-        aid,
-        app,
-        account,
-      )
+      self.q(f"DELETE FROM host_links WHERE {where}", *args)
+      self.q(f"UPDATE app_sessions SET visitor_session_id = NULL WHERE {where}", *args)
+    self.invalidate(host, app)
+    self._notify_ended()
 
-  def delete_grant(self, aid, app):
-    with self._tx():
-      self._unlink(aid, app)
-      self.q("DELETE FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
-
-  def new_visitor_session(self, address, user_agent, domain_account_id=None):
+  def new_visitor_session(self, address, user_agent, domain_account_id: int):
     token, now = secrets.token_urlsafe(32), time.time()
     cur = self._conn.execute(
       "INSERT INTO visitor_sessions"
@@ -464,16 +579,10 @@ class Store:
     if not token:
       return None
     row = self.one(
-      "SELECT h.session_id, h.expires, v.last_seen, v.domain_account_id,"
-      " g.app AS grant_app, g.account AS grant_account,"
-      " s.app AS sign_in_app, p.account AS passcode_account"
+      "SELECT h.visitor_session_id, h.expires, h.app_account, v.last_seen,"
+      " v.domain_account_id"
       " FROM host_links h"
-      " JOIN visitor_sessions v ON v.id = h.session_id"
-      " LEFT JOIN grants g"
-      "   ON g.domain_account_id = v.domain_account_id AND g.app = h.app"
-      " LEFT JOIN sign_ins s"
-      "   ON v.domain_account_id IS NULL AND s.session_id = h.session_id AND s.app = h.app"
-      " LEFT JOIN passcodes p ON p.id = s.passcode_id"
+      " JOIN visitor_sessions v ON v.id = h.visitor_session_id"
       " WHERE h.cookie_hash = ? AND h.app = ? AND h.host = ?",
       digest(token),
       app,
@@ -486,13 +595,11 @@ class Store:
     if row["expires"] and row["expires"] < now and navigating:
       return None
     if row["last_seen"] < self._oldest_live(now):
-      self.end_visitor_session(row["session_id"])
+      self.end_visitor_session(row["visitor_session_id"])
       return None
-    self.touch_if_stale(row["session_id"], now)
-    if row["domain_account_id"] is not None:
-      return AuthResult(row["grant_account"]) if row["grant_app"] is not None else None
-    return (
-      AuthResult(row["passcode_account"]) if row["sign_in_app"] is not None else None
+    self.touch_if_stale(row["visitor_session_id"], now)
+    return AuthResult(
+      row["domain_account_id"], row["visitor_session_id"], row["app_account"]
     )
 
   # Every way a visitor session ends comes here. Its app sessions are unlinked
@@ -505,8 +612,14 @@ class Store:
       ]
       if not ids:
         return
+      for row in self.q(
+        "SELECT DISTINCT host FROM host_links WHERE visitor_session_id IN"
+        f" (SELECT id FROM visitor_sessions WHERE {where})",
+        *args,
+      ):
+        self.invalidate(row["host"])
       self.q(
-        "UPDATE app_sessions SET session_id = NULL WHERE session_id IN"
+        "UPDATE app_sessions SET visitor_session_id = NULL WHERE visitor_session_id IN"
         f" (SELECT id FROM visitor_sessions WHERE {where})",
         *args,
       )
@@ -526,84 +639,36 @@ class Store:
 
   def visitor_sessions(self):
     rows = self.q(SESSIONS + " ORDER BY v.last_seen DESC")
-    return [(row, self.session_sign_ins(row["id"])) for row in rows if self._live(row)]
+    return [row for row in rows if self._live(row)]
 
-  def session_sign_ins(self, sid):
-    return self.q(
-      "SELECT s.app, p.name AS passcode, p.account FROM sign_ins s"
-      " JOIN passcodes p ON p.id = s.passcode_id"
-      " WHERE s.session_id = ? ORDER BY s.app",
-      sid,
-    )
-
-  def has_way_in(self, app) -> bool:
-    return bool(
-      self.one("SELECT 1 FROM passcodes WHERE app = ?", app)
-      or self.one("SELECT 1 FROM grants WHERE app = ?", app)
-    )
-
-  def passcode_counts(self):
-    rows = self.q("SELECT app, count(*) AS n FROM passcodes GROUP BY app")
-    return {row["app"]: row["n"] for row in rows}
-
-  def grant_counts(self):
-    rows = self.q("SELECT app, count(*) AS n FROM grants GROUP BY app")
-    return {row["app"]: row["n"] for row in rows}
-
-  def passcode_sign_in_counts(self):
-    rows = self.q(
-      "SELECT passcode_id, count(*) AS n FROM sign_ins GROUP BY passcode_id"
-    )
-    return {row["passcode_id"]: row["n"] for row in rows}
-
-  def sign_in(self, sid, app, pid):
-    self.q(
-      "INSERT OR REPLACE INTO sign_ins (session_id, app, passcode_id, created)"
-      " VALUES (?, ?, ?, ?)",
-      sid,
-      app,
-      pid,
-      time.time(),
-    )
-
-  def sign_in_for(self, session, app):
-    if aid := session["domain_account_id"]:
-      return self.one(
-        "SELECT account FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
-      )
-    return self.one(
-      "SELECT p.account FROM sign_ins s JOIN passcodes p ON p.id = s.passcode_id"
-      " WHERE s.session_id = ? AND s.app = ?",
-      session["id"],
-      app,
-    )
-
-  def link_host(self, sid, app, host, expires=None):
+  def link_host(self, sid, app, host, expires=None, app_account=None):
     token = secrets.token_urlsafe(32)
     with self._tx():
       self.q(
-        "DELETE FROM host_links WHERE session_id = ? AND app = ? AND host = ?",
+        "DELETE FROM host_links WHERE visitor_session_id = ? AND app = ? AND host = ?",
         sid,
         app,
         host,
       )
       self.q(
-        "INSERT INTO host_links (cookie_hash, session_id, app, host, expires)"
-        " VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO host_links (cookie_hash, visitor_session_id, app, host, expires, app_account)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
         digest(token),
         sid,
         app,
         host,
         expires,
+        app_account,
       )
     return token
 
   def unlink_host_for(self, sid, app, host):
     cur = self._conn.execute(
-      "DELETE FROM host_links WHERE session_id = ? AND app = ? AND host = ?",
+      "DELETE FROM host_links WHERE visitor_session_id = ? AND app = ? AND host = ?",
       (sid, app, host),
     )
     if cur.rowcount > 0:
+      self.invalidate(host)
       self._notify_ended()
 
   def host_link(self, token):
@@ -611,9 +676,21 @@ class Store:
       return None
     return self.one("SELECT * FROM host_links WHERE cookie_hash = ?", digest(token))
 
+  def unlink_other_identity(self, sid, app, host, app_account):
+    # A browser moving between networks may now sign in as someone else.
+    old = self.one(
+      "SELECT app_account FROM host_links WHERE visitor_session_id=? AND app=? AND host=?",
+      sid,
+      app,
+      host,
+    )
+    if old and old["app_account"] != app_account:
+      self.unlink_host_for(sid, app, host)
+      self.detach_app_session(sid, app, host)
+
   def app_session(self, sid, app, host):
     row = self.one(
-      "SELECT id FROM app_sessions WHERE session_id = ? AND app = ? AND host = ?",
+      "SELECT id FROM app_sessions WHERE visitor_session_id = ? AND app = ? AND host = ?",
       sid,
       app,
       host,
@@ -622,9 +699,9 @@ class Store:
 
   def make_app_session(self, sid, app, host, route):
     self.q(
-      "INSERT INTO app_sessions (id, session_id, app, host, route)"
+      "INSERT INTO app_sessions (id, visitor_session_id, app, host, route)"
       " VALUES (?, ?, ?, ?, ?)"
-      " ON CONFLICT (session_id, app, host) DO UPDATE SET route = excluded.route",
+      " ON CONFLICT (visitor_session_id, app, host) DO UPDATE SET route = excluded.route",
       secrets.token_urlsafe(12),
       sid,
       app,
@@ -635,11 +712,12 @@ class Store:
 
   def detach_app_session(self, sid, app, host):
     cur = self._conn.execute(
-      "UPDATE app_sessions SET session_id = NULL"
-      " WHERE session_id = ? AND app = ? AND host = ?",
+      "UPDATE app_sessions SET visitor_session_id = NULL"
+      " WHERE visitor_session_id = ? AND app = ? AND host = ?",
       (sid, app, host),
     )
     if cur.rowcount > 0:
+      self.invalidate(host)
       self._notify_ended()
       return True
     return False
@@ -650,13 +728,27 @@ class Store:
   def unlinked_app_session(self, asid):
     return self.one(UNLINKED + " AND a.id = ?", asid)
 
+  def bind_credentials(self, asid, values):
+    with self._tx():
+      for value in values:
+        self.q(
+          "INSERT INTO session_credentials VALUES (?, ?) ON CONFLICT DO NOTHING",
+          digest(value),
+          asid,
+        )
+
+  def credential_owners(self):
+    return {
+      r["digest"]: r["session_id"] for r in self.q("SELECT * FROM session_credentials")
+    }
+
   def delete_app_session(self, asid):
     self.q("DELETE FROM app_sessions WHERE id = ?", asid)
 
   def tokens(self):
-    return self.q("SELECT id, name, address, created FROM tokens ORDER BY name")
+    return self.q("SELECT id, name, address, created, scope FROM tokens ORDER BY name")
 
-  def add_token(self, name, address=""):
+  def add_token(self, name, address="", scope="routes"):
     if name.lower() in RESERVED_TOKEN_NAMES:
       raise ValueError(
         f"{name} is reserved: routes made by kelso or here are marked so."
@@ -665,22 +757,24 @@ class Store:
       raise ValueError(f"There is already a token named {name}.")
     tid = secrets.token_hex(4)
     key = f"{tid}.{uuid.uuid4()}"
-    self._put_token(tid, name, key, address)
+    self._put_token(tid, name, key, address, scope)
     return key
 
   def set_host_token(self, key):
     self.q("DELETE FROM tokens WHERE name = 'kelso'")
     if key:
-      self._put_token("kelso", "kelso", key, THIS_HOST)
+      self._put_token("kelso", "kelso", key, THIS_HOST, "all")
 
-  def _put_token(self, tid, name, key, address):
+  def _put_token(self, tid, name, key, address, scope):
     self.q(
-      "INSERT INTO tokens (id, name, key_hash, created, address) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO tokens (id, name, key_hash, created, address, scope)"
+      " VALUES (?, ?, ?, ?, ?, ?)",
       tid,
       name,
       digest(key),
       time.time(),
       address,
+      scope,
     )
 
   def token_address(self, name):
@@ -690,9 +784,23 @@ class Store:
   def delete_token(self, tid):
     self.q("DELETE FROM tokens WHERE id = ? AND name != 'kelso'", tid)
 
-  def token_name(self, key):
-    row = self.one("SELECT name FROM tokens WHERE key_hash = ?", digest(key))
-    return row["name"] if row else None
+  def token(self, key):
+    return self.one("SELECT name, scope FROM tokens WHERE key_hash = ?", digest(key))
+
+  def connectors(self):
+    return self.q("SELECT * FROM connectors ORDER BY name")
+
+  def is_connector(self, label) -> bool:
+    return bool(self.one("SELECT 1 FROM connectors WHERE label = ?", label))
+
+  def add_connector(self, name):
+    if self.one("SELECT 1 FROM connectors WHERE name = ?", name):
+      raise ValueError(f"There is already a web gateway named {name}.")
+    label = "k" + secrets.token_hex(16)
+    self.q("INSERT INTO connectors VALUES (?, ?, ?)", name, label, time.time())
+
+  def delete_connector(self, name):
+    self.q("DELETE FROM connectors WHERE name = ?", name)
 
   def new_admin_session(self):
     session = secrets.token_urlsafe(32)
@@ -709,11 +817,15 @@ class Store:
     if not token:
       return False
     now = time.time()
-    self.q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
     if not slide:
       return bool(
-        self.one("SELECT 1 FROM admin_sessions WHERE cookie_hash = ?", digest(token))
+        self.one(
+          "SELECT 1 FROM admin_sessions WHERE cookie_hash = ? AND last_seen >= ?",
+          digest(token),
+          now - ADMIN_SECONDS,
+        )
       )
+    self.q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
     cur = self._conn.execute(
       "UPDATE admin_sessions SET last_seen = ? WHERE cookie_hash = ?",
       (now, digest(token)),
@@ -726,16 +838,20 @@ class Store:
       self._oldest_live(),
     )["n"]
 
-  def add_sign_in_attempt(self, kind, address, app, account, outcome):
+  def add_sign_in_attempt(
+    self, kind, address, app, name, outcome, *, t=None, http_status=None, host=None
+  ):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, account, outcome)"
-      " VALUES (?, ?, ?, ?, ?, ?)",
-      int(time.time()),
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status, host)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      int(time.time()) if t is None else t,
       kind,
       address,
       app,
-      account,
+      name,
       outcome,
+      http_status,
+      host,
     )
 
   # Called off the event loop, so it opens its own connection.
@@ -755,20 +871,6 @@ class Store:
     finally:
       conn.close()
 
-  def traffic_totals(self, since):
-    row = self.one(
-      "SELECT coalesce(sum(requests), 0) AS r, coalesce(sum(errors), 0) AS e"
-      " FROM traffic WHERE hour >= ?",
-      since,
-    )
-    return row["r"], row["e"]
-
-  def failed_sign_in_count(self, since):
-    return self.one(
-      "SELECT count(*) AS n FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'",
-      since,
-    )["n"]
-
   def top_addresses(self, since, limit=10):
     return self.q(
       "SELECT address, sum(requests) AS requests, sum(errors) AS errors"
@@ -778,12 +880,9 @@ class Store:
       limit,
     )
 
-  def failed_sign_ins(self, since, limit=20):
+  def recent_sign_ins(self, limit=20):
     return self.q(
-      "SELECT * FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'"
-      " ORDER BY t DESC, rowid DESC LIMIT ?",
-      since,
-      limit,
+      "SELECT * FROM sign_in_attempts ORDER BY t DESC, rowid DESC LIMIT ?", limit
     )
 
 
