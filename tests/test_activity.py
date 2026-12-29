@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 import kelso.lib.docker
+from kelso.action import Action
 from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
@@ -163,7 +164,7 @@ def test_begin_run_is_readable_before_finish(ctx):
 
 
 def test_activity_records_a_free_form_block(ctx):
-  with activity.Activity(ctx, "refresh", started_by="test", app="demo.app") as act:
+  with Action(ctx, "refresh", started_by="test", app="demo.app") as act:
     logging.getLogger("kelso.lifecycle").info("stopped")
     act.write("copied 3 volumes\n")
     logging.getLogger("kelso.lifecycle").info("started")
@@ -185,7 +186,7 @@ def test_activity_records_a_free_form_block(ctx):
 
 
 def test_activity_records_a_failure_and_reraises(ctx):
-  act = activity.Activity(ctx, "refresh", started_by="test", app="demo.app")
+  act = Action(ctx, "refresh", started_by="test", app="demo.app")
   with pytest.raises(ValueError, match="volume is gone"), act:
     logging.getLogger("kelso.lifecycle").info("stopping")
     raise ValueError("volume is gone")
@@ -200,7 +201,7 @@ def test_activity_records_a_failure_and_reraises(ctx):
 
 def test_activity_echo_copies_the_log_to_a_stream(ctx):
   echo = io.StringIO()
-  with activity.Activity(ctx, "refresh", started_by="test", echo=echo) as act:
+  with Action(ctx, "refresh", started_by="test", echo=echo) as act:
     logging.getLogger("kelso").info("working")
 
   assert "working" in echo.getvalue()
@@ -209,7 +210,7 @@ def test_activity_echo_copies_the_log_to_a_stream(ctx):
 
 
 def test_activity_subprocess_streams_into_the_log(ctx):
-  with activity.Activity(ctx, "probe", started_by="test") as act:
+  with Action(ctx, "probe", started_by="test") as act:
     act.subprocess(["echo", "from the child"])
     data = act.subprocess(["echo", '{"a": 1}'], parse_json=True)
   assert data == {"a": 1}
@@ -220,7 +221,7 @@ def test_activity_subprocess_streams_into_the_log(ctx):
 
 
 def test_activity_outside_its_block_is_refused(ctx):
-  act = activity.Activity(ctx, "probe", started_by="test")
+  act = Action(ctx, "probe", started_by="test")
   with pytest.raises(RuntimeError, match="not running"):
     act.write("nope")
   with pytest.raises(RuntimeError, match="not running"):
@@ -229,21 +230,21 @@ def test_activity_outside_its_block_is_refused(ctx):
 
 
 def test_activities_do_not_nest(ctx):
-  with activity.Activity(ctx, "outer", started_by="test"):
+  with Action(ctx, "outer", started_by="test"):
     with pytest.raises(RuntimeError, match="inside outer's"):
-      with activity.Activity(ctx, "inner", started_by="test"):
+      with Action(ctx, "inner", started_by="test"):
         pass
-  with activity.Activity(ctx, "after", started_by="test"):
+  with Action(ctx, "after", started_by="test"):
     pass
   assert [run["verb"] for run in activity.list_runs(ctx)] == ["after", "outer"]
 
 
 def test_a_command_exiting_zero_is_a_success(ctx):
   with pytest.raises(SystemExit):
-    with activity.Activity(ctx, "cmd", started_by="test"):
+    with Action(ctx, "cmd", started_by="test"):
       raise SystemExit(0)
   with pytest.raises(SystemExit):
-    with activity.Activity(ctx, "cmd", started_by="test"):
+    with Action(ctx, "cmd", started_by="test"):
       raise SystemExit(3)
   failed, ok = activity.list_runs(ctx)
   assert ok["status"] == "ok"
@@ -260,7 +261,7 @@ def test_a_subprocess_streams_each_line_as_it_comes(ctx):
       return len(text)
 
   start = time.monotonic()
-  with activity.Activity(ctx, "slow", echo=Clock(), started_by="test") as act:
+  with Action(ctx, "slow", echo=Clock(), started_by="test") as act:
     act.subprocess(["sh", "-c", "echo first; sleep 0.2; echo second"])
   first = next(when for when, text in seen if "first" in text)
   assert first - start < 0.15
@@ -268,16 +269,14 @@ def test_a_subprocess_streams_each_line_as_it_comes(ctx):
 
 def test_docker_left_uncaptured_can_be_captured_for_a_block(ctx):
   echo = io.StringIO()
-  with activity.Activity(
-    ctx, "start", echo=echo, capture_docker=False, started_by="test"
-  ) as act:
+  with Action(ctx, "start", echo=echo, capture_docker=False, started_by="test") as act:
     assert kelso.lib.docker._output_sink.get() is None
     with activity.capture_docker_output():
       kelso.lib.docker._output_sink.get().write("\x1b[Kcompiled\x1b[0m\n")
     assert kelso.lib.docker._output_sink.get() is None
   assert echo.getvalue() == "\x1b[Kcompiled\x1b[0m\n"
   assert "\ncompiled\n" in (ctx.config.activity_root / act.log).read_text()
-  with activity.Activity(ctx, "start", started_by="test"):
+  with Action(ctx, "start", started_by="test"):
     assert kelso.lib.docker._output_sink.get() is not None
 
 

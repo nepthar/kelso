@@ -7,6 +7,7 @@ from filelock import FileLock
 
 import kelso.operations.run
 from kelso.cli.cron import in_words
+from kelso.cron import cron_lock_path
 from kelso.daemon.api import create_app
 from kelso.jobs import JobRunner
 from kelso.lib import activity
@@ -14,7 +15,6 @@ from kelso.lib.config import load_config
 from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.docker import DockerTimeout
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
-from kelso.operations.cron import cron_lock_path
 
 APP = "cron-demo"
 
@@ -135,14 +135,17 @@ def test_a_stopped_apps_job_is_listed_as_skipped_and_not_run(kelso_env):
   assert activity.list_runs(ctx(), verb="cron") == []
 
 
-def test_a_tick_runs_a_due_job_and_records_it(kelso_env):
+@pytest.mark.parametrize("command", [("cron", "tick"), ("system", "cmd", "cron-tick")])
+def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
   last_ran_long_ago()
 
-  ticked = kelso_env.run("cron", "tick")
+  ticked = kelso_env.run(*command)
   assert ticked.returncode == 0, ticked.stderr
-  assert ticked.stdout == f"Ran {APP} every-minute\n"
+  if command[0] == "cron":
+    assert ticked.stdout == f"Ran {APP} every-minute\n"
+  assert not activity.list_runs(ctx(), verb="cron-tick")
 
   calls = [json.loads(line)["args"] for line in kelso_env.docker_log.open()]
   assert ["compose", "exec", "main", "/bin/sh", "-c", 'echo hi "$@"', "hello"] in calls

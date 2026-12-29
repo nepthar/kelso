@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 
+from kelso.cli.action import cli_action
 from kelso.lib import service
 from kelso.lib.kelso import KelsoCtx
 
@@ -15,7 +16,7 @@ def register(subparsers) -> None:
     "service",
     help="Write kelsod's systemd unit with sudo, then start it now and at boot",
   )
-  parser.set_defaults(func=_install, activity="service")
+  parser.set_defaults(func=_install)
 
 
 def install_service(root: Path) -> None:
@@ -35,4 +36,5 @@ def install_service(root: Path) -> None:
 
 
 def _install(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  install_service(ctx.config.kelso_root)
+  with cli_action(ctx, "service"):
+    install_service(ctx.config.kelso_root)

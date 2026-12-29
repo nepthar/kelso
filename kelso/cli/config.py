@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.configform import collect
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv, read_secret
@@ -127,12 +128,6 @@ def register(subparsers) -> None:
   )
   parser.set_defaults(
     func=run,
-    activity=lambda a: (
-      "config"
-      if not a.host
-      and (a.edit or a.json_response or a.unset or any("=" in item for item in a.items))
-      else None
-    ),
   )
 
 
@@ -189,7 +184,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     else:
       raise Refused("Give one NAME to print, or NAME=VALUE pairs to set")
 
-    written = apply_app_config(spec, response, ctx, pin=not args.edit)
+    with cli_action(ctx, "config", app=app):
+      written = apply_app_config(spec, response, ctx, pin=not args.edit)
     _report(written, response, spec, ctx)
     if not target and any(not name.startswith(BACKUP_PREFIX) for name in written):
       _what_applies_it(app, ctx)

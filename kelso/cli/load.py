@@ -1,6 +1,7 @@
 import argparse
 import logging
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import confirm
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
@@ -46,7 +47,7 @@ def register(subparsers) -> None:
       "config.toml"
     ),
   )
-  parser.set_defaults(func=run, activity="load")
+  parser.set_defaults(func=run)
 
 
 def refuse_dev_by_id(raw: str) -> None:
@@ -71,7 +72,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not review(spec, ctx, human_yes=args.human_yes):
     print("Nothing loaded.")
     return
-  result = reload_app(app, bundle, ctx, dev=args.dev)
+  with cli_action(ctx, "load", app=app):
+    result = reload_app(app, bundle, ctx, dev=args.dev)
   load = result.load
   print(f"Loaded {app} at {ctx.run_path(app)}")
   print(f"  from {load_source(target, bundle, ctx)}")

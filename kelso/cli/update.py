@@ -1,6 +1,7 @@
 import argparse
 import logging
 
+from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.cli.load import review
 from kelso.lib.apps import AppID
@@ -49,7 +50,7 @@ def register(subparsers) -> None:
       "should review it first"
     ),
   )
-  parser.set_defaults(func=run, activity="update")
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -87,6 +88,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(result.summary(app))
     return False
 
-  if specs:
-    problems += each(ctx, specs, act)
-  finish(problems, len(apps))
+  with cli_action(ctx, "update", app=apps[0] if len(apps) == 1 else None):
+    if specs:
+      problems += each(ctx, specs, act)
+    finish(problems, len(apps))

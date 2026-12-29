@@ -7,6 +7,7 @@ from typing import Any
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import Refused, confirm
 from kelso.lib.gateways import KelsoGatewayProvider, get_gateway_provider
 from kelso.lib.gateways.base import GatewayProviderRefused
@@ -52,11 +53,11 @@ def register(subparsers) -> None:
   )
   block.add_argument("--note", default="", help="Why, for whoever reads the rule")
   block.add_argument("-y", "--yes", action="store_true", help="Skip confirmation")
-  block.set_defaults(func=run_block, activity="gateway-block")
+  block.set_defaults(func=run_block)
 
   unblock = _command(sub, "unblock", "End a blocking rule")
   unblock.add_argument("rule_id", help="The rule's id, from `kelso gateway rules`")
-  unblock.set_defaults(func=run_unblock, activity="gateway-unblock")
+  unblock.set_defaults(func=run_unblock)
 
 
 def _command(sub, name: str, help: str) -> argparse.ArgumentParser:
@@ -272,22 +273,24 @@ def run_block(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     if not confirm(f"Block these requests for {args.lasts}?"):
       print("Nothing blocked.", file=out)
       return
-  rule = provider.add_rule(when, args.note, args.lasts)
-  if args.json:
-    _print_json(rule)
-  else:
-    print(f"Blocked as {rule['id']}: {_plain(rule['summary'])}")
-    print(f"End it with `kelso gateway unblock {rule['id']}`.")
-  _stored_but(rule, "blocks nothing yet")
+  with cli_action(ctx, "gateway-block"):
+    rule = provider.add_rule(when, args.note, args.lasts)
+    if args.json:
+      _print_json(rule)
+    else:
+      print(f"Blocked as {rule['id']}: {_plain(rule['summary'])}")
+      print(f"End it with `kelso gateway unblock {rule['id']}`.")
+    _stored_but(rule, "blocks nothing yet")
 
 
 def run_unblock(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  rule = _provider(ctx, args.provider).end_rule(args.rule_id)
-  if args.json:
-    _print_json(rule)
-  else:
-    print(f"Ended {rule['id']}: {_plain(rule['summary'])}")
-  _stored_but(rule, "may still block")
+  with cli_action(ctx, "gateway-unblock"):
+    rule = _provider(ctx, args.provider).end_rule(args.rule_id)
+    if args.json:
+      _print_json(rule)
+    else:
+      print(f"Ended {rule['id']}: {_plain(rule['summary'])}")
+    _stored_but(rule, "may still block")
 
 
 def _stored_but(rule: dict[str, Any], effect: str) -> None:

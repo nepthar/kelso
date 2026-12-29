@@ -1,6 +1,7 @@
 import argparse
 import logging
 
+from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish
 from kelso.cli.load import refuse_dev_by_id, review
 from kelso.lib.apps import AppID
@@ -63,7 +64,7 @@ def register(subparsers) -> None:
     action="store_true",
     help=("When this loads the app, load it as a dev app, as `kelso load --dev` does"),
   )
-  parser.set_defaults(func=run, activity="start")
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -98,5 +99,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(location_receipt(result.spec, result.run_data, ctx))
     return True
 
-  problems = each(ctx, targets, act, wait=args.timeout, specs=unloaded)
-  finish(problems, len(targets))
+  with cli_action(ctx, "start", app=None if batch else next(iter(targets))):
+    problems = each(ctx, targets, act, wait=args.timeout, specs=unloaded)
+    finish(problems, len(targets))

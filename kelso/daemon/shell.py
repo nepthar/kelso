@@ -17,15 +17,10 @@ from pathlib import Path
 
 from starlette.websockets import WebSocket
 
+from kelso.action import ShellRecord
 from kelso.lib.docker import DOCKER, docker_run_command
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.shell import (
-  PID_MARKER,
-  ShellCommand,
-  ShellRecord,
-  hangup_args,
-  host_shell,
-)
+from kelso.lib.shell import PID_MARKER, ShellCommand, hangup_args, host_shell
 
 logger = logging.getLogger("kelsod.shell")
 

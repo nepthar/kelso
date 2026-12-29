@@ -3,6 +3,7 @@ import sys
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv
 from kelso.cli.system import init, service, uninstall, update, volumes
@@ -34,7 +35,7 @@ def register(subparsers) -> None:
     "included -- as they are, so `kelso restore <backups directory>` can follow.",
   )
   purge_cmd.add_argument("-y", "--yes", action="store_true", help="Do not ask first")
-  purge_cmd.set_defaults(func=run_purge, activity="purge")
+  purge_cmd.set_defaults(func=run_purge)
 
   hv = sub.add_parser(
     "host-volume",
@@ -57,7 +58,6 @@ def register(subparsers) -> None:
   )
   hv.set_defaults(
     func=run_host_volume,
-    activity=lambda a: "host-volume" if a.add or a.set_ or a.rm else None,
   )
 
   cmd = sub.add_parser(
@@ -85,30 +85,33 @@ def run_host_volume(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
   if args.add:
     tag, path = parse_kv(args.add, "--add")
-    add_host_volume(
-      ctx,
-      tag,
-      path,
-      readonly=args.readonly,
-      require_mount=args.require_mount,
-    )
+    with cli_action(ctx, "host-volume"):
+      add_host_volume(
+        ctx,
+        tag,
+        path,
+        readonly=args.readonly,
+        require_mount=args.require_mount,
+      )
     print(f"Added host volume {tag} -> {path}")
     return
 
   if args.set_:
     tag, path = parse_kv(args.set_, "--set")
-    set_host_volume(
-      ctx,
-      tag,
-      path,
-      readonly=args.readonly,
-      require_mount=args.require_mount,
-    )
+    with cli_action(ctx, "host-volume"):
+      set_host_volume(
+        ctx,
+        tag,
+        path,
+        readonly=args.readonly,
+        require_mount=args.require_mount,
+      )
     print(f"Set host volume {tag} -> {path}")
     return
 
   if args.rm:
-    remove_host_volume(ctx, args.rm)
+    with cli_action(ctx, "host-volume"):
+      remove_host_volume(ctx, args.rm)
     print(f"Removed host volume {args.rm}")
     return
 
@@ -155,6 +158,7 @@ def run_purge(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     if answer.strip() != "purge":
       print("Nothing purged.")
       return
-  for app in purge(ctx):
-    print(f"Purged {app}")
+  with cli_action(ctx, "purge"):
+    for app in purge(ctx):
+      print(f"Purged {app}")
   print("Kelso holds no apps now; `kelso restore <backups directory>` can follow.")

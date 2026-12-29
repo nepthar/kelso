@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import confirm
 from kelso.lib import backup as backups_lib
 from kelso.lib.apps import AppID
@@ -34,7 +35,7 @@ def register(subparsers) -> None:
     action="store_true",
     help="With an app: do not back up what is there now before overwriting it",
   )
-  parser.set_defaults(func=run, activity="restore")
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -62,38 +63,39 @@ def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
   sys.stdout.flush()
   own = path.resolve() == ctx.config.backups_root.resolve()
   was = ctx.kelso_id()
-  result = recover(ctx, path)
-  print(f"Restored kelso {result.kelso_id}'s configuration and state")
-  if result.kelso_id != was:
+  with cli_action(ctx, "restore"):
+    result = recover(ctx, path)
+    print(f"Restored kelso {result.kelso_id}'s configuration and state")
+    if result.kelso_id != was:
+      print(
+        f"Warning: this was kelso {was}; it is now {result.kelso_id}, the kelso "
+        f"the backups came from. Its apps see the new ${{klso.kelso_id}}."
+      )
+    for name in result.mirrored:
+      print(f"Fetched repo {name}")
+    for app in result.restored:
+      print(f"Restored {app}")
+    for failure in result.unmirrored:
+      print(f"Could not fetch repo {failure}; `kelso repo update` tries again.")
+    if own:
+      print(f"New backups keep going to {path.resolve()}.")
+    elif result.linked:
+      print(f"backups/ now points at {path.resolve()}; new backups go there too.")
+    else:
+      print(
+        f"backups/ was left as it is, so new backups do not go to {path}. Link it "
+        f"there if they should."
+      )
     print(
-      f"Warning: this was kelso {was}; it is now {result.kelso_id}, the kelso "
-      f"the backups came from. Its apps see the new ${{klso.kelso_id}}."
+      "\nApps are stopped. Check config.toml's host volumes and route_address for "
+      "this machine (`kelso doctor` reports paths that are not there), "
+      "then start them with `kelso up`."
     )
-  for name in result.mirrored:
-    print(f"Fetched repo {name}")
-  for app in result.restored:
-    print(f"Restored {app}")
-  for failure in result.unmirrored:
-    print(f"Could not fetch repo {failure}; `kelso repo update` tries again.")
-  if own:
-    print(f"New backups keep going to {path.resolve()}.")
-  elif result.linked:
-    print(f"backups/ now points at {path.resolve()}; new backups go there too.")
-  else:
-    print(
-      f"backups/ was left as it is, so new backups do not go to {path}. Link it "
-      f"there if they should."
-    )
-  print(
-    "\nApps are stopped. Check config.toml's host volumes and route_address for "
-    "this machine (`kelso doctor` reports paths that are not there), "
-    "then start them with `kelso up`."
-  )
-  if result.failed:
-    raise ValueError(
-      f"{len(result.failed)} app(s) could not be restored:\n"
-      + "\n".join(f"  {failure}" for failure in result.failed)
-    )
+    if result.failed:
+      raise ValueError(
+        f"{len(result.failed)} app(s) could not be restored:\n"
+        + "\n".join(f"  {failure}" for failure in result.failed)
+      )
 
 
 def _show_layout(layout, ctx: KelsoCtx) -> None:
@@ -126,7 +128,8 @@ def _restore_app(
   if not args.yes and not _confirmed(plan, backup_first, ctx):
     print("Nothing restored.")
     return
-  restore(plan, ctx, restic, backup_first=backup_first)
+  with cli_action(ctx, "restore", app=app):
+    restore(plan, ctx, restic, backup_first=backup_first)
   print(f"Restored {app} from backup {plan.backup.id}")
 
 

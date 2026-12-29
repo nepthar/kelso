@@ -2,6 +2,7 @@ import argparse
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.configform import collect
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
@@ -37,7 +38,7 @@ def register(subparsers) -> None:
     dest="provider",
     help="Provider tag (default: default_gateway_provider)",
   )
-  add.set_defaults(func=run_add, activity="route-add")
+  add.set_defaults(func=run_add)
 
   remove = sub.add_parser("remove", help="Unregister a manual route")
   remove.add_argument("subdomain", help="Subdomain under the provider domain")
@@ -47,7 +48,7 @@ def register(subparsers) -> None:
     dest="provider",
     help="Provider tag (default: default_gateway_provider)",
   )
-  remove.set_defaults(func=run_remove, activity="route-remove")
+  remove.set_defaults(func=run_remove)
 
   add_provider = sub.add_parser(
     "add-provider", help="Configure a gateway provider interactively"
@@ -58,7 +59,7 @@ def register(subparsers) -> None:
     default="",
     help="Provider implementation, e.g. cloudflare_tunnel",
   )
-  add_provider.set_defaults(func=run_add_provider, activity="gateway-provider-add")
+  add_provider.set_defaults(func=run_add_provider)
 
   list_parser = sub.add_parser("list", help="List registered routes")
   list_parser.add_argument(
@@ -81,7 +82,8 @@ def run_add_provider(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       print("No changes")
       return
 
-    apply_gateway_provider_config(args.tag, provider, response, ctx)
+    with cli_action(ctx, "gateway-provider-add"):
+      apply_gateway_provider_config(args.tag, provider, response, ctx)
     print(
       f"Configured gateway provider {args.tag!r}; "
       f"check it with `kelso route check {args.tag}`"
@@ -124,9 +126,10 @@ def run_add(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("routes add"):
     tag, provider = _provider(ctx, args.provider)
     domain = ctx.config.provider_domain(tag)
-    provider.register_route(
-      RouteSpec(AppID("manual"), args.port, args.subdomain, domain)
-    )
+    with cli_action(ctx, "route-add"):
+      provider.register_route(
+        RouteSpec(AppID("manual"), args.port, args.subdomain, domain)
+      )
     print(f"Added {args.subdomain}.{domain} -> :{args.port} via {tag}")
 
 
@@ -134,7 +137,8 @@ def run_remove(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("routes remove"):
     tag, provider = _provider(ctx, args.provider)
     domain = ctx.config.provider_domain(tag)
-    provider.unregister_route(args.subdomain, domain)
+    with cli_action(ctx, "route-remove"):
+      provider.unregister_route(args.subdomain, domain)
     print(f"Removed {args.subdomain}.{domain} via {tag}")
 
 

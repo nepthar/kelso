@@ -28,8 +28,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
-from kelso.operations import run
-from kelso.operations import load, rm
+from kelso.operations import load, rm, run
 from kelso.operations.load import LoadTarget, load_source
 
 BASIC = "net.klso.basic-features"
@@ -629,6 +628,7 @@ def test_config_edit_writes_nothing_when_cancelled(kelso_env):
 
   assert cancelled.returncode == 0, cancelled.stderr
   assert "No changes" in cancelled.stdout
+  assert not _runs(kelso_env)
   assert kelso_env.run("config", BASIC, "admin_user").returncode == 1
 
 
@@ -2048,9 +2048,18 @@ def test_reading_records_nothing(kelso_env):
   assert len(_runs(kelso_env)) == before
 
 
-def test_a_failed_cli_write_is_recorded_as_an_error(kelso_env):
+def test_a_failed_cli_write_is_recorded_as_an_error(kelso_env, monkeypatch):
   assert kelso_env.run("stop", "ports-demo").returncode == 1
-  [run] = _runs(kelso_env)
+  assert not _runs(kelso_env)
+  assert kelso_env.run("start", "ports-demo").returncode == 0
+
+  def fail(*args, **kwargs):
+    raise RuntimeError("could not stop")
+
+  monkeypatch.setattr("kelso.cli.stop.stop", fail)
+  assert kelso_env.run("stop", "ports-demo").returncode == 1
+  run, started = _runs(kelso_env)
+  assert started["verb"] == "start"
   assert (run["verb"], run["status"]) == ("stop", "error")
 
 

@@ -5,7 +5,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, TextIO
 
-from kelso.lib.activity import BY_KELSOD, Activity
+from kelso.action import Action
+from kelso.lib.activity import BY_KELSOD
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
 from kelso.operations.load import LoadTarget, load_target
@@ -51,7 +52,7 @@ class Job:
     self.started_at: str | None = None
     self.finished_at: str | None = None
     self.log: str | None = None
-    self._activity: Activity | None = None
+    self._activity: Action | None = None
 
   def as_dict(self) -> dict[str, Any]:
     return {
@@ -94,10 +95,12 @@ class Job:
   ) -> None:
     self.state = RUNNING
     self.started_at = _now()
-    if self.quiet_on_schedule and self.started_by == BY_KELSOD:
+    if self.name == "cron-tick" or (
+      self.quiet_on_schedule and self.started_by == BY_KELSOD
+    ):
       self._execute_quiet(ctx)
       return
-    activity = Activity(
+    activity = Action(
       ctx,
       self.name,
       app=self.app,

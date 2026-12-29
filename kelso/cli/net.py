@@ -4,6 +4,7 @@ from typing import Any
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.lib.access import access_card
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.net import decide, net_view
@@ -27,7 +28,7 @@ def register(subparsers) -> None:
   parser.add_argument("app", metavar="APP", help="App ID of a loaded app")
   parser.add_argument("action", nargs="?", choices=sorted(VERDICTS))
   parser.add_argument("domain", nargs="?", metavar="DOMAIN")
-  parser.set_defaults(func=run, activity=lambda a: "net" if a.action else None)
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -39,7 +40,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.locked(f"net {app}", app):
     spec = ctx.require_loaded_spec(app)
     if args.action:
-      name = decide(spec, args.domain, VERDICTS[args.action], ctx)
+      with cli_action(ctx, "net", app=app):
+        name = decide(spec, args.domain, VERDICTS[args.action], ctx)
       print(f"{PAST[args.action]} {name} and its subdomains")
       return
     _show(spec, ctx)

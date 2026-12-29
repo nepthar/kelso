@@ -1,7 +1,7 @@
+from kelso.cron import tick
 from kelso.jobs.job import Job, logger
-from kelso.lib.activity import BY_CRON
+from kelso.lib.activity import BY_CRON, BY_KELSOD
 from kelso.lib.kelso import KelsoCtx
-from kelso.operations.cron import tick
 
 
 class CronTickJob(Job):
@@ -11,7 +11,11 @@ class CronTickJob(Job):
   own_thread = True
 
   def run(self, ctx: KelsoCtx) -> None:
-    ran = tick(ctx, by=f"cron tick ({self.started_by})", started_by=BY_CRON)
+    ran = tick(
+      ctx,
+      by=f"cron tick ({self.started_by})",
+      started_by=BY_CRON if self.started_by == BY_KELSOD else self.started_by,
+    )
     if ran is None:
       logger.info("Another cron tick is running; this one did nothing.")
     elif not ran:

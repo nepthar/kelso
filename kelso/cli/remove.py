@@ -1,5 +1,6 @@
 import argparse
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import confirm
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
@@ -22,7 +23,7 @@ def register(subparsers) -> None:
   )
   unload.add_argument("app_id", help="App ID to unload")
   _add_yes(unload)
-  unload.set_defaults(func=run, mode=UNLOAD, activity="unload")
+  unload.set_defaults(func=run, mode=UNLOAD)
 
   remove = subparsers.add_parser(
     "rm",
@@ -48,7 +49,7 @@ def register(subparsers) -> None:
     help="Delete everything: volumes, config, secrets, and routes",
   )
   _add_yes(remove)
-  remove.set_defaults(func=run, mode=RM, activity="rm")
+  remove.set_defaults(func=run, mode=RM)
 
 
 def _add_yes(parser: argparse.ArgumentParser) -> None:
@@ -62,7 +63,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print("Nothing removed.")
     return
 
-  rm(plan, ctx)
+  with cli_action(ctx, "unload" if plan.mode == UNLOAD else "rm", app=plan.app_id):
+    rm(plan, ctx)
   print(_DONE[plan.mode].format(app=plan.app_id))
   if plan.mode == UNLOAD:
     if _has_source(plan.app_id, ctx):

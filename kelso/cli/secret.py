@@ -3,6 +3,7 @@ import argparse
 from tabulate import tabulate
 
 from kelso.cli import phrase
+from kelso.cli.action import cli_action
 from kelso.cli.kv import read_secret
 from kelso.lib import recovery
 from kelso.lib.kelso import KelsoCtx
@@ -34,11 +35,11 @@ def register(subparsers) -> None:
     help="Set a host secret, asked for on a terminal, otherwise read from stdin",
   )
   set_.add_argument("name", metavar="NAME")
-  set_.set_defaults(func=run_set, activity="secret")
+  set_.set_defaults(func=run_set)
 
   unset = sub.add_parser("unset", help="Remove a host secret")
   unset.add_argument("name", metavar="NAME")
-  unset.set_defaults(func=run_unset, activity="secret")
+  unset.set_defaults(func=run_unset)
 
   reveal = sub.add_parser(
     "reveal",
@@ -65,7 +66,7 @@ def register(subparsers) -> None:
     action="store_true",
     help="Enter an existing recovery phrase instead of making a new one",
   )
-  rekey_cmd.set_defaults(func=run_rekey, activity="rekey")
+  rekey_cmd.set_defaults(func=run_rekey)
 
   phrase_cmd = sub.add_parser(
     "recovery-phrase", help="Show this kelso's recovery phrase"
@@ -106,7 +107,8 @@ def run_set(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("secret set"):
     db = ctx.kelso_db
     verb = "Replaced" if args.name in db.list_secrets() else "Set"
-    db.set_secret(args.name, value)
+    with cli_action(ctx, "secret"):
+      db.set_secret(args.name, value)
   print(f"{verb} host secret {args.name!r}")
 
 
@@ -115,7 +117,8 @@ def run_unset(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     db = ctx.kelso_db
     if args.name not in db.list_secrets():
       raise ValueError(f"No host secret {args.name!r}; `kelso secret` lists them")
-    db.del_secret(args.name)
+    with cli_action(ctx, "secret"):
+      db.del_secret(args.name)
   print(f"Removed host secret {args.name!r}")
 
 
@@ -148,7 +151,8 @@ def run_rekey(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   else:
     entropy = recovery.new_entropy()
 
-  result = rekey(ctx, entropy)
+  with cli_action(ctx, "rekey"):
+    result = rekey(ctx, entropy)
   print(
     f"Re-encrypted {result.values} value(s) across {result.apps} app(s) and "
     f"kelsodb under the new key.\n"

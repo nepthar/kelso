@@ -2,6 +2,7 @@ import argparse
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.lib import backup as backups_lib
 from kelso.lib.apps import AppID
 from kelso.lib.backup import MANUAL, Backup
@@ -35,7 +36,7 @@ def register(subparsers) -> None:
     "run", help="Back up named apps or the whole host. Skips development apps."
   )
   run.add_argument("apps", nargs="*", metavar="APP", help="Apps to back up (all)")
-  run.set_defaults(func=run_run, activity="backup")
+  run.set_defaults(func=run_run)
 
   listing = sub.add_parser("list", help="List backups, of one app or all")
   listing.add_argument("app", nargs="?", metavar="APP")
@@ -44,7 +45,7 @@ def register(subparsers) -> None:
   delete = sub.add_parser("delete", help="Delete one of an app's backups")
   delete.add_argument("app", metavar="APP")
   delete.add_argument("backup", metavar="BACKUP")
-  delete.set_defaults(func=run_delete, activity="delete-backup")
+  delete.set_defaults(func=run_delete)
 
 
 def outcome(run: dict) -> str:
@@ -112,21 +113,22 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   apps = [ctx.resolve_app_id(name) for name in args.apps] or None
-  result = backup_ops.run_backups(ctx, reason=MANUAL, apps=apps)
-  if result is None:
-    return
-  for app in result.backed_up:
-    print(f"Backed up {app}")
-  if apps is None and not any("state" in f for f in result.failed):
-    print("Backed up kelso's own state")
-  print(f"Backup {result.run}")
-  if result.created:
-    print(FIRST_BACKUP)
-  if result.failed:
-    raise ValueError(
-      f"{len(result.failed)} could not be backed up:\n"
-      + "\n".join(f"  {failure}" for failure in result.failed)
-    )
+  with cli_action(ctx, "backup", app=apps[0] if apps and len(apps) == 1 else None):
+    result = backup_ops.run_backups(ctx, reason=MANUAL, apps=apps)
+    if result is None:
+      return
+    for app in result.backed_up:
+      print(f"Backed up {app}")
+    if apps is None and not any("state" in f for f in result.failed):
+      print("Backed up kelso's own state")
+    print(f"Backup {result.run}")
+    if result.created:
+      print(FIRST_BACKUP)
+    if result.failed:
+      raise ValueError(
+        f"{len(result.failed)} could not be backed up:\n"
+        + "\n".join(f"  {failure}" for failure in result.failed)
+      )
 
 
 def _rows(found: list[Backup]) -> list[tuple[str, ...]]:
@@ -159,5 +161,6 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 def run_delete(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   restic = backups_lib.repository(ctx)
   found = find_backup(AppID(args.app), args.backup, restic)
-  backups_lib.delete(restic, found)
+  with cli_action(ctx, "delete-backup", app=AppID(args.app)):
+    backups_lib.delete(restic, found)
   print(f"Deleted backup {found.id} of {found.app}")

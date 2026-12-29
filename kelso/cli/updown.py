@@ -1,5 +1,6 @@
 import argparse
 
+from kelso.cli.action import cli_action
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.options import APPS, SERVICES
 from kelso.operations import updown
@@ -32,7 +33,7 @@ def register(subparsers) -> None:
       f"How long to wait for a run_group to be ready (default: {updown.DEFAULT_WAIT})"
     ),
   )
-  up.set_defaults(func=run_up, activity="up")
+  up.set_defaults(func=run_up)
 
   down = subparsers.add_parser(
     "down",
@@ -46,14 +47,16 @@ def register(subparsers) -> None:
     default=SERVICES,
     help="apps: only the apps. services: everything (the default)",
   )
-  down.set_defaults(func=run_down, activity="down")
+  down.set_defaults(func=run_down)
 
 
 def run_up(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if updown.up(ctx, args.which, wait=args.timeout):
-    raise SystemExit(1)
+  with cli_action(ctx, "up"):
+    if updown.up(ctx, args.which, wait=args.timeout):
+      raise SystemExit(1)
 
 
 def run_down(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if updown.down(ctx, args.which):
-    raise SystemExit(1)
+  with cli_action(ctx, "down"):
+    if updown.down(ctx, args.which):
+      raise SystemExit(1)
