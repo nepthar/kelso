@@ -518,18 +518,18 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
     except ValueError as e:
       errors.append(f"host_volume tag {tag!r} is not a valid name: {e}")
 
-  known = {NONE_GATEWAY_PROVIDER_TAG, *parsed.gateway_provider}
-  match parsed.default_gateway_provider:
-    case str() as default if default:
-      if default not in known:
-        errors.append(
-          f"default_gateway_provider {default!r} is not a configured gateway_provider; "
-          f"add [gateway_provider.{default}] or set default_gateway_provider to a known tag"
-        )
-    case _:
+  default = parsed.default_gateway_provider
+  if not (isinstance(default, str) and default):
+    errors.append(
+      "default_gateway_provider must be a non-empty string tag "
+      f"(or omit it for {NONE_GATEWAY_PROVIDER_TAG!r})"
+    )
+  else:
+    known = {NONE_GATEWAY_PROVIDER_TAG, *parsed.gateway_provider}
+    if default not in known:
       errors.append(
-        "default_gateway_provider must be a non-empty string tag "
-        f"(or omit it for {NONE_GATEWAY_PROVIDER_TAG!r})"
+        f"default_gateway_provider {default!r} is not a configured gateway_provider; "
+        f"add [gateway_provider.{default}] or set default_gateway_provider to a known tag"
       )
 
   return errors
@@ -540,17 +540,14 @@ def _resolve_repos(entries: Any, repos_root: Path, ep) -> dict[str, Repo]:
     logger.error("%s. Ignoring every [repo] until config.toml is fixed", problem)
     return {}
 
-  match entries:
-    case dict():
-      tables = entries.items()
-    case _:
-      return refuse("repo must be a table of [repo.<name>] entries")
+  if not isinstance(entries, dict):
+    return refuse("repo must be a table of [repo.<name>] entries")
 
   repos: dict[str, Repo] = {}
   local_path = repos_root / LOCAL_REPO
   names_by_path = {local_path: LOCAL_REPO}
 
-  for name, entry in tables:
+  for name, entry in entries.items():
     try:
       parsed = RepoEntry.model_validate(entry)
     except ValidationError:

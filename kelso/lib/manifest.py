@@ -425,13 +425,16 @@ class SignInSpec:
   def __post_init__(self) -> None:
     if self.browser is None and self.client is None:
       raise ValueError("SignInSpec requires browser or client")
-    match self.browser, self.client:
-      case HeaderBrowserSignIn() as browser, ClientAccess(check=TokenCheck() as check):
-        sent = {name.lower() for name in browser.header_names}
-        if clash := [h for h in check.headers if h.lower() in sent]:
-          raise ValueError(
-            f"TokenCheck headers overlap gateway-sent headers: {', '.join(clash)}"
-          )
+    if (
+      isinstance(self.browser, HeaderBrowserSignIn)
+      and self.client is not None
+      and self.client.check is not None
+    ):
+      sent = {name.lower() for name in self.browser.header_names}
+      if clash := [h for h in self.client.check.headers if h.lower() in sent]:
+        raise ValueError(
+          f"TokenCheck headers overlap gateway-sent headers: {', '.join(clash)}"
+        )
 
 
 def sign_in_of(entry: SignInEntry) -> SignInSpec:
@@ -579,19 +582,18 @@ def _validate_network(manifest: Manifest) -> list[str]:
   mode = manifest.app.network_mode
   network = False
   for name, entry in manifest.connections.items():
-    where = f"[connections.{name}]"
-    match entry:
-      case MountEntry():
-        continue
-      case HttpEntry():
-        errors.extend(f"{where}: {e}" for e in _http_errors(name, entry, manifest))
-      case WebEntry(hosts=hosts):
-        for host in hosts:
-          try:
-            endpoint_name(host)
-          except ValueError as e:
-            errors.append(f"{where}: {e}")
+    if isinstance(entry, MountEntry):
+      continue
     network = True
+    where = f"[connections.{name}]"
+    if isinstance(entry, HttpEntry):
+      errors.extend(f"{where}: {e}" for e in _http_errors(name, entry, manifest))
+      continue
+    for host in entry.hosts:
+      try:
+        endpoint_name(host)
+      except ValueError as e:
+        errors.append(f"{where}: {e}")
   if mode == "host":
     if network:
       errors.append(

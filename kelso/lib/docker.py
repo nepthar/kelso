@@ -193,11 +193,8 @@ def _parse_json_output(stdout: str) -> list[dict[str, Any]]:
   if not text:
     return []
   try:
-    match json.loads(text):
-      case list() as parsed:
-        return parsed
-      case parsed:
-        return [parsed]
+    parsed = json.loads(text)
+    return parsed if isinstance(parsed, list) else [parsed]
   except json.JSONDecodeError:
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
@@ -322,11 +319,7 @@ def server_major() -> int | None:
     data = docker_run_command(["version"]).data
   except (DockerError, OSError):
     return None
-  match data:
-    case [dict() as first, *_]:
-      server = first.get("Server")
-    case _:
-      server = None
+  server = data[0].get("Server") if data and isinstance(data[0], dict) else None
   found = re.match(r"(\d+)\.", (server or {}).get("Version", ""))
   return int(found[1]) if found else None
 

@@ -15,9 +15,8 @@ logger = logging.getLogger("kelso.apps")
 
 class AppID(str):
   def __new__(cls, value: str | AppID) -> AppID:
-    match value:
-      case AppID():
-        return value
+    if isinstance(value, AppID):
+      return value
     for part in value.split("."):
       validate_identifier(part)
     return super().__new__(cls, value)

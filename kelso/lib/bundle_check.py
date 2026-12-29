@@ -41,11 +41,9 @@ _BINDS_LOOPBACK = re.compile(
 class _Files:
   def __init__(self, bundle: KelsoApp):
     self._root = bundle.path
-    match bundle:
-      case BundleMdFile():
-        self._md = {f.path: f for f in bundle._files}
-      case _:
-        self._md = None
+    self._md = (
+      {f.path: f for f in bundle._files} if isinstance(bundle, BundleMdFile) else None
+    )
 
   def exists(self, rel: str) -> bool:
     if self._md is None:

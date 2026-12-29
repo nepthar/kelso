@@ -127,13 +127,10 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
     if not resp.ok:
       raise GatewayProviderError(self._failure(method, path, resp))
 
-    match resp.json() if resp.content else {}:
-      case dict() as body:
-        if not body.get("success", True):
-          raise GatewayProviderError(self._failure(method, path, resp))
-        return body.get("result")
-      case body:
-        return body
+    body = resp.json() if resp.content else {}
+    if isinstance(body, dict) and not body.get("success", True):
+      raise GatewayProviderError(self._failure(method, path, resp))
+    return body.get("result") if isinstance(body, dict) else body
 
   def zone_id(self) -> str:
     if self._zone_id is None:

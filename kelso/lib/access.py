@@ -96,18 +96,16 @@ def format_access_card(
 
 
 def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
-  items = []
-  for name, conn in spec.connections.items():
-    match conn:
-      case MountConnection(kind=kind):
-        items.append(
-          AccessItem(
-            "Host access",
-            "danger",
-            f"{name} → {kind.desc}",
-            source=("connections", name),
-          )
-        )
+  items = [
+    AccessItem(
+      "Host access",
+      "danger",
+      f"{name} → {conn.kind.desc}",
+      source=("connections", name),
+    )
+    for name, conn in spec.connections.items()
+    if isinstance(conn, MountConnection)
+  ]
   items += [
     AccessItem(
       "Host access",
@@ -147,7 +145,6 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
 
   details: list[str] = []
   chosen: list[AccessItem] = []
-  has_http = False
   for name, entry in network.items():
     match entry:
       case WebConnection():
@@ -155,7 +152,6 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
         if mode in PROXIED_MODES and name in web.listed:
           details.append(f"{name}: {', '.join(web.listed[name])}")
       case HttpConnection():
-        has_http = True
         address = EnvTemplate(entry.address)
         target = address.safe_substitute(values)
         needs = address.get_identifiers()
@@ -181,6 +177,7 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
   level, summary = _MODES[mode]
   if mode == "watch" and web.denied_by_you:
     summary = "watch — reaches any host except those denied; kelso logs every host"
+  has_http = any(isinstance(entry, HttpConnection) for entry in network.values())
   if mode == "restrict" and not web.allowed_hosts and not has_http:
     summary = "restrict — no outbound network access"
   if mode != spec.network_mode:

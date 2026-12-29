@@ -1,10 +1,9 @@
 import os
 import re
 import string
-from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 from pydantic import AfterValidator
 
@@ -22,16 +21,6 @@ _TERMINAL_CODE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 def strip_terminal_codes(text: str) -> str:
   return _TERMINAL_CODE.sub("", text)
-
-
-def all_text(values: Iterable[Any]) -> bool:
-  for value in values:
-    match value:
-      case str():
-        continue
-      case _:
-        return False
-  return True
 
 
 def now_ts() -> str:

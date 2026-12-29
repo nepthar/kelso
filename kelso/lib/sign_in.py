@@ -22,7 +22,7 @@ from kelso.lib.manifest import (
 )
 from kelso.lib.run_layout import command_argv, loaded_routes
 from kelso.lib.spec import AppSpec
-from kelso.lib.util import EnvTemplate, all_text
+from kelso.lib.util import EnvTemplate
 
 
 @dataclass(frozen=True)
@@ -47,16 +47,14 @@ SignIn = HeaderSignIn | SessionSignIn | NoSignIn
 
 def sign_in(spec: AppSpec, route: str, app_account: str, ctx: KelsoCtx) -> SignIn:
   browser = route_browser(spec, route)
-  match browser:
-    case str():
-      return NoSignIn(browser)
+  if isinstance(browser, str):
+    return NoSignIn(browser)
   try:
     _check_app_account(spec, browser, app_account)
   except ValueError as e:
     return NoSignIn(str(e))
-  match browser:
-    case SessionBrowserSignIn(command=command):
-      return SessionSignIn(command)
+  if isinstance(browser, SessionBrowserSignIn):
+    return SessionSignIn(browser.command)
   values = _config_values(spec, route, browser, ctx)
   headers = {browser.user_header: app_account}
   secret: set[str] = set()
@@ -113,19 +111,17 @@ def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx, route: str | None = None) -
 
 
 def _check_app_account(spec: AppSpec, browser: BrowserSignIn, app_account: str) -> None:
-  match app_account:
-    case str() if app_account and app_account.isprintable():
-      pass
-    case _:
-      raise ValueError(
-        f"{spec.app}: app account cannot be empty or contain unprintable characters"
-      )
-  match browser:
-    case HeaderBrowserSignIn() if not _fits_header(app_account):
-      raise ValueError(
-        f"{spec.app} is told its app account in a header, which cannot carry "
-        f"{app_account!r}: use Latin-1 characters only"
-      )
+  if (
+    not isinstance(app_account, str) or not app_account or not app_account.isprintable()
+  ):
+    raise ValueError(
+      f"{spec.app}: app account cannot be empty or contain unprintable characters"
+    )
+  if isinstance(browser, HeaderBrowserSignIn) and not _fits_header(app_account):
+    raise ValueError(
+      f"{spec.app} is told its app account in a header, which cannot carry "
+      f"{app_account!r}: use Latin-1 characters only"
+    )
 
 
 def _fits_header(value: str) -> bool:
@@ -234,14 +230,10 @@ def run_session_command(
     result = json.loads(stdout)
   except ValueError:
     result = None
-  match result:
-    case dict():
-      _check_result(spec, request, result)
-      return result
-    case _:
-      raise RuntimeError(
-        f"{spec.app}'s sign-in command did not print a JSON object{why}"
-      )
+  if not isinstance(result, dict):
+    raise RuntimeError(f"{spec.app}'s sign-in command did not print a JSON object{why}")
+  _check_result(spec, request, result)
+  return result
 
 
 def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
@@ -254,43 +246,37 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
   for part in _PARTS:
     if part not in result:
       continue
-    match result[part]:
-      case dict() as value if all_text([*value, *value.values()]):
-        pass
-      case _:
-        raise bad(f"{part} that is not an object of strings")
+    value = result[part]
+    if not isinstance(value, dict) or not all(
+      isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+      raise bad(f"{part} that is not an object of strings")
     if part not in accepts:
       raise RuntimeError(
         f"{spec.app} gives {part} at sign-in, which this request does not accept"
       )
-  match result.get("refused", ""):
-    case str():
-      pass
-    case _:
-      raise bad("refused that is not a string")
-  match result.get("session", False):
-    case bool():
-      pass
-    case _:
-      raise bad("session that is not true or false")
+  if "refused" in result and not isinstance(result["refused"], str):
+    raise bad("refused that is not a string")
+  if "session" in result and not isinstance(result["session"], bool):
+    raise bad("session that is not true or false")
   match result:
     case {"session_token": str() as token} if token and result.get("session"):
       pass
     case {"session_token": _}:
       raise bad("a session_token without a session or nonempty token")
-  match result.get("expires_in", 1):
-    # True is an int too, equal to 1.
-    case int() as expires if expires is not True and 1 <= expires <= _LONGEST_SECONDS:
-      pass
-    case _:
-      raise bad("expires_in that is not a whole number of seconds, ten years at most")
-  match result.get("entry_path", "/"):
-    case str() as path if (
-      path.startswith("/")
-      and not path.startswith("//")
-      and "\r" not in path
-      and "\n" not in path
-    ):
-      pass
-    case _:
-      raise bad("entry_path that is not a path starting with a single /")
+  expires = result.get("expires_in", 1)
+  if (
+    not isinstance(expires, int)
+    or isinstance(expires, bool)
+    or not 1 <= expires <= _LONGEST_SECONDS
+  ):
+    raise bad("expires_in that is not a whole number of seconds, ten years at most")
+  path = result.get("entry_path", "/")
+  if (
+    not isinstance(path, str)
+    or not path.startswith("/")
+    or path.startswith("//")
+    or "\r" in path
+    or "\n" in path
+  ):
+    raise bad("entry_path that is not a path starting with a single /")

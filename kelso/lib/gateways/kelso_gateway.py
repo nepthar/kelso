@@ -46,11 +46,8 @@ def gateway_app(conf: GatewayProviderEntry) -> AppID:
 
 def _main_port(app: AppID, ctx: KelsoCtx) -> int | None:
   entry = ctx.kelso_db.list_routes(str(app)).get("main")
-  match entry.get("host_port") if entry else None:
-    case int() as port if port > 0:
-      return port
-    case _:
-      return None
+  port = entry.get("host_port") if entry else None
+  return port if isinstance(port, int) and port > 0 else None
 
 
 def _sign_in_payload(spec: SignInSpec) -> dict[str, Any]:

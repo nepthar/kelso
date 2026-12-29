@@ -11,7 +11,6 @@ from cryptography.fernet import InvalidToken
 
 from kelso.lib.app_config import ConfigSource
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
-from kelso.lib.util import all_text
 
 from . import kproxy
 from .crypto import CryptoEngine, crypto_from_config
@@ -89,13 +88,11 @@ def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
 
 
 def _route_tags(value: Any) -> list[str] | None:
-  match value:
-    case str():
-      return [] if value == NONE_GATEWAY_PROVIDER_TAG else [value]
-    case list() if all_text(value):
-      return value
-    case _:
-      return None
+  if isinstance(value, str):
+    return [] if value == NONE_GATEWAY_PROVIDER_TAG else [value]
+  if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
+    return value
+  return None
 
 
 class KelsoStore:
@@ -124,9 +121,8 @@ class KelsoStore:
   def subdomain_holders(self) -> dict[str, set[str]]:
     holders: dict[str, set[str]] = {}
     for key, entry in self._store.scan("routes/").items():
-      match entry:
-        case {"subdomain": subdomain} if subdomain:
-          holders.setdefault(subdomain, set()).add(key.split("/", 1)[0])
+      if isinstance(entry, dict) and entry.get("subdomain"):
+        holders.setdefault(entry["subdomain"], set()).add(key.split("/", 1)[0])
     return holders
 
   def set_route(self, app_id: str, route_name: str, entry: Mapping[str, Any]) -> None:
@@ -144,10 +140,9 @@ class KelsoStore:
   def typed_ports(self) -> list[tuple[str, str, dict[str, Any]]]:
     found = []
     for key, entry in self._store.scan("ports/").items():
-      match entry:
-        case {"type": kind} if kind:
-          app_id, name = key.split("/", 1)
-          found.append((app_id, name, entry))
+      if isinstance(entry, dict) and entry.get("type"):
+        app_id, name = key.split("/", 1)
+        found.append((app_id, name, entry))
     return found
 
   def clear_ports(self, app_id: str) -> None:
@@ -190,9 +185,9 @@ class KelsoStore:
     )
 
   def kelso_id(self) -> str:
-    match self._store.read(KELSO_ID_KEY):
-      case str() as found if found:
-        return found
+    found = self._store.read(KELSO_ID_KEY)
+    if isinstance(found, str) and found:
+      return found
     made = secrets.token_hex(8)
     self._store.write(KELSO_ID_KEY, made)
     return made
@@ -210,11 +205,8 @@ class KelsoStore:
   ) -> dict[str, Any] | None:
     base = BACKUP_OK_KEY if succeeded else BACKUP_RUN_KEY
     key = base if reason is None else f"{base}/{reason}"
-    match self._store.read(key):
-      case dict() as found:
-        return found
-      case _:
-        return None
+    found = self._store.read(key)
+    return found if isinstance(found, dict) else None
 
   def set_token(self, key: str, value: str, expire_at_epoch_s: int = -1) -> None:
     self._store.write(
@@ -272,11 +264,14 @@ class KelsoStore:
     self._store.write(f"repo/{name}", {"sha": sha, "at": at})
 
   def get_repo_state(self, name: str) -> dict[str, str] | None:
-    match self._store.read(f"repo/{name}"):
-      case {"sha": str() as sha, "at": str() as at}:
-        return {"sha": sha, "at": at}
-      case _:
-        return None
+    found = self._store.read(f"repo/{name}")
+    if not isinstance(found, dict):
+      return None
+    sha = found.get("sha")
+    at = found.get("at")
+    if not isinstance(sha, str) or not isinstance(at, str):
+      return None
+    return {"sha": sha, "at": at}
 
   def del_repo_state(self, name: str) -> None:
     self._store.delete(f"repo/{name}")
@@ -384,12 +379,8 @@ class AppStore:
     self._store.write(f"binds/{volume_name}", host_volume)
 
   def list_binds(self) -> dict[str, str]:
-    binds = {}
-    for name, tag in self._store.scan("binds/").items():
-      match tag:
-        case str():
-          binds[name] = tag
-    return binds
+    raw = self._store.scan("binds/")
+    return {name: tag for name, tag in raw.items() if isinstance(tag, str)}
 
   def set_network_mode(self, mode: str | None) -> None:
     if self.get_network_mode() == mode:
@@ -400,11 +391,8 @@ class AppStore:
       self._store.write("network/mode", mode)
 
   def get_network_mode(self) -> str | None:
-    match self._store.read("network/mode"):
-      case str() as mode:
-        return mode
-      case _:
-        return None
+    mode = self._store.read("network/mode")
+    return mode if isinstance(mode, str) else None
 
   def set_host(self, name: str, verdict: str | None) -> None:
     if verdict is None:
@@ -419,9 +407,8 @@ class AppStore:
     return {name: v for name, v in raw.items() if v in ("allow", "deny")}
 
   def set_route_assignment(self, route_name: str, provider_tags: Sequence[str]) -> None:
-    match provider_tags:
-      case str():
-        raise TypeError(f"provider tags must be a list, not {provider_tags!r}")
+    if isinstance(provider_tags, str):
+      raise TypeError(f"provider tags must be a list, not {provider_tags!r}")
     tags = list(provider_tags)
     if self.get_route_assignment(route_name) == tags:
       return
