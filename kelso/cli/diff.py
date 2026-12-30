@@ -1,9 +1,8 @@
 import argparse
 import json
-import re
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.views import manifest_diff_view
+from kelso.lib.manifest_diff import format_change, manifest_diff_view
 from kelso.operations.update import update_spec
 
 
@@ -28,21 +27,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       f"No manifest properties changed for {app}. "
       "Comments, formatting and table order are ignored."
     )
-
-
-def _value(value: object) -> str:
-  return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-
-
-def format_change(row: dict) -> str:
-  path = ".".join(
-    key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _value(key) for key in row["path"]
-  )
-  if "before" not in row:
-    return f"+ {path} = {_value(row['after'])}"
-  if "after" not in row:
-    return f"- {path} = {_value(row['before'])}"
-  return f"~ {path} = {_value(row['before'])} → {_value(row['after'])}"
 
 
 def print_changes(view: dict) -> None:

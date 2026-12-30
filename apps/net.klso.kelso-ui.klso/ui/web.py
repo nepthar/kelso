@@ -13,7 +13,7 @@ from status import sidebar
 
 NO_STORE = {"Cache-Control": "no-store"}
 
-NEEDS_API = 7
+NEEDS_API = 8
 
 # `${klso.kelso_id}`, not this app's id.
 INSTANCE_ID = os.environ.get("KELSO_UI_ID", "").strip()
@@ -163,6 +163,13 @@ def api_error(request, exc: ApiError):
     status_code=502,
     message=str(exc),
   )
+
+
+def api_json(path: str) -> JSONResponse:
+  try:
+    return JSONResponse(api(path), headers=NO_STORE)
+  except ApiError as e:
+    return JSONResponse({"error": str(e)}, status_code=502, headers=NO_STORE)
 
 
 def see(location, **params):

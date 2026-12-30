@@ -6,21 +6,17 @@ from pathlib import Path
 from tabulate import tabulate
 
 from kelso.cli.action import cli_action
-from kelso.cli.backup import backup_contents
+from kelso.cli.backup import backup_table
 from kelso.cli.confirm import Refused, confirm
-from kelso.cli.diff import format_change
 from kelso.lib import backup as backups_lib
 from kelso.lib.apps import AppID
+from kelso.lib.backup import Backup, resolve_backup_app
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import Restic, ResticError
-from kelso.lib.util import fmt_size
 from kelso.operations.recover import held_apps, recorded_layout, recover
 from kelso.operations.restore import (
   RestorePlan,
-  RestorePreview,
-  latest_pre_restore_id,
-  resolve_backup_app,
   restore,
   restore_plan,
   restore_preview,
@@ -57,7 +53,7 @@ def register(subparsers) -> None:
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.backup is None:
     target = Path(args.target).expanduser()
-    if target.is_dir() or is_pathlike(args.target):
+    if is_pathlike(args.target) or (target / "config").is_file():
       _restore_everything(target, ctx, yes=args.yes)
     else:
       _pick_and_restore(args.target, args, ctx)
@@ -148,25 +144,9 @@ def _pick_and_restore(raw_app: str, args: argparse.Namespace, ctx: KelsoCtx) -> 
     raise ValueError(f"No backups of {app}.")
 
   ordered = list(reversed(available))
-  undo_id = latest_pre_restore_id(available)
   interactive = sys.stdin.isatty()
-  rows = []
-  for index, backup in enumerate(ordered, 1):
-    row = (
-      backup.id,
-      backup.version or "-",
-      backup.reason,
-      backup.time,
-      fmt_size(backup.size),
-      backup_contents(backup, is_undo=backup.id == undo_id),
-    )
-    rows.append((str(index), *row) if interactive else row)
-
-  headers = ["BACKUP", "VERSION", "REASON", "TAKEN", "SIZE", "INCLUDES"]
-  if interactive:
-    headers = ["#", *headers]
   print(f"Backups of {app} (newest first):")
-  print(tabulate(rows, headers=headers, tablefmt="simple", disable_numparse=True))
+  print(backup_table(available, show_app=False, numbered=interactive))
 
   if not interactive:
     raise Refused(f"Choose a backup and run `kelso restore {app} <backup>`.")
@@ -190,7 +170,7 @@ def _pick_and_restore(raw_app: str, args: argparse.Namespace, ctx: KelsoCtx) -> 
         f"Enter a number from 1 to {len(ordered)}, a backup id, or press Enter to cancel."
       )
 
-  _execute_restore(app, chosen.id, args, ctx, restic)
+  _execute_restore(app, chosen.id, args, ctx, restic, available)
 
 
 def _restore_app(
@@ -198,7 +178,8 @@ def _restore_app(
 ) -> None:
   restic = backups_lib.repository(ctx)
   app = resolve_backup_app(raw_app, ctx, restic)
-  _execute_restore(app, backup_id, args, ctx, restic)
+  available = backups_lib.backups(restic, app)
+  _execute_restore(app, backup_id, args, ctx, restic, available)
 
 
 def _execute_restore(
@@ -207,10 +188,11 @@ def _execute_restore(
   args: argparse.Namespace,
   ctx: KelsoCtx,
   restic: Restic,
+  available: list[Backup],
 ) -> None:
-  plan = restore_plan(app, backup_id, ctx, restic)
+  plan = restore_plan(app, backup_id, ctx, restic, available=available)
   backup_first = not args.no_backup
-  if not args.yes and not _confirmed(plan, backup_first, ctx, restic):
+  if not args.yes and not _confirmed(plan, backup_first, ctx, restic, available):
     print("Nothing restored.")
     return
   with cli_action(ctx, "restore", app=app):
@@ -218,92 +200,31 @@ def _execute_restore(
   print(result.summary())
 
 
-def _version_line(preview: RestorePreview) -> str:
-  if not preview.backup_loaded:
-    return (
-      f"{preview.current_version} → unloaded" if preview.current_version else "unloaded"
-    )
-  if preview.current_version and preview.target_version:
-    if preview.current_version != preview.target_version:
-      return f"{preview.current_version} → {preview.target_version}"
-    return f"{preview.target_version} (unchanged)"
-  if preview.target_version:
-    return f"{preview.target_version} (not currently loaded)"
-  return "unknown"
-
-
-def _volume_line(replaced: tuple[str, ...], kept: tuple[str, ...]) -> str:
-  base = ", ".join(replaced) if replaced else "none in backup"
-  if kept:
-    return f"{base} (kept: {', '.join(kept)})"
-  return base
-
-
-def format_preview(preview: RestorePreview) -> str:
-  reason = f", {preview.backup.reason}" if preview.backup.reason else ""
-  lines = [
-    f"Restore {preview.app_id} from {preview.backup.id} ({preview.backup.time}{reason})",
-    "",
-  ]
-  rows = [
-    ("Version", _version_line(preview)),
-    (
-      "State",
-      "stopped"
-      if preview.running_count == 0
-      else f"running ({preview.running_count} container(s); stop first)",
-    ),
-    ("Data", _volume_line(preview.data_volumes, preview.kept_data_volumes)),
-    ("Bulk", _volume_line(preview.bulk_volumes, preview.kept_bulk_volumes)),
-    ("Host folders", "unchanged (temp and logs untouched)"),
-    (
-      "Configuration",
-      "replaced (including secrets)"
-      if preview.backup_has_config
-      else "missing in backup (cannot restore)",
-    ),
-    ("Safety backup", preview.safety.note),
-  ]
-  if preview.mutable_images:
-    rows.append(
-      (
-        "Images",
-        f"unpinned ({', '.join(preview.mutable_images)}); "
-        "may pull or run a different build than when backed up",
-      )
-    )
-  for label, value in rows:
-    lines.append(f"  {label:<16} {value}")
-
-  lines.append("")
-  if preview.manifest_diff is not None:
-    if preview.manifest_diff["changes"]:
-      lines.append("  Manifest changes")
-      for change in preview.manifest_diff["changes"]:
-        lines.append(f"    {format_change(change)}")
-    else:
-      lines.append(
-        "  Manifest changes  none (comments, formatting and table order are ignored)"
-      )
-  elif preview.manifest_diff_note:
-    lines.append(f"  Manifest changes  {preview.manifest_diff_note}")
-  if preview.backup_error and preview.backup_error != preview.manifest_diff_note:
-    lines.append(f"  Warning           {preview.backup_error}")
-  return "\n".join(lines)
-
-
 def _confirmed(
-  plan: RestorePlan, backup_first: bool, ctx: KelsoCtx, restic: Restic
+  plan: RestorePlan,
+  backup_first: bool,
+  ctx: KelsoCtx,
+  restic: Restic,
+  available: list[Backup],
 ) -> bool:
   app = plan.app_id
   try:
     preview = restore_preview(
-      app, plan.backup.id, ctx, restic, backup_first=backup_first
+      app,
+      plan.backup.id,
+      ctx,
+      restic,
+      backup_first=backup_first,
+      available=available,
     )
   except (ResticError, RuntimeError, ValueError) as e:
     logger.warning("Could not build restore preview for %s: %s", plan.backup.id, e)
     print(f"Restoring {app} from backup {plan.backup.id} ({plan.backup.time}).")
   else:
-    print(format_preview(preview))
+    print(preview.format())
+    if preview.blockers:
+      raise ValueError(
+        f"Cannot restore {app}; nothing was changed. {' '.join(preview.blockers)}"
+      )
   print("")
   return confirm(f"Restore {app} to {plan.backup.id}?")

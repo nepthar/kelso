@@ -7,17 +7,6 @@ from kelso.lib.restic import Restic
 from kelso.operations.run import start, stop
 
 
-def _version(ctx: KelsoCtx, app: AppID) -> str:
-  try:
-    spec = ctx.loaded_spec(app)
-  except ValueError:
-    spec = None
-  if spec is not None:
-    return spec.version
-  store = ctx.existing_app_store(app)
-  return str(store.get_meta("loaded_version") or "") if store else ""
-
-
 def backup_app(
   app: AppID,
   ctx: KelsoCtx,
@@ -40,7 +29,7 @@ def backup_app(
     tags = {
       "kelso_id": ctx.kelso_id(),
       "app": str(app),
-      "version": _version(ctx, app),
+      "version": backup.loaded_version(ctx, app),
       "reason": reason,
       "run": run,
     }

@@ -4,7 +4,7 @@ from collections.abc import Set
 from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from kelso.lib.apps import AppID, record_app_status
 from kelso.lib.backup import (
@@ -14,21 +14,26 @@ from kelso.lib.backup import (
   PRE_RESTORE,
   Backup,
   backups,
+  find_backup_in,
+  latest_pre_restores,
+  loaded_version,
+  skip_dev,
   volume_dirs,
 )
 from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest_diff import format_change, manifest_diff_view
 from kelso.lib.recovery import master_key_at
 from kelso.lib.restic import Restic, ResticError
 from kelso.lib.rootfs import run_as_root
-from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
-from kelso.lib.views import manifest_diff_view
 from kelso.operations.backup import backup_app
 from kelso.operations.load import materialize
 
 logger = getLogger("kelso.operations.restore")
+
+SafetyStatus = Literal["taken", "none", "skipped", "dev", "blocked"]
 
 
 @dataclass(frozen=True)
@@ -44,9 +49,14 @@ class RestorePlan:
 
 @dataclass(frozen=True)
 class SafetyBackupPlan:
-  status: str
+  status: SafetyStatus
   note: str
   extra_bulk: frozenset[str] = frozenset()
+
+
+def _volume_line(replaced: tuple[str, ...], kept: tuple[str, ...]) -> str:
+  base = ", ".join(replaced) if replaced else "none in backup"
+  return f"{base} (kept: {', '.join(kept)})" if kept else base
 
 
 @dataclass(frozen=True)
@@ -54,21 +64,92 @@ class RestorePreview:
   app_id: AppID
   backup: Backup
   running_count: int
-  current_state: str
   current_version: str | None
   target_version: str | None
-  backup_loaded: bool
-  backup_has_config: bool
   data_volumes: tuple[str, ...]
   bulk_volumes: tuple[str, ...]
   kept_data_volumes: tuple[str, ...]
   kept_bulk_volumes: tuple[str, ...]
   safety: SafetyBackupPlan
-  is_latest_pre_restore: bool
   manifest_diff: dict[str, Any] | None
   manifest_diff_note: str | None
   mutable_images: tuple[str, ...] = ()
-  backup_error: str | None = None
+  backup_errors: tuple[str, ...] = ()
+
+  @property
+  def blockers(self) -> tuple[str, ...]:
+    found: list[str] = []
+    if self.running_count:
+      found.append(f"Stop {self.app_id} before restoring (`kelso stop {self.app_id}`).")
+    if self.safety.status == "blocked":
+      found.append(self.safety.note)
+    found.extend(self.backup_errors)
+    return tuple(found)
+
+  def _version_line(self) -> str:
+    if not self.backup.has_bundle:
+      return (
+        f"{self.current_version} → unloaded" if self.current_version else "unloaded"
+      )
+    if self.current_version and self.target_version:
+      if self.current_version != self.target_version:
+        return f"{self.current_version} → {self.target_version}"
+      return f"{self.target_version} (unchanged)"
+    if self.target_version:
+      return f"{self.target_version} (not currently loaded)"
+    return "unknown"
+
+  def format(self) -> str:
+    reason = f", {self.backup.reason}" if self.backup.reason else ""
+    rows = [
+      ("Version", self._version_line()),
+      (
+        "State",
+        "stopped"
+        if self.running_count == 0
+        else f"running ({self.running_count} container(s); stop first)",
+      ),
+      ("Data", _volume_line(self.data_volumes, self.kept_data_volumes)),
+      ("Bulk", _volume_line(self.bulk_volumes, self.kept_bulk_volumes)),
+      ("Host folders", "unchanged (temp and logs untouched)"),
+      (
+        "Configuration",
+        "replaced (including secrets)"
+        if self.backup.has_config
+        else "missing in backup (cannot restore)",
+      ),
+      ("Safety backup", self.safety.note),
+    ]
+    if self.mutable_images:
+      rows.append(
+        (
+          "Images",
+          f"unpinned ({', '.join(self.mutable_images)}); "
+          "may pull or run a different build than when backed up",
+        )
+      )
+    lines = [
+      f"Restore {self.app_id} from {self.backup.id} ({self.backup.time}{reason})",
+      "",
+      *(f"  {label:<16} {value}" for label, value in rows),
+      "",
+    ]
+    if self.manifest_diff is not None:
+      if self.manifest_diff["changes"]:
+        lines.append("  Manifest changes")
+        lines.extend(
+          f"    {format_change(row)}" for row in self.manifest_diff["changes"]
+        )
+      else:
+        lines.append(
+          "  Manifest changes  none (comments, formatting and table order are ignored)"
+        )
+    elif self.manifest_diff_note:
+      lines.append(f"  Manifest changes  {self.manifest_diff_note}")
+    for err in self.backup_errors:
+      if err != self.manifest_diff_note:
+        lines.append(f"  Warning           {err}")
+    return "\n".join(lines)
 
   def to_dict(self) -> dict[str, Any]:
     return {
@@ -76,24 +157,20 @@ class RestorePreview:
       "backup_id": self.backup.id,
       "taken_at": self.backup.time,
       "reason": self.backup.reason,
-      "size": self.backup.size,
       "running_count": self.running_count,
-      "current_state": self.current_state,
       "current_version": self.current_version,
       "target_version": self.target_version,
-      "backup_loaded": self.backup_loaded,
-      "backup_has_config": self.backup_has_config,
       "data_volumes": list(self.data_volumes),
       "bulk_volumes": list(self.bulk_volumes),
       "kept_data_volumes": list(self.kept_data_volumes),
       "kept_bulk_volumes": list(self.kept_bulk_volumes),
       "safety_backup": self.safety.status,
       "safety_backup_note": self.safety.note,
-      "is_latest_pre_restore": self.is_latest_pre_restore,
       "manifest_diff": self.manifest_diff,
       "manifest_diff_note": self.manifest_diff_note,
       "mutable_images": list(self.mutable_images),
-      "backup_error": self.backup_error,
+      "blockers": list(self.blockers),
+      "text": self.format(),
     }
 
 
@@ -103,7 +180,6 @@ class RestoreResult:
   backup: Backup
   safety_backup_id: str | None
   loaded: bool
-  run_data: AppRunData | None
   mutable_images: tuple[str, ...] = ()
 
   def summary(self) -> str:
@@ -135,48 +211,6 @@ class RestoreResult:
     return "\n".join(lines)
 
 
-def resolve_backup_app(raw: str, ctx: KelsoCtx, restic: Restic | None = None) -> AppID:
-  try:
-    return ctx.resolve_app_id(raw, prefer_loaded=True)
-  except ValueError as err:
-    if "Multiple apps matching" in str(err):
-      raise
-  backed = (
-    {b.app for b in backups(restic) if b.app is not None}
-    if restic is not None and restic.exists()
-    else set()
-  )
-  found = [i for i in backed if i == raw] or sorted(i for i in backed if i.stem == raw)
-  if len(found) == 1:
-    return found[0]
-  if len(found) > 1:
-    listed = ", ".join(str(i) for i in found)
-    raise ValueError(
-      f'Multiple backed-up apps matching "{raw}" found: {listed}. '
-      "Name the one you mean in full."
-    )
-  return AppID(raw)
-
-
-def _find_in(app: AppID, backup_id: str, available: list[Backup]) -> Backup:
-  for backup in available:
-    if backup.id == backup_id:
-      return backup
-  detail = "\n".join(f"  {b.id}  {b.reason}" for b in reversed(available))
-  raise ValueError(
-    f"No backup {backup_id} of {app}. Available:\n{detail or '  (none)'}"
-  )
-
-
-def find_backup(app: AppID, backup_id: str, restic: Restic) -> Backup:
-  return _find_in(app, backup_id, backups(restic, app))
-
-
-def latest_pre_restore_id(available: list[Backup]) -> str | None:
-  pre_restores = [b for b in available if b.reason == PRE_RESTORE]
-  return pre_restores[-1].id if pre_restores else None
-
-
 def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
   running_count = ctx.run_state(app).running_count
   if running_count:
@@ -202,6 +236,7 @@ def _volume_dir_names(path: Path) -> tuple[str, ...]:
 
 def _safety_backup_plan(
   app: AppID,
+  backup_id: str,
   run_path: Path,
   config_path: Path,
   replaced_data: Set[str],
@@ -213,12 +248,9 @@ def _safety_backup_plan(
 ) -> SafetyBackupPlan:
   has_run = run_path.exists()
   has_config = config_path.is_file()
-  live_data = frozenset(volume_dirs(ctx, app, DATA))
-  live_bulk = frozenset(volume_dirs(ctx, app, BULK))
-  overwritten_data = live_data & replaced_data
-  overwritten_bulk = live_bulk & replaced_bulk
-  has_state = has_run or has_config or bool(overwritten_data) or bool(overwritten_bulk)
-  if not has_state:
+  overwritten_data = frozenset(volume_dirs(ctx, app, DATA)) & replaced_data
+  overwritten_bulk = frozenset(volume_dirs(ctx, app, BULK)) & replaced_bulk
+  if not (has_run or has_config or overwritten_data or overwritten_bulk):
     return SafetyBackupPlan("none", "not needed (no existing state)")
   if not backup_first:
     return SafetyBackupPlan(
@@ -230,23 +262,15 @@ def _safety_backup_plan(
     )
   if ctx.dev_source(app) is not None:
     return SafetyBackupPlan(
-      "skipped",
+      "dev",
       "skipped (development app; current data replaced without a backup)",
     )
   if not has_config:
-    parts = []
-    if has_run:
-      parts.append("loaded copy")
-    if overwritten_data:
-      parts.append(f"data ({', '.join(sorted(overwritten_data))})")
-    if overwritten_bulk:
-      parts.append(f"bulk ({', '.join(sorted(overwritten_bulk))})")
-    what = ", ".join(parts)
     return SafetyBackupPlan(
       "blocked",
       f"cannot take a restorable safety backup because {config_path} is missing; "
-      f"existing {what} would be overwritten without an undo point. Copy it "
-      f"elsewhere or pass --no-backup to overwrite it.",
+      f"copy existing data elsewhere or run `kelso restore {app} {backup_id} "
+      f"--no-backup` to overwrite it.",
     )
   store = ctx.existing_app_store(app)
   selected_bulk = store.backed_up_bulk() if store is not None else frozenset()
@@ -254,21 +278,26 @@ def _safety_backup_plan(
   note = "taken before restore"
   if added_bulk:
     note += f" (also includes bulk: {', '.join(added_bulk)})"
-  return SafetyBackupPlan("taken", note, frozenset(overwritten_bulk))
+  return SafetyBackupPlan("taken", note, overwritten_bulk)
 
 
 def restore_plan(
-  app: AppID, backup_id: str, ctx: KelsoCtx, restic: Restic
+  app: AppID,
+  backup_id: str,
+  ctx: KelsoCtx,
+  restic: Restic,
+  *,
+  available: list[Backup] | None = None,
 ) -> RestorePlan:
-  available = backups(restic, app)
-  backup = _find_in(app, backup_id, available)
+  found = backups(restic, app) if available is None else available
+  backup = find_backup_in(app, backup_id, found)
   _require_stopped(app, ctx)
   return RestorePlan(
     app_id=app,
     backup=backup,
     run_path=ctx.loaded_paths(app).run_path,
     config_path=ctx.config.app_config_path(app),
-    is_latest_pre_restore=latest_pre_restore_id(available) == backup.id,
+    is_latest_pre_restore=latest_pre_restores(found).get(app) == backup.id,
   )
 
 
@@ -279,19 +308,19 @@ def restore_preview(
   restic: Restic,
   *,
   backup_first: bool = True,
+  available: list[Backup] | None = None,
 ) -> RestorePreview:
-  available = backups(restic, app)
-  backup = _find_in(app, backup_id, available)
-  is_latest_pre = latest_pre_restore_id(available) == backup.id
+  found = backups(restic, app) if available is None else available
+  backup = find_backup_in(app, backup_id, found)
+  is_latest_pre = latest_pre_restores(found).get(app) == backup.id
   running_count = ctx.run_state(app).running_count
   data_volumes = backup.volumes(DATA)
   bulk_volumes = backup.volumes(BULK)
-  live_data = set(volume_dirs(ctx, app, DATA))
-  live_bulk = set(volume_dirs(ctx, app, BULK))
-  kept_data = tuple(sorted(live_data - set(data_volumes)))
-  kept_bulk = tuple(sorted(live_bulk - set(bulk_volumes)))
+  kept_data = tuple(sorted(set(volume_dirs(ctx, app, DATA)) - set(data_volumes)))
+  kept_bulk = tuple(sorted(set(volume_dirs(ctx, app, BULK)) - set(bulk_volumes)))
   safety = _safety_backup_plan(
     app,
+    backup.id,
     ctx.loaded_paths(app).run_path,
     ctx.config.app_config_path(app),
     frozenset(data_volumes),
@@ -307,18 +336,14 @@ def restore_preview(
     current_spec = ctx.loaded_spec(app)
   except ValueError:
     current_broken = True
-  if current_spec is not None:
-    current_version: str | None = current_spec.version
-  else:
-    store = ctx.existing_app_store(app)
-    current_version = (
-      (str(store.get_meta("loaded_version") or "") or None) if store else None
-    )
+  current_version = loaded_version(ctx, app) or None
 
   backup_spec: AppSpec | None = None
-  backup_error: str | None = None
+  backup_errors: list[str] = []
   if not backup.has_config:
-    backup_error = f"Backup {backup.id} holds no config.logtab and cannot be restored."
+    backup_errors.append(
+      f"Backup {backup.id} holds no config.logtab and cannot be restored."
+    )
   if backup.has_bundle and DATA in backup.snapshots:
     manifest_path = f"{APP_ROOT}/{app}/app_bundle/manifest.toml"
     try:
@@ -329,50 +354,47 @@ def restore_preview(
         raw.encode(), app, Path(f"backup:{backup.id}/app_bundle/manifest.toml")
       )
     except (ResticError, ValueError) as e:
-      backup_error = f"Saved manifest in backup {backup.id} could not be read: {e}"
+      backup_errors.append(
+        f"Saved manifest in backup {backup.id} could not be read: {e}"
+      )
 
   target_version = (
     backup_spec.version if backup_spec is not None else (backup.version or None)
   )
   mutable_images = _mutable_images(backup_spec) if backup_spec is not None else ()
 
+  manifest_diff: dict[str, Any] | None = None
+  manifest_diff_note: str | None = None
   if not backup.has_bundle:
-    manifest_diff = None
     manifest_diff_note = "Backup was taken while unloaded (no saved manifest)."
   elif backup_spec is None:
-    manifest_diff = None
-    manifest_diff_note = backup_error or "Saved manifest is unavailable."
+    manifest_diff_note = (
+      backup_errors[-1] if backup_errors else "Saved manifest is unavailable."
+    )
   elif current_broken:
-    manifest_diff = None
     manifest_diff_note = (
       "Current loaded manifest is unreadable; restore will replace it."
     )
   elif current_spec is None:
-    manifest_diff = None
     manifest_diff_note = "App is not currently loaded; manifest comparison unavailable."
   else:
     manifest_diff = manifest_diff_view(current_spec, backup_spec)
-    manifest_diff_note = None
 
   return RestorePreview(
     app_id=app,
     backup=backup,
     running_count=running_count,
-    current_state=ctx.app_state(app),
     current_version=current_version,
     target_version=target_version,
-    backup_loaded=backup.has_bundle,
-    backup_has_config=backup.has_config,
     data_volumes=data_volumes,
     bulk_volumes=bulk_volumes,
     kept_data_volumes=kept_data,
     kept_bulk_volumes=kept_bulk,
     safety=safety,
-    is_latest_pre_restore=is_latest_pre,
     manifest_diff=manifest_diff,
     manifest_diff_note=manifest_diff_note,
     mutable_images=mutable_images,
-    backup_error=backup_error,
+    backup_errors=tuple(backup_errors),
   )
 
 
@@ -448,14 +470,13 @@ def _restore_from(
       f"nothing was changed.\n{e}"
     ) from e
 
-  replaced_data = frozenset(_volume_dir_names(tree / DATA))
-  replaced_bulk = frozenset(_volume_dir_names(tree / BULK))
   safety = _safety_backup_plan(
     app,
+    plan.backup.id,
     plan.run_path,
     plan.config_path,
-    replaced_data,
-    replaced_bulk,
+    frozenset(_volume_dir_names(tree / DATA)),
+    frozenset(_volume_dir_names(tree / BULK)),
     is_latest_pre_restore=plan.is_latest_pre_restore,
     backup_first=backup_first,
     ctx=ctx,
@@ -476,30 +497,18 @@ def _restore_from(
       ) from e
     if pre:
       logger.info("backed up %s before restoring, as %s", app, pre)
-  elif safety.status == "skipped" and backup_first and not plan.is_latest_pre_restore:
-    # Emit the standard development-mode skip note when applicable.
-    if ctx.dev_source(app) is not None:
-      from kelso.lib.backup import skip_dev
-
-      skip_dev(ctx, app, PRE_RESTORE)
+  elif safety.status == "dev":
+    skip_dev(ctx, app, PRE_RESTORE)
 
   with ctx.kelso_lock(f"restore {app}"):
-    try:
-      _replace_volumes(app, DATA, tree / DATA, ctx)
-    except Exception as e:
-      raise ValueError(
-        f"Replacing data volumes of {app} from backup {plan.backup.id} failed; "
-        f"live data may be partially replaced (volume replacement deletes before "
-        f"copying).{_undo_hint(app, pre)}\n{e}"
-      ) from e
-    try:
-      _replace_volumes(app, BULK, tree / BULK, ctx)
-    except Exception as e:
-      raise ValueError(
-        f"Replacing bulk volumes of {app} from backup {plan.backup.id} failed "
-        f"after data volumes were already replaced; live state is partially "
-        f"replaced.{_undo_hint(app, pre)}\n{e}"
-      ) from e
+    for kind in (DATA, BULK):
+      try:
+        _replace_volumes(app, kind, tree / kind, ctx)
+      except Exception as e:
+        raise ValueError(
+          f"Replacing {kind} volumes of {app} from backup {plan.backup.id} failed; "
+          f"live state may be partially replaced.{_undo_hint(app, pre)}\n{e}"
+        ) from e
 
     plan.config_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(tree / "config.logtab", plan.config_path)
@@ -522,13 +531,12 @@ def _restore_from(
         backup=plan.backup,
         safety_backup_id=pre,
         loaded=False,
-        run_data=None,
       )
 
     plan.run_path.mkdir(parents=True, mode=0o700)
     shutil.copytree(bundle, plan.run_path / "app_bundle")
     try:
-      run_data = materialize(spec, ctx)
+      materialize(spec, ctx)
     except Exception as e:
       record_app_status("restore-failed", app, ctx)
       raise ValueError(
@@ -544,6 +552,5 @@ def _restore_from(
       backup=plan.backup,
       safety_backup_id=pre,
       loaded=True,
-      run_data=run_data,
       mutable_images=_mutable_images(spec),
     )

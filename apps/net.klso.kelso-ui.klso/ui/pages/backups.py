@@ -1,9 +1,9 @@
+from collections import Counter
 from urllib.parse import quote
 
-from api import ApiError, api
+from api import api
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
-from web import NO_STORE, PageDep
+from web import PageDep, api_json
 
 router = APIRouter()
 
@@ -13,10 +13,7 @@ def backups(page: PageDep, app: str = ""):
   view = api("/backups")
   apps = api("/apps").get("apps", [])
   all_backups = view.get("backups") or []
-  counts: dict[str, int] = {}
-  for entry in all_backups:
-    app_id = entry["app_id"]
-    counts[app_id] = counts.get(app_id, 0) + 1
+  counts = Counter(entry["app_id"] for entry in all_backups)
   selected = app.strip()
   tabs = [("", "All", len(all_backups))] + [
     (app_id, app_id, counts[app_id]) for app_id in sorted(counts)
@@ -26,8 +23,12 @@ def backups(page: PageDep, app: str = ""):
   shown = (
     [b for b in all_backups if b["app_id"] == selected] if selected else all_backups
   )
-  loaded_apps = {a["app_id"]: a for a in apps}
-  back = f"/apps/{quote(selected)}" if selected and selected in loaded_apps else None
+  loaded_apps = {a["app_id"] for a in apps}
+  back = (
+    f"/apps/{quote(selected, safe='')}"
+    if selected and selected in loaded_apps
+    else None
+  )
   return page.render(
     "pages/backups.html",
     "Backups",
@@ -42,10 +43,6 @@ def backups(page: PageDep, app: str = ""):
 
 @router.get("/backups/{app_id}/{backup_id}/preview.json")
 def restore_preview_json(app_id: str, backup_id: str):
-  try:
-    return JSONResponse(
-      api(f"/backups/{quote(app_id)}/{quote(backup_id)}/preview"),
-      headers=NO_STORE,
-    )
-  except ApiError as e:
-    return JSONResponse({"error": str(e)}, status_code=502, headers=NO_STORE)
+  return api_json(
+    f"/backups/{quote(app_id, safe='')}/{quote(backup_id, safe='')}/preview"
+  )

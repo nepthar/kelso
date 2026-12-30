@@ -4,15 +4,16 @@ from tabulate import tabulate
 
 from kelso.cli.action import cli_action
 from kelso.lib import backup as backups_lib
-from kelso.lib.backup import BULK, DATA, MANUAL, Backup
+from kelso.lib.backup import (
+  MANUAL,
+  Backup,
+  find_backup,
+  latest_pre_restores,
+  resolve_backup_app,
+)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import fmt_size
 from kelso.operations import backup as backup_ops
-from kelso.operations.restore import (
-  find_backup,
-  latest_pre_restore_id,
-  resolve_backup_app,
-)
 
 FIRST_BACKUP = """\
 
@@ -121,42 +122,39 @@ def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     backup_ops.report_backup(result, emit=print, first_backup=FIRST_BACKUP)
 
 
-def backup_contents(backup: Backup, *, is_undo: bool = False) -> str:
-  parts: list[str] = []
-  data = backup.volumes(DATA)
-  bulk = backup.volumes(BULK)
-  if data:
-    parts.append(", ".join(data))
-  if bulk:
-    parts.append(f"bulk: {', '.join(bulk)}")
-  if not backup.has_bundle:
-    parts.append("unloaded")
-  if not backup.has_config:
-    parts.append("no config")
-  if is_undo:
-    parts.append("latest undo")
-  return "; ".join(parts) or "-"
-
-
-def _rows(found: list[Backup]) -> list[tuple[str, ...]]:
-  undo_by_app: dict[str, str | None] = {}
-  by_app: dict[str, list[Backup]] = {}
-  for b in found:
-    by_app.setdefault(str(b.app), []).append(b)
-  for app_id, group in by_app.items():
-    undo_by_app[app_id] = latest_pre_restore_id(group)
-  return [
-    (
-      b.id,
-      str(b.app),
-      b.version or "-",
-      b.reason,
-      b.time,
-      fmt_size(b.size),
-      backup_contents(b, is_undo=undo_by_app.get(str(b.app)) == b.id),
+def backup_table(
+  found: list[Backup], *, show_app: bool = True, numbered: bool = False
+) -> str:
+  undo_by_app = latest_pre_restores(found)
+  rows = []
+  for index, b in enumerate(reversed(found), 1):
+    row: list[str] = []
+    if numbered:
+      row.append(str(index))
+    row.append(b.id)
+    if show_app:
+      row.append(str(b.app))
+    row.extend(
+      [
+        b.version or "-",
+        b.reason,
+        b.time,
+        fmt_size(b.size),
+        b.includes(is_undo=undo_by_app.get(b.app) == b.id) or "-",
+      ]
     )
-    for b in reversed(found)
+    rows.append(row)
+  headers = [
+    *(("#",) if numbered else ()),
+    "BACKUP",
+    *(("APP",) if show_app else ()),
+    "VERSION",
+    "REASON",
+    "TAKEN",
+    "SIZE",
+    "INCLUDES",
   ]
+  return tabulate(rows, headers=headers, tablefmt="simple", disable_numparse=True)
 
 
 def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -169,14 +167,7 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not found:
     print(f"No backups of {app}." if app else "No backups yet.")
     return
-  print(
-    tabulate(
-      _rows(found),
-      headers=["BACKUP", "APP", "VERSION", "REASON", "TAKEN", "SIZE", "INCLUDES"],
-      tablefmt="simple",
-      disable_numparse=True,
-    )
-  )
+  print(backup_table(found))
 
 
 def run_delete(args: argparse.Namespace, ctx: KelsoCtx) -> None:

@@ -13,6 +13,7 @@ from kelso.cron import tick
 from kelso.lib import backup as backups
 from kelso.lib import repo
 from kelso.lib.activity import BY_CRON
+from kelso.lib.apps import AppID
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plan
 from kelso.lib.kelso import KelsoCtx
@@ -24,12 +25,7 @@ from kelso.operations import repo as repos
 from kelso.operations.backup import report_backup, run_backups
 from kelso.operations.cleanup import cleanup
 from kelso.operations.load import LoadResult, load_source, load_target
-from kelso.operations.restore import (
-  find_backup,
-  resolve_backup_app,
-  restore,
-  restore_plan,
-)
+from kelso.operations.restore import restore, restore_plan
 from kelso.operations.rm import PURGE, RESET, RM, UNLOAD, RemovalMode, removal_plan, rm
 from kelso.operations.update import update
 
@@ -208,11 +204,21 @@ def backup(ctx: KelsoCtx, job: Job) -> None:
     report_backup(run_backups(ctx, reason=backups.MANUAL, apps=[app] if app else None))
 
 
+def _known_app_id(raw: str, ctx: KelsoCtx) -> AppID | None:
+  try:
+    return ctx.resolve_app_id(raw, prefer_loaded=True)
+  except ValueError:
+    try:
+      return AppID(raw)
+    except ValueError:
+      return None
+
+
 @job("restore", required=("app", "backup"), optional=("no_backup",))
 def restore_app(ctx: KelsoCtx, job: Job) -> None:
-  restic = backups.repository(ctx)
-  app = resolve_backup_app(job.args["app"], ctx, restic)
-  with job.action(ctx, app):
+  with job.action(ctx, _known_app_id(job.args["app"], ctx)):
+    restic = backups.repository(ctx)
+    app = backups.resolve_backup_app(job.args["app"], ctx, restic)
     plan = restore_plan(app, job.args["backup"], ctx, restic)
     result = restore(plan, ctx, restic, backup_first=not job.flag("no_backup"))
     logger.info("%s", result.summary())
@@ -220,11 +226,11 @@ def restore_app(ctx: KelsoCtx, job: Job) -> None:
 
 @job("delete-backup", required=("app", "backup"))
 def delete_backup(ctx: KelsoCtx, job: Job) -> None:
-  restic = backups.repository(ctx)
-  app = resolve_backup_app(job.args["app"], ctx, restic)
-  with job.action(ctx, app):
+  with job.action(ctx, _known_app_id(job.args["app"], ctx)):
+    restic = backups.repository(ctx)
+    app = backups.resolve_backup_app(job.args["app"], ctx, restic)
     backup_id = job.args["backup"]
-    backups.delete(restic, find_backup(app, backup_id, restic))
+    backups.delete(restic, backups.find_backup(app, backup_id, restic))
     logger.info("Deleted backup %s of %s", backup_id, app)
 
 

@@ -1356,6 +1356,11 @@ def test_backups_filter_and_restore_preview_ui(client, fake):
   assert response.json() == RESTORE_PREVIEW
   assert "no-store" in response.headers["cache-control"]
 
+  # Encoded slashes in path params stay quoted instead of traversing kelsod routes.
+  fake.gets.clear()
+  client.get("/backups/a%2Fb/c%2Fd/preview.json")
+  assert all("/backups/a/b" not in path for path in fake.gets)
+
   fake.fail = "preview down"
   failed = client.get("/backups/kelso-ui/20260923-030000/preview.json")
   assert failed.status_code == 502

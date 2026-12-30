@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +18,11 @@ class CatalogEntry:
   repo: str | None
 
 
+def match_app_id(name: str, ids: Iterable[AppID]) -> list[AppID]:
+  items = list(ids)
+  return [i for i in items if i == name] or sorted(i for i in items if i.stem == name)
+
+
 @dataclass(frozen=True)
 class Inventory:
   loaded: frozenset[AppID]
@@ -29,7 +35,7 @@ class Inventory:
       known = {e.app_id for e in self.catalog if e.repo == repo}
     found: list[AppID] = []
     for ids in (self.loaded, known) if prefer_loaded else (known,):
-      found = [i for i in ids if i == name] or sorted(i for i in ids if i.stem == name)
+      found = match_app_id(name, ids)
       if found:
         break
     if len(found) == 1:

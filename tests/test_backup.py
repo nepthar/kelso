@@ -1,5 +1,7 @@
 import json
 import os
+import re
+import shutil
 from datetime import datetime, timedelta
 
 import pytest
@@ -15,8 +17,17 @@ from kelso.lib.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.views import app_view, backups_view
 from kelso.operations import backup as backup_ops
+from kelso.operations.restore import restore, restore_plan
 
 BASIC = "net.klso.basic-features"
+
+
+def _write_bundle(kelso_env, name: str, manifest: str):
+  bundle = kelso_env.local_repo / f"{name}.klso"
+  bundle.mkdir(exist_ok=True)
+  path = bundle / "manifest.toml"
+  path.write_text(manifest)
+  return path
 
 
 def _ctx(kelso_env) -> KelsoCtx:
@@ -162,9 +173,7 @@ volumes = { db = "/db", movies = "/movies", logs = "/logs" }
 
 
 def test_bulk_volumes_are_only_backed_up_when_turned_on(kelso_env):
-  bundle = kelso_env.local_repo / "bulk-demo.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(BULK_APP)
+  _write_bundle(kelso_env, "bulk-demo", BULK_APP)
   assert kelso_env.run("load", "bulk-demo").returncode == 0
   movie = kelso_env.volumes_root / "bulk" / "bulk-demo" / "movies" / "film.mkv"
   movie.write_text("frames")
@@ -823,9 +832,7 @@ def test_the_config_form_and_backup_agree_on_bulk_selection(kelso_env):
   from kelso.lib.configflow.app import app_config_request
   from kelso.operations.config import apply_app_config
 
-  bundle = kelso_env.local_repo / "bulk-demo.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(BULK_APP)
+  _write_bundle(kelso_env, "bulk-demo", BULK_APP)
   assert kelso_env.run("load", "bulk-demo").returncode == 0
   ctx = _ctx(kelso_env)
   spec = ctx.loaded_spec("bulk-demo")
@@ -901,8 +908,6 @@ def test_a_backup_says_what_restic_is_doing(kelso_env):
 
 @pytest.mark.parametrize("backup_first", [True, False])
 def test_restore_refuses_if_app_starts_after_plan(kelso_env, backup_first):
-  from kelso.operations.restore import restore, restore_plan
-
   app_id = AppID("routes-demo")
   assert kelso_env.start(app_id, "subdomain=photos").returncode == 0
   backup_id = _back_up(kelso_env, app_id)
@@ -936,8 +941,6 @@ def test_restore_refuses_if_app_starts_after_plan(kelso_env, backup_first):
 
 
 def test_restore_does_not_ignore_container_state_errors(kelso_env, monkeypatch):
-  from kelso.operations.restore import restore, restore_plan
-
   app_id = AppID("ports-demo")
   assert kelso_env.run("load", app_id).returncode == 0
   backup_id = _back_up(kelso_env, app_id)
@@ -958,9 +961,7 @@ def test_restore_does_not_ignore_container_state_errors(kelso_env, monkeypatch):
 def test_restore_safety_backup_preserves_excluded_bulk_being_replaced(
   kelso_env, monkeypatch
 ):
-  bundle = kelso_env.local_repo / "bulk-demo.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(BULK_APP)
+  _write_bundle(kelso_env, "bulk-demo", BULK_APP)
   assert kelso_env.run("load", "bulk-demo").returncode == 0
   movie = kelso_env.volumes_root / "bulk" / "bulk-demo" / "movies" / "film.mkv"
   movie.write_text("A")
@@ -970,8 +971,7 @@ def test_restore_safety_backup_preserves_excluded_bulk_being_replaced(
   movie.write_text("B" * 4000)
   assert kelso_env.run("config", "bulk-demo", "backup.movies=off").returncode == 0
 
-  # Insufficient space for the safety backup (larger than config+data alone,
-  # smaller than the replaced bulk volume) must refuse before touching B.
+  # Larger than config+data alone, smaller than the replaced bulk volume.
   with monkeypatch.context() as patch:
     patch.setattr(backup_lib, "free_bytes", lambda _path: 2000)
     refused = kelso_env.run("restore", "bulk-demo", backup_a, "-y")
@@ -993,8 +993,6 @@ def test_restore_safety_backup_preserves_excluded_bulk_being_replaced(
 
 
 def test_restore_refuses_to_overwrite_orphan_volumes_without_config(kelso_env):
-  import shutil
-
   assert kelso_env.run("load", BASIC).returncode == 0
   db = kelso_env.volumes_root / "data" / BASIC / "config" / "db.txt"
   db.write_text("v1")
@@ -1016,11 +1014,6 @@ def test_restore_refuses_to_overwrite_orphan_volumes_without_config(kelso_env):
 
 
 def test_restore_preview_shows_manifest_diff_volumes_and_hides_secrets(kelso_env):
-  import re
-
-  bundle = kelso_env.local_repo / "notes.klso"
-  bundle.mkdir()
-  manifest = bundle / "manifest.toml"
   v1 = """\
 [app]
 version = "1.1"
@@ -1042,7 +1035,7 @@ volumes = { db = "/db", attachments = "/attachments" }
     'site_name = { default = "Notes" }',
     'site_name = { default = "Notes" }\nenable_sharing = { default = "true" }',
   )
-  manifest.write_text(v1)
+  manifest = _write_bundle(kelso_env, "notes", v1)
   assert kelso_env.run("load", "notes").returncode == 0
   assert kelso_env.run("config", "notes", "backup.attachments=on").returncode == 0
   assert kelso_env.run("config", "notes", "site_name=PrivateValue").returncode == 0
@@ -1050,8 +1043,7 @@ volumes = { db = "/db", attachments = "/attachments" }
   assert secret
   backup_v1 = _back_up(kelso_env, "notes")
 
-  # Upgrade loaded app to 1.3 and move the repo ahead to 2.0 to prove preview
-  # compares current loaded manifest against the backup, not the repo.
+  # Repo moves ahead of both loaded (1.3) and backup (1.1).
   manifest.write_text(v2)
   assert kelso_env.run("update", "notes").returncode == 0
   manifest.write_text(v2.replace('version = "1.3"', 'version = "2.0"'))
@@ -1089,15 +1081,12 @@ def test_restore_repairs_broken_current_manifest_and_handles_unloaded_backup(kel
   assert kelso_env.run("load", BASIC).returncode == 0
   backup_loaded = _back_up(kelso_env, BASIC)
 
-  # Corrupt the current loaded manifest; preview reports unavailable diff and
-  # restore still succeeds.
   (kelso_env.run_root / BASIC / "app_bundle" / "manifest.toml").write_text("bad = [")
   repaired = kelso_env.run("restore", BASIC, backup_loaded, input="y\n", tty=True)
   assert repaired.returncode == 0, repaired.stderr
   assert "Current loaded manifest is unreadable" in repaired.stdout
   assert _ctx(kelso_env).loaded_spec(BASIC) is not None
 
-  # Take an unloaded backup and restore it; completion explains it stays unloaded.
   assert kelso_env.run("unload", BASIC, "-y").returncode == 0
   backup_unloaded = _back_up(kelso_env, BASIC)
   assert kelso_env.run("load", BASIC).returncode == 0
@@ -1114,7 +1103,6 @@ def test_restore_fails_cleanly_on_malformed_saved_bundle(kelso_env):
   db.write_text("good")
   backup_id = _back_up(kelso_env, BASIC)
 
-  # Corrupt the saved manifest inside the fake restic snapshot tree.
   [snap_id] = _backups(kelso_env, BASIC)[0].snapshots.values()
   saved = (
     kelso_env.root
@@ -1128,6 +1116,14 @@ def test_restore_fails_cleanly_on_malformed_saved_bundle(kelso_env):
   saved.write_text("broken = [")
 
   db.write_text("live-data")
+  before_runs = len(_runs(kelso_env, RESTIC_IMAGE))
+  preview_blocked = kelso_env.run("restore", BASIC, backup_id, input="y\n", tty=True)
+  assert preview_blocked.returncode == 1
+  assert "nothing was changed" in preview_blocked.stderr
+  assert not any(
+    "restore" in args for args in _runs(kelso_env, RESTIC_IMAGE)[before_runs:]
+  )
+
   failed = kelso_env.run("restore", BASIC, backup_id, "-y")
   assert failed.returncode == 1
   assert "invalid manifest; nothing was changed" in failed.stderr
@@ -1178,24 +1174,28 @@ def test_restore_picker_lists_and_selects_by_short_name(kelso_env):
   db.write_text("second")
   b2 = _back_up(kelso_env, BASIC)
 
-  # Short name works on backup list.
+  # A same-named local folder must not redirect `kelso restore <app>` to host recovery.
+  (kelso_env.root / "basic-features").mkdir()
+
   listed = kelso_env.run("backup", "list", "basic-features")
   assert listed.returncode == 0, listed.stderr
   assert b1 in listed.stdout and b2 in listed.stdout and "config" in listed.stdout
 
-  # Non-interactive `kelso restore <short>` lists backups and refuses (code 2).
   non_tty = kelso_env.run("restore", "basic-features")
   assert non_tty.returncode == 2
   assert b1 in non_tty.stdout and b2 in non_tty.stdout
   assert f"kelso restore {BASIC} <backup>" in non_tty.stderr
 
-  # Interactive picker cancels cleanly on blank Enter.
   cancelled = kelso_env.run("restore", "basic-features", input="\n", tty=True)
   assert cancelled.returncode == 0, cancelled.stderr
   assert "Nothing restored." in cancelled.stdout
 
-  # Interactive picker chooses #2 (older backup b1) then confirms with y.
+  before_runs = len(_runs(kelso_env, RESTIC_IMAGE))
   picked = kelso_env.run("restore", "basic-features", input="2\ny\n", tty=True)
   assert picked.returncode == 0, picked.stderr
   assert f"Restored {BASIC} from backup {b1}" in picked.stdout
   assert db.read_text() == "first"
+  snapshot_calls = [
+    args for args in _runs(kelso_env, RESTIC_IMAGE)[before_runs:] if "snapshots" in args
+  ]
+  assert len(snapshot_calls) == 2  # once to pick/plan/preview, once in safety backup

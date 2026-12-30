@@ -183,82 +183,33 @@ if (dialog) {
     return `~ ${path} = ${before} → ${after}`;
   }
 
-  function restoreVersion(r) {
-    if (!r.backup_loaded) return r.current_version ? `${r.current_version} → unloaded` : "unloaded";
-    if (r.current_version && r.target_version) {
-      return r.current_version !== r.target_version
-        ? `${r.current_version} → ${r.target_version}`
-        : `${r.target_version} (unchanged)`;
-    }
-    if (r.target_version) return `${r.target_version} (not currently loaded)`;
-    return "unknown";
-  }
-
-  function volumeSummary(replaced, kept) {
-    const base = replaced && replaced.length ? replaced.join(", ") : "none in backup";
-    return kept && kept.length ? `${base} (kept: ${kept.join(", ")})` : base;
-  }
-
-  function formatRestorePreview(r) {
-    const reason = r.reason ? `, ${r.reason}` : "";
-    const rows = [
-      ["Version", restoreVersion(r)],
-      ["State", r.running_count ? `running (${r.running_count} container(s); stop first)` : "stopped"],
-      ["Data", volumeSummary(r.data_volumes, r.kept_data_volumes)],
-      ["Bulk", volumeSummary(r.bulk_volumes, r.kept_bulk_volumes)],
-      ["Host folders", "unchanged (temp and logs untouched)"],
-      ["Configuration", r.backup_has_config ? "replaced (including secrets)" : "missing in backup (cannot restore)"],
-      ["Safety backup", r.safety_backup_note || ""]
-    ];
-    if (r.mutable_images && r.mutable_images.length) {
-      rows.push(["Images", `unpinned (${r.mutable_images.join(", ")}); may differ from original build`]);
-    }
-    const lines = [
-      `Restore ${r.app_id} from ${r.backup_id} (${r.taken_at}${reason})`,
-      "",
-      ...rows.map(([k, v]) => `${k.padEnd(15)} ${v}`),
-      ""
-    ];
-    if (r.manifest_diff) {
-      const changes = r.manifest_diff.changes.map(changeLine);
-      if (changes.length) {
-        lines.push("Manifest changes", ...changes.map(c => `  ${c}`));
-      } else {
-        lines.push("Manifest changes: none (comments, formatting and table order are ignored)");
-      }
-    } else if (r.manifest_diff_note) {
-      lines.push(`Manifest changes: ${r.manifest_diff_note}`);
-    }
-    if (r.backup_error && r.backup_error !== r.manifest_diff_note) {
-      lines.push(`Warning: ${r.backup_error}`);
-    }
-    return lines.join("\n");
-  }
-
   async function previewRestore(s) {
     go.disabled = true;
     diffEl.hidden = false;
     diffEl.textContent = "Loading restore preview…";
+    let blocked = false;
     try {
       const url = "/backups/" + encodeURIComponent(s.args.app) + "/" + encodeURIComponent(s.args.backup) + "/preview.json";
       const response = await fetch(url);
       const result = await response.json();
       if (spec !== s || !dialog.open) return;
       if (!response.ok) throw new Error(result.error || response.statusText);
-      diffEl.textContent = formatRestorePreview(result);
-      const warnings = [];
-      if (result.running_count) warnings.push(`Stop ${result.app_id} before restoring.`);
-      if (result.safety_backup === "blocked") warnings.push(result.safety_backup_note);
-      if (result.backup_error) warnings.push(result.backup_error);
-      if (warnings.length) {
-        warnEl.textContent = warnings.join(" ");
+      const then = new Date(result.taken_at);
+      const text = result.taken_at && !isNaN(then.getTime())
+        ? result.text.replace(result.taken_at, then.toLocaleString())
+        : result.text;
+      diffEl.textContent = text;
+      const blockers = result.blockers || [];
+      if (blockers.length) {
+        blocked = true;
+        warnEl.textContent = [s.warn, ...blockers].filter(Boolean).join(" ");
         warnEl.hidden = false;
       }
     } catch (error) {
       if (spec !== s || !dialog.open) return;
       diffEl.textContent = "Could not preview restore. " + error.message;
     }
-    go.disabled = false;
+    go.disabled = blocked;
   }
 
   async function preview(s) {

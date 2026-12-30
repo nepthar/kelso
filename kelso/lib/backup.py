@@ -6,6 +6,7 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any
 
+from kelso.lib.app_inventory import match_app_id
 from kelso.lib.apps import AppID
 from kelso.lib.config import BackupKeep
 from kelso.lib.cronexpr import CronSchedule
@@ -102,6 +103,22 @@ class Backup:
     if self.app is None:
       return False
     return f"{APP_ROOT}/{self.app}/config.logtab" in self.paths
+
+  def includes(self, *, is_undo: bool = False) -> str:
+    parts: list[str] = []
+    data = self.volumes(DATA)
+    bulk = self.volumes(BULK)
+    if data:
+      parts.append(", ".join(data))
+    if bulk:
+      parts.append(f"bulk: {', '.join(bulk)}")
+    if not self.has_bundle:
+      parts.append("unloaded")
+    if not self.has_config:
+      parts.append("no config")
+    if is_undo:
+      parts.append("latest undo")
+    return "; ".join(parts)
 
 
 @dataclass
@@ -457,6 +474,55 @@ def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
       paths=tuple(sorted(set(backup.paths) | set(snap.paths))),
     )
   return sorted(found.values(), key=lambda b: b.run)
+
+
+def latest_pre_restores(found: Iterable[Backup]) -> dict[AppID | None, str]:
+  return {b.app: b.id for b in found if b.reason == PRE_RESTORE}
+
+
+def loaded_version(ctx: KelsoCtx, app: AppID) -> str:
+  spec = ctx.readable_spec(app)
+  if spec is not None:
+    return spec.version
+  store = ctx.existing_app_store(app)
+  return str(store.get_meta("loaded_version") or "") if store else ""
+
+
+def find_backup_in(app: AppID, backup_id: str, available: list[Backup]) -> Backup:
+  for backup in available:
+    if backup.id == backup_id:
+      return backup
+  detail = "\n".join(f"  {b.id}  {b.reason}" for b in reversed(available))
+  raise ValueError(
+    f"No backup {backup_id} of {app}. Available:\n{detail or '  (none)'}"
+  )
+
+
+def find_backup(app: AppID, backup_id: str, restic: Restic) -> Backup:
+  return find_backup_in(app, backup_id, backups(restic, app))
+
+
+def resolve_backup_app(raw: str, ctx: KelsoCtx, restic: Restic | None = None) -> AppID:
+  inv = ctx.inventory
+  known = inv.loaded | set(inv.origins) | {e.app_id for e in inv.catalog}
+  for ids in (inv.loaded, known):
+    if match_app_id(raw, ids):
+      return inv.app_id(raw, prefer_loaded=True)
+  backed = (
+    {b.app for b in backups(restic) if b.app is not None}
+    if restic is not None and restic.exists()
+    else set()
+  )
+  found = match_app_id(raw, backed)
+  if len(found) == 1:
+    return found[0]
+  if len(found) > 1:
+    listed = ", ".join(str(i) for i in found)
+    raise ValueError(
+      f'Multiple backed-up apps matching "{raw}" found: {listed}. '
+      "Name the one you mean in full."
+    )
+  return AppID(raw)
 
 
 def delete(restic: Restic, backup: Backup) -> None:
