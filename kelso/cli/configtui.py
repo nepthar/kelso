@@ -53,12 +53,13 @@ class ConfigApp(App[ConfigResponse]):
   def __init__(self, request: ConfigRequest) -> None:
     super().__init__()
     self.request = request
-    missing = request.missing()
+    self._missing = set(request.missing())
     self._folded = {
-      f.name for f in request.fields if f.section != "config" and f.name not in missing
+      f.name
+      for f in request.fields
+      if f.section != "config" and f.name not in self._missing
     }
-    # Textual refuses dots in ids, and names such as `volume.media` have them.
-    self._ids = {f.name: f"field-{i}" for i, f in enumerate(request.fields)}
+    self._controls: dict[str, Input | Select] = {}
     self._name_width = max((len(f.name) for f in request.fields), default=0) + 2
 
   def _field(self, entry: ConfigField) -> Vertical:
@@ -68,9 +69,10 @@ class ConfigApp(App[ConfigResponse]):
 
     name = Label(f"{entry.name}:", classes="name")
     name.styles.width = self._name_width
-    if entry.name in self.request.missing():
+    if entry.name in self._missing:
       name.add_class("missing")
-    widgets.append(Horizontal(name, self._control(entry), classes="row"))
+    control = self._controls[entry.name] = self._control(entry)
+    widgets.append(Horizontal(name, control, classes="row"))
 
     classes = "field folded" if entry.name in self._folded else "field"
     return Vertical(*widgets, classes=classes)
@@ -83,7 +85,6 @@ class ConfigApp(App[ConfigResponse]):
         value=entry.value or "",
         placeholder=choices + alone,
         compact=True,
-        id=self._ids[entry.name],
       )
     if entry.choices is not None:
       return Select(
@@ -92,7 +93,6 @@ class ConfigApp(App[ConfigResponse]):
         prompt=entry.display() if entry.choices else "(none defined)",
         disabled=not entry.choices,
         compact=True,
-        id=self._ids[entry.name],
       )
     placeholder = entry.display() if entry.secret or entry.value is None else ""
     return Input(
@@ -100,11 +100,10 @@ class ConfigApp(App[ConfigResponse]):
       placeholder=placeholder,
       password=entry.secret,
       compact=True,
-      id=self._ids[entry.name],
     )
 
   def control(self, name: str) -> Input | Select:
-    return self.query_one(f"#{self._ids[name]}")
+    return self._controls[name]
 
   def compose(self) -> ComposeResult:
     # Focusable by default, it would take first focus and a tab stop.
@@ -141,7 +140,7 @@ class ConfigApp(App[ConfigResponse]):
         value = "" if control.is_blank() else str(control.value)
       else:
         value = control.value.strip()
-      if value and value != (entry.value or ""):
+      if value and value != entry.value:
         edits[entry.name] = value
     return edits
 

@@ -74,7 +74,7 @@ def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedV
     elif problem := _option_problem(name, entry.value):
       problem = f"config {problem}"
     else:
-      return ResolvedValue(config, entry.value, entry.source or ConfigSource.SET)
+      return ResolvedValue(config, entry.value, entry.source)
   if config.has_default() or config.optional_secret:
     return ResolvedValue(config, config.default, ConfigSource.DEFAULT, problem)
   return ResolvedValue(config, None, ConfigSource.MISSING, problem)
@@ -97,7 +97,7 @@ def unset_refusal(spec: AppSpec, name: str, command: str | None = None) -> str |
   config = spec.config.get(name)
   if config is None:
     return f"No config {name} in {spec.app}'s manifest; `{command}` lists them"
-  if config.generated:
+  if config.generator:
     return (
       f"{name} is a secret kelso generated, and its data expects it; unsetting "
       f"it would make a new one. Give a new value with "

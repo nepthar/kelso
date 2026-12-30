@@ -6,7 +6,7 @@ from kelso.cli.load import review
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.operations.run import reload_app
-from kelso.operations.update import update_spec
+from kelso.operations.update import update_bundle
 from kelso.operations.updown import DEFAULT_WAIT
 
 
@@ -27,23 +27,19 @@ def register(subparsers) -> None:
   parser.set_defaults(func=run)
 
 
-def _refuse_unloaded(app: AppID, ctx: KelsoCtx) -> None:
-  if not ctx.is_loaded(app):
-    raise ValueError(f"{app} is not loaded; run `kelso load {app}`")
-
-
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  apps = resolve_apps(ctx, args.targets, refuse=_refuse_unloaded)
+  apps = resolve_apps(ctx, args.targets)
   batch = len(apps) > 1
+  origins = {}
   # Every card before any app is touched.
   for app in apps:
-    if not review(update_spec(app, ctx), ctx, human_yes=args.human_yes, batch=batch):
+    origins[app], spec = update_bundle(app, ctx)
+    if not review(spec, ctx, human_yes=args.human_yes, batch=batch):
       print("Nothing reloaded.")
       return
 
   def act(app: AppID) -> bool:
-    origin = ctx.loaded_origin(app)
-    assert origin is not None
+    origin = origins[app]
     dev = ctx.dev_source(app) is not None
     result = reload_app(app, origin, ctx, dev=dev)
     print(f"Reloaded {app} from {origin}")

@@ -128,7 +128,7 @@ class Restic:
   def run(
     self,
     args: list[str],
-    binds: Mapping[Path, str] | None = None,
+    binds: Mapping[Path, str] = {},
     *,
     what: str,
     writable: bool = False,
@@ -139,7 +139,7 @@ class Restic:
       logger.info("restic: %s", what)
     self._cache.mkdir(parents=True, exist_ok=True)
     mounts = [(self.repo.resolve(), REPO, "rw"), (self._cache.resolve(), CACHE, "rw")]
-    for host, guest in (binds or {}).items():
+    for host, guest in binds.items():
       mounts.append((host.resolve(), guest, "rw" if writable else "ro"))
     for host, _, _ in mounts:
       if ":" in str(host):
@@ -241,7 +241,7 @@ class Restic:
   def check(self) -> None:
     self.run(["check"], what="check the backup repository", say=True)
 
-  def snapshots(self, tags: Mapping[str, str] | None = None) -> list[Snapshot]:
+  def snapshots(self, tags: Mapping[str, str] = {}) -> list[Snapshot]:
     args = ["snapshots", "--json"]
     if tags:
       args += ["--tag", ",".join(f"{k}={v}" for k, v in tags.items())]

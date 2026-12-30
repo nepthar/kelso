@@ -41,7 +41,7 @@ logger = logging.getLogger("kelso.cli")
 
 FROM_STDIN = "-"
 
-SOURCE_WORDS = {
+SOURCE_WORDS: dict[str, str] = {
   ConfigSource.DEFAULT: "default",
   ConfigSource.SET: "you",
   ConfigSource.GENERATED: "kelso",
@@ -289,8 +289,8 @@ def _report(
     print("No changes")
   request = app_config_request(spec, ctx)
   missing = [
-    f"{name} (secret)" if request.field(name).secret else name
-    for name in request.missing()
+    f"{field.name} (secret)" if field.secret else field.name
+    for field in request.missing_fields()
   ]
   print(
     f"Still needs: {', '.join(missing)}" if missing else "All required config is set"

@@ -1,6 +1,5 @@
 import shlex
 import shutil
-from collections.abc import Set
 from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
@@ -30,7 +29,6 @@ from kelso.lib.resolved_images import (
   ensure_restored_images,
   load_resolved_images,
   read_resolved_from_logtab,
-  validate_resolved_images,
   with_explicit_digests,
 )
 from kelso.lib.restic import Restic, ResticError
@@ -250,8 +248,8 @@ def _safety_backup_plan(
   backup_id: str,
   run_path: Path,
   config_path: Path,
-  replaced_data: Set[str],
-  replaced_bulk: Set[str],
+  replaced_data: frozenset[str],
+  replaced_bulk: frozenset[str],
   *,
   is_latest_pre_restore: bool,
   backup_first: bool,
@@ -398,40 +396,32 @@ def restore_preview(
   saved_resolved: dict[str, str] | None = None
   if backup_spec is not None and backup.has_config and DATA in backup.snapshots:
     config_path = f"{APP_ROOT}/{app}/config.logtab"
-    raw_config: str | None = None
     try:
       raw_config = restic.dump(
         backup.snapshots[DATA], config_path, what=f"read {app}'s saved resolved images"
       )
+      saved_resolved = read_resolved_from_logtab(raw_config, backup_spec)
     except ResticError as e:
       preview_warnings.append(
         f"Could not preview saved resolved images in backup {backup.id}: {e}"
       )
-    if raw_config is not None:
-      try:
-        saved_resolved = with_explicit_digests(
-          validate_resolved_images(read_resolved_from_logtab(raw_config), backup_spec),
-          backup_spec,
-        )
-      except ValueError as e:
-        backup_errors.append(
-          f"Saved resolved images in backup {backup.id} are invalid: {e}"
-        )
+    except ValueError as e:
+      backup_errors.append(
+        f"Saved resolved images in backup {backup.id} are invalid: {e}"
+      )
 
-  current_store = ctx.existing_app_store(app)
-  current_resolved = (
-    with_explicit_digests(
-      load_resolved_images(current_store.list_resolved_images(), current_spec),
-      current_spec,
+  image_changes = ()
+  if saved_resolved is not None:
+    current_store = ctx.existing_app_store(app)
+    current_resolved = (
+      with_explicit_digests(
+        load_resolved_images(current_store.list_resolved_images(), current_spec),
+        current_spec,
+      )
+      if current_spec is not None and current_store is not None
+      else {}
     )
-    if current_spec is not None and current_store is not None
-    else {}
-  )
-  image_changes = (
-    diff_resolved_images(current_resolved, saved_resolved)
-    if backup_spec is not None and saved_resolved is not None
-    else ()
-  )
+    image_changes = diff_resolved_images(current_resolved, saved_resolved)
 
   manifest_diff: dict[str, Any] | None = None
   manifest_diff_note: str | None = None
@@ -548,11 +538,8 @@ def _restore_from(
   saved_resolved: dict[str, str] = {}
   if spec is not None:
     try:
-      saved_resolved = with_explicit_digests(
-        validate_resolved_images(
-          read_resolved_from_logtab(tree / "config.logtab"), spec
-        ),
-        spec,
+      saved_resolved = read_resolved_from_logtab(
+        (tree / "config.logtab").read_text(), spec
       )
     except ValueError as e:
       raise ValueError(

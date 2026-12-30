@@ -6,6 +6,7 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any
 
+from kelso.lib.app_inventory import match_app_id
 from kelso.lib.apps import AppID
 from kelso.lib.config import BackupKeep
 from kelso.lib.cronexpr import CronSchedule
@@ -63,15 +64,18 @@ def volume_backup(
 
 
 @dataclass(frozen=True)
-class Backup:
-  # None for kelso's own state.
-  app: AppID | None
+class BackupRun:
   run: str
   time: str
   reason: str
+  snapshots: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Backup(BackupRun):
+  app: AppID
   version: str
   kelso_id: str
-  snapshots: dict[str, str]
   size: int = 0
   paths: tuple[str, ...] = ()
 
@@ -80,8 +84,6 @@ class Backup:
     return self.run
 
   def volumes(self, kind: str) -> tuple[str, ...]:
-    if self.app is None:
-      return ()
     prefix = f"{APP_ROOT}/{self.app}/{kind}/"
     names = {
       path.removeprefix(prefix).split("/", 1)[0]
@@ -92,15 +94,11 @@ class Backup:
 
   @property
   def has_bundle(self) -> bool:
-    if self.app is None:
-      return False
     prefix = f"{APP_ROOT}/{self.app}/app_bundle"
     return any(p == prefix or p.startswith(prefix + "/") for p in self.paths)
 
   @property
   def has_config(self) -> bool:
-    if self.app is None:
-      return False
     return f"{APP_ROOT}/{self.app}/config.logtab" in self.paths
 
   def includes(self, *, is_undo: bool = False) -> str:
@@ -280,15 +278,15 @@ def refuse_same_second(restic: Restic, run: str, app: AppID | None = None) -> No
 
 
 def backed_up_apps(ctx: KelsoCtx) -> list[AppID]:
-  ids = set(ctx.config.app_config_ids())
+  ids = ctx.config.app_config_ids()
   data_root = ctx.config.volume_roots[DATA]
   if data_root.is_dir():
     ids |= {
-      entry.name
+      AppID(entry.name)
       for entry in data_root.iterdir()
       if entry.is_dir() and any(v.is_dir() for v in entry.iterdir())
     }
-  return [AppID(raw) for raw in sorted(ids)]
+  return sorted(ids)
 
 
 def skip_dev(ctx: KelsoCtx, app: AppID, reason: str) -> bool:
@@ -456,14 +454,14 @@ def backup_health(ctx: KelsoCtx) -> BackupHealth:
 
 def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
   found: dict[tuple[str, str], Backup] = {}
-  tags = {"app": str(app)} if app is not None else None
+  tags = {"app": str(app)} if app is not None else {}
   for snap in restic.snapshots(tags):
     if "app" not in snap.tags:
       continue
     key = (snap.tags["app"], snap.tags.get("run", snap.id))
     backup = found.get(key)
     if backup is None:
-      backup = found[key] = Backup(
+      backup = Backup(
         app=AppID(snap.tags["app"]),
         run=snap.tags.get("run", snap.id[:8]),
         time=snap.time,
@@ -481,7 +479,7 @@ def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
   return sorted(found.values(), key=lambda b: b.run)
 
 
-def latest_pre_restores(found: Iterable[Backup]) -> dict[AppID | None, str]:
+def latest_pre_restores(found: Iterable[Backup]) -> dict[AppID, str]:
   return {b.app: b.id for b in found if b.reason == PRE_RESTORE}
 
 
@@ -503,53 +501,21 @@ def find_backup_in(app: AppID, backup_id: str, available: list[Backup]) -> Backu
   )
 
 
-def find_backup(app: AppID, backup_id: str, restic: Restic) -> Backup:
-  return find_backup_in(app, backup_id, backups(restic, app))
-
-
-def _known_app_ids(ctx: KelsoCtx) -> set[AppID]:
-  inv = ctx.inventory
-  return set(inv.loaded) | set(inv.origins) | {e.app_id for e in inv.catalog}
-
-
-def _resolve_from_pool(raw: str, known: set[AppID], backed: set[AppID]) -> AppID:
-  if raw in backed:
-    return AppID(raw)
-  if raw in known:
-    return AppID(raw)
-  found = sorted(i for i in (backed | known) if i.stem == raw)
-  if len(found) == 1:
-    return found[0]
-  if len(found) > 1:
-    listed = ", ".join(str(i) for i in found)
-    raise ValueError(
-      f'Multiple apps matching "{raw}" found: {listed}. Name the one you mean in full.'
-    )
-  return AppID(raw)
-
-
-def resolve_backup_app(raw: str, ctx: KelsoCtx, restic: Restic | None = None) -> AppID:
-  known = _known_app_ids(ctx)
-  if raw in known:
-    return AppID(raw)
-  backed = (
-    {b.app for b in backups(restic) if b.app is not None}
-    if restic is not None and restic.exists()
-    else set()
-  )
-  return _resolve_from_pool(raw, known, backed)
-
-
 def resolve_app_backups(
   raw: str, ctx: KelsoCtx, restic: Restic
 ) -> tuple[AppID, list[Backup]]:
-  known = _known_app_ids(ctx)
+  known = ctx.inventory.known
   if raw in known:
     app = AppID(raw)
     return app, backups(restic, app)
   all_backups = backups(restic) if restic.exists() else []
-  backed = {b.app for b in all_backups if b.app is not None}
-  app = _resolve_from_pool(raw, known, backed)
+  backed = {b.app for b in all_backups}
+  found = match_app_id(raw, known | backed)
+  if len(found) > 1:
+    raise ValueError(
+      f'Multiple apps matching "{raw}" found: {", ".join(found)}. Name the one you mean in full.'
+    )
+  app = found[0] if found else AppID(raw)
   return app, [b for b in all_backups if b.app == app]
 
 
@@ -559,10 +525,10 @@ def delete(restic: Restic, backup: Backup) -> None:
 
 
 def state_backups(restic: Restic) -> list[Snapshot]:
-  return [s for s in restic.snapshots({STATE: "kelso"})]
+  return restic.snapshots({STATE: "kelso"})
 
 
-def expired(backups_: list[Backup], keep: BackupKeep) -> list[Backup]:
+def expired(backups_: list[BackupRun], keep: BackupKeep) -> list[BackupRun]:
   newest_first = sorted(backups_, key=lambda b: b.run, reverse=True)
   kept: set[str] = set()
 
@@ -591,18 +557,15 @@ def expired(backups_: list[Backup], keep: BackupKeep) -> list[Backup]:
 
 def forget_expired(ctx: KelsoCtx, restic: Restic, *, prune: bool = True) -> int:
   keep = ctx.config.backup.keep
-  by_owner: dict[str, list[Backup]] = {}
+  by_owner: dict[AppID | None, list[BackupRun]] = {}
   for backup in backups(restic):
-    by_owner.setdefault(str(backup.app), []).append(backup)
+    by_owner.setdefault(backup.app, []).append(backup)
   for snap in state_backups(restic):
-    by_owner.setdefault("", []).append(
-      Backup(
-        app=None,
+    by_owner.setdefault(None, []).append(
+      BackupRun(
         run=snap.tags.get("run", snap.id),
         time=snap.time,
         reason=snap.tags.get("reason", ""),
-        version="",
-        kelso_id=snap.tags.get("kelso_id", ""),
         snapshots={STATE: snap.id},
       )
     )

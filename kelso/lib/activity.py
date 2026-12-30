@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -88,14 +88,6 @@ def _run_trailer(status: str, finished: datetime, duration_ms: int) -> str:
   )
 
 
-def _new_relpath(
-  ctx: KelsoCtx, app_id: AppID | None, started: datetime, verb: str
-) -> str:
-  directory = ctx.config.activity_root
-  directory.mkdir(parents=True, exist_ok=True)
-  return _run_file(directory, started, verb, app_id).name
-
-
 def begin_run(
   ctx: KelsoCtx,
   verb: str,
@@ -104,10 +96,11 @@ def begin_run(
   app_id: AppID | None,
   started: datetime,
 ) -> str:
-  relpath = _new_relpath(ctx, app_id, started, verb)
-  path = ctx.config.activity_root / relpath
+  directory = ctx.config.activity_root
+  directory.mkdir(parents=True, exist_ok=True)
+  path = _run_file(directory, started, verb, app_id)
   path.write_text(_run_header(verb, app_id, started, args))
-  return relpath
+  return path.name
 
 
 def finish_run(
@@ -120,7 +113,7 @@ def finish_run(
   started: datetime,
   finished: datetime,
   started_by: str,
-  args: dict[str, str] | None = None,
+  args: Mapping[str, str] = {},
 ) -> None:
   path = ctx.config.activity_root / relpath
   path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,7 +125,7 @@ def finish_run(
     json.dumps(
       {
         "verb": verb,
-        "args": args or {},
+        "args": dict(args),
         "status": status,
         "ms": duration_ms,
         "log": relpath,
@@ -147,7 +140,7 @@ def finish_run(
 # For output the activity log must keep even where the CLI leaves docker's own
 # output on the terminal.
 @contextmanager
-def capture_docker_output() -> Iterator[None]:
+def capture_docker_output() -> Generator[None]:
   sink = output_sink.get()
   if sink is None:
     yield

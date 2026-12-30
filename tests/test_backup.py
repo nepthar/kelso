@@ -9,7 +9,7 @@ import yaml
 
 from kelso.lib import backup as backup_lib
 from kelso.lib.apps import AppID, read_app_status
-from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
+from kelso.lib.backup import Backup, BackupKeep, BackupRun, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import RESTIC_IMAGE
@@ -449,12 +449,12 @@ def test_a_held_lock_still_refuses_the_update(kelso_env):
   assert "already locked" in refused.stderr
 
 
-def _b(name: str, reason: str, time: str) -> Backup:
+def _b(name: str, reason: str, time: str) -> BackupRun:
   run = time.replace("-", "").replace(":", "").replace("T", "-").rstrip("Z")
-  return Backup(None, run, time, reason, "", "", {"data": name})
+  return BackupRun(run, time, reason, {"data": name})
 
 
-def _names(found: list[Backup]) -> set[str]:
+def _names(found: list[BackupRun]) -> set[str]:
   return {b.snapshots["data"] for b in found}
 
 

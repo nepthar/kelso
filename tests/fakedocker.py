@@ -245,24 +245,10 @@ class FakeDocker:
     elif args[:2] == ["image", "ls"]:
       out += [json.dumps(image) for image in self._images()]
     elif args[:2] == ["image", "inspect"]:
-      fmt = args[args.index("--format") + 1] if "--format" in args else None
-      rest = args[2:]
-      target = next(
-        a
-        for i, a in enumerate(rest)
-        if a != "--format" and (i == 0 or rest[i - 1] != "--format")
-      )
-      found = self._find_image(target)
-      if found is None:
-        if self._registry() is None:
-          if fmt in (None, "json"):
-            return 0, "", ""
-          if fmt == "{{.Id}}" and canonical_ref_key(target) in self._pulled_keys():
-            return 0, "sha256:" + hashlib.sha256(target.encode()).hexdigest() + "\n", ""
-        return 1, "", f"Error: No such image: {target}\n"
-      if fmt == "{{.Id}}":
-        return 0, found["ID"] + "\n", ""
-      return 0, json.dumps([found]) + "\n", ""
+      target = args[-1]
+      if self._find_image(target) or canonical_ref_key(target) in self._pulled_keys():
+        return 0, "", ""
+      return 1, "", f"Error: No such image: {target}\n"
     elif args[:3] == ["buildx", "imagetools", "inspect"]:
       reg = self._registry()
       target = args[-1]

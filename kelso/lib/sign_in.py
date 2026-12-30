@@ -111,9 +111,7 @@ def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx, route: str | None = None) -
 
 
 def _check_app_account(spec: AppSpec, browser: BrowserSignIn, app_account: str) -> None:
-  if (
-    not isinstance(app_account, str) or not app_account or not app_account.isprintable()
-  ):
+  if not app_account or not app_account.isprintable():
     raise ValueError(
       f"{spec.app}: app account cannot be empty or contain unprintable characters"
     )
@@ -248,7 +246,7 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
       continue
     value = result[part]
     if not isinstance(value, dict) or not all(
-      isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+      isinstance(v, str) for v in value.values()
     ):
       raise bad(f"{part} that is not an object of strings")
     if part not in accepts:

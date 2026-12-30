@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, assert_never, get_args
 
@@ -123,10 +124,11 @@ class PortSpec:
       host_port = -1
       container_port = _port_number(value, port1)
 
-    if proto and proto not in ("tcp", "udp"):
+    proto = proto or "tcp"
+    if proto not in ("tcp", "udp"):
       raise ValueError(f"port {value!r}: unknown proto {proto!r}; expected tcp, udp")
 
-    return cls(host_port, container_port, proto or "tcp")
+    return cls(host_port, container_port, proto)
 
 
 def _port_number(value: str, text: str) -> int:
@@ -154,10 +156,10 @@ class RouteEntry(BaseModel):
         f"route port {self.port!r}: a route is HTTP; "
         "declare a tcp or udp port under [run.<unit>.ports]"
       )
-    PortSpec.parse(self.port)
+    _ = self.port_spec
     return self
 
-  @property
+  @cached_property
   def port_spec(self) -> PortSpec:
     return PortSpec.parse(self.port)
 
@@ -174,12 +176,12 @@ class PortEntry(BaseModel):
 
   @model_validator(mode="after")
   def check_port(self) -> Self:
-    spec = PortSpec.parse(self.port)
+    spec = self.port_spec
     if self.type is not None and spec.proto != "tcp":
       raise ValueError(f"port {self.port!r}: a {self.type} port is TCP")
     return self
 
-  @property
+  @cached_property
   def port_spec(self) -> PortSpec:
     return PortSpec.parse(self.port)
 
@@ -404,57 +406,33 @@ BrowserSignIn = HeaderBrowserSignIn | SessionBrowserSignIn
 @dataclass(frozen=True)
 class TokenCheck:
   path: str
-  headers: tuple[str, ...] = ()
-  query: tuple[str, ...] = ()
-
-  def __post_init__(self) -> None:
-    if not self.headers and not self.query:
-      raise ValueError("TokenCheck requires headers or query")
+  headers: tuple[str, ...]
+  query: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class ClientAccess:
-  open_paths: tuple[str, ...] = ()
-  login_paths: tuple[str, ...] = ()
-  check: TokenCheck | None = None
-
-  def __post_init__(self) -> None:
-    if not self.open_paths and not self.login_paths and self.check is None:
-      raise ValueError("ClientAccess requires open_paths, login_paths, or check")
+  open_paths: tuple[str, ...]
+  login_paths: tuple[str, ...]
+  check: TokenCheck | None
 
 
 @dataclass(frozen=True)
 class SignInSpec:
-  browser: BrowserSignIn | None = None
-  client: ClientAccess | None = None
-
-  def __post_init__(self) -> None:
-    if self.browser is None and self.client is None:
-      raise ValueError("SignInSpec requires browser or client")
-    if (
-      isinstance(self.browser, HeaderBrowserSignIn)
-      and self.client is not None
-      and self.client.check is not None
-    ):
-      sent = {name.lower() for name in self.browser.header_names}
-      if clash := [h for h in self.client.check.headers if h.lower() in sent]:
-        raise ValueError(
-          f"TokenCheck headers overlap gateway-sent headers: {', '.join(clash)}"
-        )
+  browser: BrowserSignIn | None
+  client: ClientAccess | None
 
 
 def sign_in_of(entry: SignInEntry) -> SignInSpec:
   browser: BrowserSignIn | None = None
-  if entry.kind is not None:
-    accounts_cmd = entry.commands.accounts if entry.commands else None
-    if entry.kind == "header":
-      assert entry.user_header is not None
-      browser = HeaderBrowserSignIn(
-        entry.user_header, tuple(entry.headers.items()), entry.entry_path, accounts_cmd
-      )
-    else:
-      assert entry.commands is not None and entry.commands.session is not None
-      browser = SessionBrowserSignIn(entry.commands.session, accounts_cmd)
+  commands = entry.commands
+  accounts_cmd = commands.accounts if commands else None
+  if entry.user_header is not None:
+    browser = HeaderBrowserSignIn(
+      entry.user_header, tuple(entry.headers.items()), entry.entry_path, accounts_cmd
+    )
+  elif commands and commands.session:
+    browser = SessionBrowserSignIn(commands.session, accounts_cmd)
   client = (
     ClientAccess(
       tuple(entry.open_paths),

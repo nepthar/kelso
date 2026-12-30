@@ -3,7 +3,7 @@ import json
 
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest_diff import format_change, manifest_diff_view
-from kelso.operations.update import update_spec
+from kelso.operations.update import update_bundle
 
 
 def register(subparsers) -> None:
@@ -17,7 +17,9 @@ def register(subparsers) -> None:
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app, prefer_loaded=True)
-  view = manifest_diff_view(ctx.require_loaded_spec(app), update_spec(app, ctx))
+  loaded = ctx.require_loaded_spec(app)
+  _, incoming = update_bundle(app, ctx)
+  view = manifest_diff_view(loaded, incoming)
   if args.json:
     print(json.dumps(view, default=str))
   elif view["changes"]:

@@ -14,7 +14,7 @@ logger = logging.getLogger("kelso.apps")
 
 
 class AppID(str):
-  def __new__(cls, value: str | AppID) -> AppID:
+  def __new__(cls, value: str) -> AppID:
     if isinstance(value, AppID):
       return value
     for part in value.split("."):

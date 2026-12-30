@@ -8,7 +8,6 @@ from kelso.lib.bundle import (
   KLSO_MD_SUFFIX,
   BundleMdFile,
   KelsoApp,
-  app_id_from_path,
   check_bundle_links,
   load_bundle,
 )
@@ -42,7 +41,7 @@ class _Files:
   def __init__(self, bundle: KelsoApp):
     self._root = bundle.path
     self._md = (
-      {f.path: f for f in bundle._files} if isinstance(bundle, BundleMdFile) else None
+      {f.path: f for f in bundle.files} if isinstance(bundle, BundleMdFile) else None
     )
 
   def exists(self, rel: str) -> bool:
@@ -86,8 +85,8 @@ class _Files:
 
 def check_bundle(path: Path) -> BundleReport:
   try:
-    app = app_id_from_path(path)
     bundle = load_bundle(path)
+    app = bundle.app_id
     spec = bundle.app_spec()
   except ValueError as e:
     return BundleReport((Finding("", str(e)),), ())

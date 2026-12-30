@@ -46,7 +46,7 @@ def test_load_bundle_md_parses_files(tmp_path: Path):
   bundle = load_bundle(write_md_bundle(tmp_path))
   assert isinstance(bundle, BundleMdFile)
   assert str(bundle.app_id) == "md-demo"
-  assert sorted(str(p) for p in bundle.files()) == ["bin/hello.sh", "manifest.toml"]
+  assert sorted(f.path for f in bundle.files) == ["bin/hello.sh", "manifest.toml"]
 
 
 def test_load_bundle_folder_still_loads(tmp_path: Path):
@@ -108,6 +108,7 @@ def test_scan_bundles_finds_both_flavors_and_skips_the_rest(tmp_path: Path):
   folder.mkdir()
   (folder / "manifest.toml").write_text("[app]\nversion = '0.1.0'\n")
   (tmp_path / "no-manifest.klso").mkdir()
+  (tmp_path / "unsupported.klso.tar.gz").touch()
   (tmp_path / "README.md").write_text("not a bundle\n")
 
   found = dict(scan_bundles(tmp_path))

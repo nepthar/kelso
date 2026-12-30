@@ -109,7 +109,7 @@ def location_receipt(
     rows.append(("Backup:", DEV_BACKUP_NOTE))
   rows.append(("Logs:", f"kelso logs -f {app_id}"))
 
-  return _format_labeled(title, rows)
+  return "\n".join([title, *(_labeled_line(label, value) for label, value in rows)])
 
 
 def status_receipt(
@@ -193,15 +193,6 @@ def _labeled_block(label: str, values: Sequence[str]) -> list[str]:
 
 def _labeled_line(label: str, value: str) -> str:
   return f"  {label:<{LABEL_WIDTH}}  {value}"
-
-
-def _format_labeled(title: str, rows: list[tuple[str, str]]) -> str:
-  width = max((len(label) for label, _ in rows if label), default=0)
-  width = max(width, LABEL_WIDTH)
-  lines = [title]
-  for label, value in rows:
-    lines.append(f"  {label:<{width}}  {value}")
-  return "\n".join(lines)
 
 
 __all__ = [

@@ -5,7 +5,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from cryptography.fernet import InvalidToken
 
@@ -43,19 +43,7 @@ class StoredConfig:
   source: ConfigSource
 
 
-class ConfigStore(Protocol):
-  def write(self, key: str, value: Any) -> None: ...
-
-  def read(self, key: str) -> Any: ...
-
-  def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Any]: ...
-
-  def clear(self, prefix_or_key: str) -> None: ...
-
-  def delete(self, key: str) -> None: ...
-
-
-class JsonLogtabStore(ConfigStore):
+class JsonLogtabStore:
   def __init__(self, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     self._table = LogTab(path, auto_compact_size_bytes=STORE_MAX_BYTES)
@@ -96,7 +84,7 @@ class KelsoStore:
 
   def __init__(
     self,
-    store: ConfigStore,
+    store: JsonLogtabStore,
     crypto: CryptoEngine,
     port_base: int,
     subnet_pool: str = kproxy.DEFAULT_SUBNET_POOL,
@@ -117,8 +105,8 @@ class KelsoStore:
         holders.setdefault(entry["subdomain"], set()).add(key.split("/", 1)[0])
     return holders
 
-  def set_route(self, app_id: str, route_name: str, entry: Mapping[str, Any]) -> None:
-    self._store.write(f"routes/{app_id}/{route_name}", dict(entry))
+  def set_route(self, app_id: str, route_name: str, entry: dict[str, Any]) -> None:
+    self._store.write(f"routes/{app_id}/{route_name}", entry)
 
   def clear_routes(self, app_id: str) -> None:
     self._store.clear(f"routes/{app_id}/")
@@ -126,8 +114,8 @@ class KelsoStore:
   def list_ports(self, app_id: str) -> dict[str, dict[str, Any]]:
     return self._store.scan(f"ports/{app_id}/")
 
-  def set_port(self, app_id: str, port_name: str, entry: Mapping[str, Any]) -> None:
-    self._store.write(f"ports/{app_id}/{port_name}", dict(entry))
+  def set_port(self, app_id: str, port_name: str, entry: dict[str, Any]) -> None:
+    self._store.write(f"ports/{app_id}/{port_name}", entry)
 
   def typed_ports(self) -> list[tuple[str, str, dict[str, Any]]]:
     found = []
@@ -145,7 +133,7 @@ class KelsoStore:
       *self._store.scan(prefix="routes/").values(),
       *self._store.scan(prefix="ports/").values(),
     ]
-    occupied = set(int(entry["host_port"]) for entry in entries)
+    occupied = {int(entry["host_port"]) for entry in entries}
     port = self._port_base
     max_port = self._port_base + PORT_RANGE_SIZE
     while port in occupied:
@@ -247,7 +235,7 @@ class KelsoStore:
 
   def list_secrets(self) -> list[str]:
     secrets = self._store.scan("system/secrets/")
-    return sorted(secrets.keys())
+    return sorted(secrets)
 
   def del_secret(self, name: str) -> None:
     self._store.delete(f"system/secrets/{name}")
@@ -300,7 +288,7 @@ class AppStore:
     json_store = JsonLogtabStore(path)
     return cls(json_store, crypto)
 
-  def __init__(self, store: ConfigStore, crypto: CryptoEngine) -> None:
+  def __init__(self, store: JsonLogtabStore, crypto: CryptoEngine) -> None:
     self._store = store
     self._crypto = crypto
 
@@ -387,12 +375,13 @@ class AppStore:
     return mode if isinstance(mode, str) else None
 
   def set_host(self, name: str, verdict: str | None) -> None:
-    if verdict is None:
-      if self._store.read(f"hosts/{name}") is not None:
-        self._store.delete(f"hosts/{name}")
+    key = f"hosts/{name}"
+    if self._store.read(key) == verdict:
       return
-    if self._store.read(f"hosts/{name}") != verdict:
-      self._store.write(f"hosts/{name}", verdict)
+    if verdict is None:
+      self._store.delete(key)
+    else:
+      self._store.write(key, verdict)
 
   def list_hosts(self) -> dict[str, str]:
     raw = self._store.scan("hosts/")

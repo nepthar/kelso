@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from kelso.lib.util import now_ts
 
@@ -23,22 +24,18 @@ class LogTab:
 
     @property
     def unix_seconds(self) -> int:
-      return int(datetime.fromisoformat(self.ts).timestamp())
+      return int(self.datetime.timestamp())
 
   FS = "\t"
-  KEY_RE = re.compile(r"[a-zA-Z0-9_/.-]+\Z")
+  KEY_RE = re.compile(r"[a-zA-Z0-9_/.-]+")
   MAX_KEY_LENGTH = 512
   MAX_VAL_LENGTH = 2048
 
-  OPERATIONS = set(["set", "del", "clr"])
+  OPERATIONS = {"set", "del", "clr"}
 
   @staticmethod
   def validate_key(key: str):
-    if (
-      not key
-      or len(key) > LogTab.MAX_KEY_LENGTH
-      or LogTab.KEY_RE.fullmatch(key) is None
-    ):
+    if len(key) > LogTab.MAX_KEY_LENGTH or LogTab.KEY_RE.fullmatch(key) is None:
       raise ValueError(f"Invalid logtab key: {key}")
 
   @staticmethod
@@ -47,14 +44,10 @@ class LogTab:
       raise ValueError(f"Invalid logtab value or comment: {val}")
 
   @staticmethod
-  def validate_operation(operation: str):
-    if operation not in ("set", "del", "clr"):
-      raise ValueError(f"Invalid logtab operation: {operation}")
-
-  @staticmethod
-  def write_entry(path: Path, key: str, operation: str, value: str = "") -> None:
+  def write_entry(
+    path: Path, key: str, operation: Literal["set", "del", "clr"], value: str = ""
+  ) -> None:
     LogTab.validate_key(key)
-    LogTab.validate_operation(operation)
     LogTab.validate_value(value)
     line = LogTab.FS.join((now_ts(), operation, key, value))
 
@@ -84,12 +77,10 @@ class LogTab:
     self,
     path: Path,
     *,
-    strict: bool = False,
     title: str = "",
     auto_compact_size_bytes: int = 0,
     auto_compact_history: int = 0,
   ):
-    self.strict = strict
     self.path = path
     self._compact_size = auto_compact_size_bytes
     self._compact_history = auto_compact_history
@@ -104,16 +95,11 @@ class LogTab:
       with os.fdopen(fd, "w") as f:
         f.write(header + "\n")
 
-  def _value_err(self, errmsg: str) -> None:
-    if self.strict:
-      raise ValueError(errmsg)
-    else:
-      logger.error(errmsg)
-
   @staticmethod
   def _iter_records(
-    lines: Iterable[str], *, source: str, on_error=None
-  ) -> Iterator[tuple[datetime, list[str]]]:
+    lines: Iterable[str], *, source: str, at: str | None = None
+  ) -> Iterator[list[str]]:
+    until = datetime.fromisoformat(at) if at is not None else None
     for line_number, line in enumerate(lines, start=1):
       if line.startswith("#") or not line.strip():
         continue
@@ -121,41 +107,29 @@ class LogTab:
         split = line.strip("\n").split(LogTab.FS, 3)
         if len(split) != 4 or split[1] not in LogTab.OPERATIONS:
           raise ValueError
-        ts_dt = datetime.fromisoformat(split[0])
+        ts_dt: datetime = datetime.fromisoformat(split[0])
       except ValueError:
-        errmsg = (
+        logger.error(
           f"Skipping malformed logtab record at {source}:{line_number}: "
           f"{line.rstrip('\n')!r}"
         )
-        if on_error is not None:
-          on_error(errmsg)
-        else:
-          logger.error(errmsg)
         continue
-      yield ts_dt, split
-
-  def _records(self) -> Iterator[list[str]]:
-    with open(self.path) as f:
-      for _, split in LogTab._iter_records(
-        f, source=str(self.path), on_error=self._value_err
-      ):
-        yield split
-
-  @staticmethod
-  def parse_lines(
-    lines: Iterable[str],
-    *,
-    at: str | None = None,
-    source: str = "<text>",
-    on_error=None,
-  ) -> dict[str, "LogTab.Entry"]:
-    until = datetime.fromisoformat(at) if at is not None else None
-    results: dict[str, LogTab.Entry] = {}
-    for ts_dt, (ts, operation, key, value) in LogTab._iter_records(
-      lines, source=source, on_error=on_error
-    ):
       if until is not None and ts_dt > until:
         break
+      yield split
+
+  def _records(self, at: str | None = None) -> Iterator[list[str]]:
+    with open(self.path) as f:
+      yield from LogTab._iter_records(f, source=str(self.path), at=at)
+
+  @staticmethod
+  def parse_lines(lines: Iterable[str]) -> dict[str, "LogTab.Entry"]:
+    return LogTab._replay(LogTab._iter_records(lines, source="<text>"))
+
+  @staticmethod
+  def _replay(records: Iterable[list[str]]) -> dict[str, "LogTab.Entry"]:
+    results: dict[str, LogTab.Entry] = {}
+    for ts, operation, key, value in records:
       match operation:
         case "set":
           results[key] = LogTab.Entry(ts=ts, value=value)
@@ -167,10 +141,7 @@ class LogTab:
     return results
 
   def load(self, at: str | None = None) -> dict[str, Entry]:
-    with open(self.path) as f:
-      return LogTab.parse_lines(
-        f, at=at, source=str(self.path), on_error=self._value_err
-      )
+    return self._replay(self._records(at))
 
   def _maybe_compact(self) -> None:
     if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:
@@ -188,8 +159,6 @@ class LogTab:
     self._maybe_compact()
 
   def delete(self, key: str, comment: str = "") -> None:
-    if self.strict and key not in self.load():
-      raise ValueError(f"Key {key} not found in logtab {self.path} for deletion")
     LogTab.write_entry(self.path, key, "del", comment)
     self._maybe_compact()
 
@@ -216,21 +185,10 @@ class LogTab:
       raise ValueError(f"history must be >= 0, got {history}")
 
     records = list(self._records())
-    current: dict[str, LogTab.Entry] = {}
-    for ts, operation, key, value in records:
-      match operation:
-        case "set":
-          current[key] = LogTab.Entry(ts=ts, value=value)
-        case "del":
-          current.pop(key, None)
-        case "clr":
-          to_delete = [k for k in current if k.startswith(key)]
-          for k in to_delete:
-            current.pop(k)
-
-    if history > 0 and len(records) < history:
+    if len(records) < history:
       return
 
+    current = self._replay(records)
     suffix = records[-history:] if history else []
     suffix_keys = {key for _, _, key, _ in suffix}
     backfill = [
@@ -262,7 +220,6 @@ class LogTab:
       os.close(fd)
 
     os.replace(compact_path, self.path)
-    compact_path.unlink(missing_ok=True)
 
   def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Entry]:
     if prefix:

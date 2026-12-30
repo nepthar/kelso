@@ -32,7 +32,7 @@ def _subdomain(value: str) -> None:
 DEFAULT_RUN_GROUP = "app"
 SERVICE_RUN_GROUPS = ("service", "network")
 RUN_GROUPS = (*SERVICE_RUN_GROUPS, DEFAULT_RUN_GROUP)
-RunGroup = Literal[*RUN_GROUPS]
+RunGroup = Literal["service", "network", "app"]
 SERVICES, APPS = "services", "apps"
 RUN_GROUP_LABELS = (
   "service: what apps or networking depend on",
@@ -52,7 +52,7 @@ APP_OPTIONS: dict[str, AppOption] = {
     AppOption(
       "subdomain",
       "Subdomain for published routes",
-      lambda app: AppID(app).stem,
+      lambda app: app.stem,
       _subdomain,
     ),
     AppOption(

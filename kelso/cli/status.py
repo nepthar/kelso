@@ -211,8 +211,7 @@ def _backups(ctx: KelsoCtx) -> str:
     return "Backups    none yet; `kelso backup run` takes one"
   line = f"Backups    last {last['time']} ({last['reason']}), {outcome(last)}"
   failed = health.last_scheduled
-  if health.scheduled_failures and failed != last:
-    assert failed is not None
+  if failed is not None and failed != last and health.scheduled_failures:
     line += f"; scheduled {failed['time']}, {outcome(failed)}"
   return line
 
@@ -237,7 +236,7 @@ def _target(raw: str, ctx: KelsoCtx) -> _Target:
   if is_pathlike(raw):
     source = Path(raw).expanduser().resolve()
     spec = load_bundle(source).app_spec()
-    return _Target(spec.app, CatalogEntry(spec.app, source, None), spec)
+    return _Target(spec.app, CatalogEntry(spec.app, source), spec)
   name, _, repo = raw.partition("@")
   app = ctx.inventory.app_id(name, repo=repo)
   return _Target(app, ctx.inventory.bundle(app, repo))
@@ -265,9 +264,8 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     dev = ctx.dev_source(app) if loaded is not None else None
 
     notes: tuple[str, ...] = ()
-    facts = app_facts(observe(app, ctx), ctx, loaded) if loaded is not None else None
     if loaded is not None:
-      assert facts is not None
+      facts = app_facts(observe(app, ctx), ctx, loaded)
       if problem := run_problem(facts):
         notes += (problem,)
       if facts.needs_reload:
@@ -284,14 +282,13 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
       if moved := moved_route_binds(loaded, ctx):
         notes += (moved,)
 
-    if facts is None:
-      state = ctx.run_state(app)
-      containers, running = state.containers, state.running_count
-      last_action = read_app_status(app, ctx)
+      state = facts.observation
+      last_action = state.last_action
     else:
-      containers = facts.observation.containers
-      running = facts.observation.running_count
-      last_action = facts.observation.last_action
+      facts = None
+      state = ctx.run_state(app)
+      last_action = read_app_status(app, ctx)
+    containers = state.containers
     print(
       status_receipt(
         spec,
@@ -303,7 +300,7 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
         bundle_line=_bundle_line(entry, loaded is not None, dev),
         state_line=_state_line(
           len(containers) - len(finished_one_shots(containers, spec.one_shots)),
-          running,
+          state.running_count,
           facts,
         ),
         last_action=last_action or "-",
@@ -318,7 +315,7 @@ def _resolution(
     "app": str(app),
     "loaded": app in ctx.inventory.loaded,
     "bundle": str(entry.path) if entry else None,
-    "repo": entry.repo if entry else None,
+    "repo": entry.repo or None if entry else None,
     "dev": str(dev) if (dev := ctx.dev_source(app)) else None,
     **_json_state(app, ctx),
     "access": access_view(spec, ctx) if spec else [],

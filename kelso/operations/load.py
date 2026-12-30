@@ -97,10 +97,10 @@ def _discard_incoming(run_path: Path) -> None:
 
 def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
   for config_name, config in spec.config.items():
-    if not config.generated or store.has_config(config_name):
+    if not (generator := config.generator) or store.has_config(config_name):
       continue
     try:
-      value = generate_secret(config.default)
+      value = generate_secret(generator)
       store.set_config(config_name, True, value, ConfigSource.GENERATED)
     except SecretGenerationError as e:
       logger.error(f"{config_name}: {e}")
@@ -122,16 +122,15 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
   if spec.network_mode == "host":
     return
 
-  _hold_subdomain(spec, ctx.app_store(spec.app))
-  app_subdomain = resolved_subdomain(spec, ctx)
-  if spec.routes and not app_subdomain:
-    raise ValueError(
-      f"App {spec.app} needs a subdomain for its routes; "
-      f"run `kelso config {spec.app} subdomain=<label>`"
-    )
-
   store = ctx.app_store(spec.app)
+  _hold_subdomain(spec, store)
+  app_subdomain = resolved_subdomain(spec, ctx)
   for route_name, route in spec.routes.items():
+    if not app_subdomain:
+      raise ValueError(
+        f"App {spec.app} needs a subdomain for its routes; "
+        f"run `kelso config {spec.app} subdomain=<label>`"
+      )
     assigned = AssignedRoute(
       name=route_name,
       subdomain=route.subdomain(app_subdomain),
@@ -512,13 +511,10 @@ def _refuse_version_change(loaded: AppSpec | None, spec: AppSpec) -> None:
     )
 
 
-def check_same_version(app: AppID, bundle: Path, ctx: KelsoCtx) -> AppSpec | None:
-  try:
-    spec = load_bundle(bundle).app_spec()
-  except ValueError:
-    return None
+def reload_images(app: AppID, bundle: Path, ctx: KelsoCtx) -> dict[str, str]:
+  spec = load_bundle(bundle).app_spec()
   _refuse_version_change(ctx.readable_spec(app), spec)
-  return spec
+  return resolve_images_for_load(spec, ctx.stored_images(app))
 
 
 def load(
@@ -561,20 +557,17 @@ def load(
     run_path = paths.run_path
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
-    existing_store = ctx.existing_app_store(app)
-    existing_resolved = (
-      existing_store.list_resolved_images() if existing_store is not None else {}
-    )
     try:
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(previous, spec)
       if resolved_images is not None:
-        next_resolved = validate_resolved_images(resolved_images, spec, complete=True)
+        validate_resolved_images(resolved_images, spec, complete=True)
+        next_resolved = resolved_images
       else:
         # Resolve and pull under app_lock only; never hold kelso_lock across network I/O.
-        next_resolved = resolve_images_for_load(spec, existing_resolved)
+        next_resolved = resolve_images_for_load(spec, ctx.stored_images(app))
     except Exception:
       _discard_incoming(run_path)
       raise

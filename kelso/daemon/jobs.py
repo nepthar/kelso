@@ -2,7 +2,7 @@ import logging
 import queue
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -50,7 +50,7 @@ class Job:
   @contextmanager
   def action(
     self, ctx: KelsoCtx, app: AppID | None = None, *, quiet_on_schedule: bool = False
-  ) -> Iterator[None]:
+  ) -> Generator[None]:
     if quiet_on_schedule and self.scheduled:
       yield
       return

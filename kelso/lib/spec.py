@@ -37,7 +37,7 @@ class AppConfig:
   name: str
   secret: bool
   default: str | None
-  desc: str | None
+  desc: str = ""
   section: ConfigSection = "config"
 
   def has_default(self) -> bool:
@@ -48,8 +48,8 @@ class AppConfig:
     return self.secret and self.default == ""
 
   @property
-  def generated(self) -> bool:
-    return self.secret and bool(self.default)
+  def generator(self) -> str | None:
+    return self.default if self.secret and self.default else None
 
   def env_name(self) -> str:
     return f"{KELSO_CONFIG_ENV_PREFIX}_{self.name}"
@@ -304,7 +304,7 @@ def _resolve_run_units(
     run_env = {
       "KLSO_ID": app,
       "KLSO_RUN_UNIT": run_unit_name,
-      **{str(k): str(v) for k, v in run_entry.env.items()},
+      **run_entry.env,
     }
 
     run_units[run_unit_name] = AppRunUnit(

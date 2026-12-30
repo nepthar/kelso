@@ -10,7 +10,7 @@ from kelso import VERSION
 from kelso.cli.confirm import Refused
 from kelso.cli.load import review
 from kelso.cli.remote import SSH, remote, run_remote
-from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, app_id_from_path, load_bundle
+from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, load_bundle
 from kelso.lib.config import REPOS_DIR
 from kelso.lib.configflow import ConfigRequest, request_from_view
 from kelso.lib.kelso import KelsoCtx
@@ -49,9 +49,9 @@ def register(subparsers) -> None:
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   source = Path(args.bundle).expanduser().resolve()
-  app = app_id_from_path(source)
   host = args.host
   spec = load_bundle(source).app_spec()
+  app = spec.app
   files = _files(source, spec)
 
   found = subprocess.run(
@@ -132,7 +132,7 @@ def _check_version(host: str, theirs: str) -> None:
 def _check_settings(host: str, app: str, *, updating: bool) -> None:
   config = f"kelso config {app}@{LOCAL_REPO}"
   request = _remote_request(host, config)
-  missing = request.missing()
+  missing = request.missing_fields()
   if not missing:
     return
 
@@ -141,12 +141,10 @@ def _check_settings(host: str, app: str, *, updating: bool) -> None:
     subprocess.run(remote(host, f"kelso diff {app}"))
   action, past = ("update", "updated") if updating else ("start", "started")
   lines = [f"{app} was copied to {host} but not {past}. Required settings are missing:"]
-  for name in missing:
-    entry = request.field(name)
-    assert entry is not None
+  for entry in missing:
     one_of = f" One of: {', '.join(entry.choices)}." if entry.choices else ""
     secret = " (secret)" if entry.secret else ""
-    lines.append(f"  {name}{secret}: {entry.desc}{one_of}")
+    lines.append(f"  {entry.name}{secret}: {entry.desc}{one_of}")
   lines.append(
     f"Set each with `{config} NAME=VALUE --host {host}` (NAME=- for a "
     f"secret), or fill them in with `{config} --edit --host {host}`."

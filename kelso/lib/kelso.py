@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -106,16 +106,15 @@ class KelsoCtx:
 
     self.metrics_db = MetricDB(config.metrics_db)
 
-  def _app_filelock(self, app: AppID | str) -> FileLock:
-    key = str(app)
-    lock = self._app_locks.get(key)
+  def _app_filelock(self, app: str) -> FileLock:
+    lock = self._app_locks.get(app)
     if lock is None:
-      lock = FileLock(self.config.app_lockfile_path(key))
-      self._app_locks[key] = lock
+      lock = FileLock(self.config.app_lockfile_path(app))
+      self._app_locks[app] = lock
     return lock
 
   @contextmanager
-  def _acquire(self, lock: FileLock, path: Path, by: str, what: str) -> Iterator[None]:
+  def _acquire(self, lock: FileLock, path: Path, by: str, what: str) -> Generator[None]:
     timeout = lock_timeout()
     try:
       with lock.acquire(timeout=timeout):
@@ -131,19 +130,19 @@ class KelsoCtx:
       ) from None
 
   @contextmanager
-  def kelso_lock(self, by: str) -> Iterator[None]:
+  def kelso_lock(self, by: str) -> Generator[None]:
     with self._acquire(self._kelso_lock, self.config.kelso_lockfile_path, by, "kelso"):
       yield
 
   # Always acquire before the kelso lock.
   @contextmanager
-  def app_lock(self, app: AppID | str, by: str) -> Iterator[None]:
+  def app_lock(self, app: str, by: str) -> Generator[None]:
     path = self.config.app_lockfile_path(app)
     with self._acquire(self._app_filelock(app), path, by, f"app {app}"):
       yield
 
   @contextmanager
-  def locked(self, by: str, app: AppID | str | None = None) -> Iterator[None]:
+  def locked(self, by: str, app: str | None = None) -> Generator[None]:
     if app is None:
       with self.kelso_lock(by):
         yield
@@ -162,7 +161,7 @@ class KelsoCtx:
   def run_path(self, app: AppID) -> Path:
     return self.config.run_root / app
 
-  def loaded_paths(self, app: AppID | str) -> LoadedAppPaths:
+  def loaded_paths(self, app: str) -> LoadedAppPaths:
     app_id = AppID(app)
     return LoadedAppPaths(app_id, self.config.app_run_path(app_id))
 
@@ -173,10 +172,10 @@ class KelsoCtx:
   def resolve_app_id(self, name: str, *, prefer_loaded: bool = False) -> AppID:
     return self.inventory.app_id(name, prefer_loaded=prefer_loaded)
 
-  def is_loaded(self, app: AppID | str) -> bool:
+  def is_loaded(self, app: str) -> bool:
     return self.loaded_paths(app).exists()
 
-  def loaded_spec(self, app: AppID | str) -> "AppSpec | None":
+  def loaded_spec(self, app: str) -> "AppSpec | None":
     paths = self.loaded_paths(app)
     if not paths.manifest_path.is_file():
       return None
@@ -188,13 +187,13 @@ class KelsoCtx:
         f"bundle that does. {e}"
       ) from e
 
-  def readable_spec(self, app: AppID | str) -> "AppSpec | None":
+  def readable_spec(self, app: str) -> "AppSpec | None":
     try:
       return self.loaded_spec(app)
     except ValueError:
       return None
 
-  def require_loaded_spec(self, app: AppID | str) -> "AppSpec":
+  def require_loaded_spec(self, app: str) -> "AppSpec":
     spec = self.loaded_spec(app)
     if spec is None:
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
@@ -216,24 +215,28 @@ class KelsoCtx:
       raise ValueError(no_bundle_message(app))
     return load_bundle(entry.path).app_spec()
 
-  def app_store(self, app: AppID | str) -> AppStore:
+  def app_store(self, app: str) -> AppStore:
     return AppStore.from_path(
       self.config.app_config_path(app), crypto_from_config(self.config)
     )
 
-  def existing_app_store(self, app: AppID | str) -> AppStore | None:
+  def existing_app_store(self, app: str) -> AppStore | None:
     if not self.config.app_config_path(app).is_file():
       return None
     return self.app_store(app)
 
-  def loaded_origin(self, app: AppID | str) -> Path | None:
+  def stored_images(self, app: AppID) -> dict[str, str]:
+    store = self.existing_app_store(app)
+    return store.list_resolved_images() if store else {}
+
+  def loaded_origin(self, app: str) -> Path | None:
     store = self.existing_app_store(app)
     if store is None:
       return None
     origin = store.get_meta("origin")
     return Path(origin) if origin else None
 
-  def dev_source(self, app: AppID | str) -> Path | None:
+  def dev_source(self, app: str) -> Path | None:
     store = self.existing_app_store(app)
     if store is None or not store.get_meta("dev"):
       return None

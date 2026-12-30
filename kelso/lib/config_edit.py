@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def edit_config(ctx: KelsoCtx) -> Iterator[TOMLDocument]:
+def edit_config(ctx: KelsoCtx) -> Generator[TOMLDocument]:
   path = ctx.config.config_path
   document = tomlkit.parse(path.read_text())
   yield document

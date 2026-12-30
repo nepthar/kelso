@@ -30,13 +30,11 @@ logger = getLogger("kelso.operations.recover")
 
 def held_apps(ctx: KelsoCtx) -> list[AppID]:
   config = ctx.config
-  ids = set(config.app_config_ids())
-  if config.run_root.is_dir():
-    ids |= {entry.name for entry in config.run_root.iterdir() if entry.is_dir()}
-  for root in config.volume_roots.values():
+  ids = config.app_config_ids()
+  for root in (config.run_root, *config.volume_roots.values()):
     if root.is_dir():
-      ids |= {entry.name for entry in root.iterdir() if entry.is_dir()}
-  return [AppID(raw) for raw in sorted(ids)]
+      ids.update(AppID(entry.name) for entry in root.iterdir() if entry.is_dir())
+  return sorted(ids)
 
 
 def purge(ctx: KelsoCtx) -> list[AppID]:

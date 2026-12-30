@@ -50,11 +50,14 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
       return {"accounts": sign_in.accounts(ctx, app, route)}
     if do == "end":
       return sign_in.end(ctx, app, route, session_id)
+    account = request.get("app_account")
+    if account is not None and not isinstance(account, str):
+      raise sign_in.SignInRefused(f"{app}: app account must be a string")
     return sign_in.start(
       ctx,
       app,
       route,
-      app_account=request.get("app_account"),
+      app_account=account,
       session_id=session_id,
       accepts=_accepts(request),
       origin=_origin(request),
@@ -102,9 +105,8 @@ def _target(request: dict[str, Any]) -> tuple[AppID, str | None]:
   return AppID(app), app_session_id
 
 
-def ask_host(
-  address: HostAddress, request: dict[str, Any], timeout: float = COMMAND_SECONDS + 10
-) -> dict[str, Any]:
+def ask_host(address: HostAddress, request: dict[str, Any]) -> dict[str, Any]:
+  timeout = COMMAND_SECONDS + 10
   command = [
     "ssh",
     "-o",

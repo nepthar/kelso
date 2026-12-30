@@ -56,7 +56,7 @@ class UpdateResult:
     return "\n".join(lines)
 
 
-def update_source(app: AppID, ctx: KelsoCtx) -> Path:
+def update_bundle(app: AppID, ctx: KelsoCtx) -> tuple[Path, AppSpec]:
   if not ctx.is_loaded(app):
     raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
   origin = ctx.loaded_origin(app)
@@ -65,13 +65,8 @@ def update_source(app: AppID, ctx: KelsoCtx) -> Path:
       f"App {app} was loaded from {origin or 'a source kelso did not record'}, "
       f"which is gone. Load it again from where it lives now with `kelso load`."
     )
-  return origin
-
-
-def update_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
-  source = update_source(app, ctx)
   try:
-    return load_bundle(source).app_spec()
+    return origin, load_bundle(origin).app_spec()
   except ValueError as e:
     raise ValueError(f"Nothing changed: {app}'s source does not parse. {e}") from e
 
@@ -93,14 +88,13 @@ def update(
   start_after: bool = False,
   wait: float = DEFAULT_WAIT,
 ) -> UpdateResult:
-  source = update_source(app, ctx)
-  spec = update_spec(app, ctx)
+  source, spec = update_bundle(app, ctx)
   if start_after or ctx.run_state(app).running_count:
     _check_settings(spec, source, ctx)
 
   by = f"update {app}"
   with ctx.app_lock(app, by):
-    candidate_images = resolve_images_for_load(spec, refresh=True)
+    candidate_images = resolve_images_for_load(spec)
     store = ctx.app_store(app)
     previous = store.get_meta("loaded_version")
     old_spec = ctx.readable_spec(app)
@@ -131,9 +125,7 @@ def update(
     should_start = running or start_after
     with ctx.kelso_lock(by):
       try:
-        loaded = load(
-          app, source, ctx, version_change=True, resolved_images=candidate_images
-        )
+        load(app, source, ctx, version_change=True, resolved_images=candidate_images)
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
@@ -146,7 +138,6 @@ def update(
           f"{e}\n{app} is stopped. To go back to "
           f"{previous or 'the old version'}, {back}"
         ) from e
-      new_resolved = loaded.run_data.resolved_images
       record_app_status(
         "updated",
         app,
@@ -173,5 +164,5 @@ def update(
     name,
     running,
     should_start,
-    image_changes=diff_resolved_images(old_resolved, new_resolved),
+    image_changes=diff_resolved_images(old_resolved, candidate_images),
   )

@@ -56,7 +56,7 @@ class AccessItem:
 def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem, ...]:
   store = ctx.existing_app_store(spec.app) if ctx is not None else None
   mode = resolved_network_mode(spec, store)
-  assigned = ctx.kelso_db.list_ports(str(spec.app)) if ctx is not None else {}
+  assigned = ctx.kelso_db.list_ports(spec.app) if ctx is not None else {}
   items = [
     *_host_access(spec, store),
     *_outbound(spec, mode, store),

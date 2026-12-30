@@ -28,11 +28,11 @@ RunGroups = list[tuple[str, list[AppID]]]
 
 # `specs` holds the manifest of each app that is not loaded yet.
 def by_run_group(
-  ctx: KelsoCtx, apps: Iterable[AppID], specs: Mapping[AppID, AppSpec] | None = None
+  ctx: KelsoCtx, apps: Iterable[AppID], specs: Mapping[AppID, AppSpec] = {}
 ) -> RunGroups:
   groups: dict[str, list[AppID]] = {}
   for app in sorted(set(apps)):
-    spec = (specs or {}).get(app) or ctx.readable_spec(app)
+    spec = specs.get(app) or ctx.readable_spec(app)
     groups.setdefault(run_group(app, ctx, spec), []).append(app)
   return [(name, groups[name]) for name in RUN_GROUPS if name in groups]
 
@@ -76,8 +76,7 @@ def check_which(which: str) -> None:
 
 
 def _loaded(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> RunGroups:
-  loaded = [AppID(app) for app in ctx.inventory.loaded]
-  return [(n, m) for n, m in by_run_group(ctx, loaded) if n in run_groups]
+  return [(n, m) for n, m in by_run_group(ctx, ctx.inventory.loaded) if n in run_groups]
 
 
 def up(

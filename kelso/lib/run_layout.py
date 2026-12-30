@@ -77,7 +77,7 @@ def _env_kvpair(key: str, val: str) -> str:
 
 
 def _port_string(
-  host_port: int, container_port: int, proto: str = "tcp", host_ip: str | None = None
+  host_port: int, container_port: int, proto: str, host_ip: str | None = None
 ) -> str:
   published = f"{host_port}:{container_port}"
   if proto == "udp":
@@ -436,7 +436,7 @@ def _compare_route(
 ) -> None:
   reload_fix = f"Reload it with `kelso load {app}`"
 
-  def mismatch(field: str, from_spec: Any, from_config: Any):
+  def mismatch(field: str, from_spec: str | int, from_config: str | int) -> None:
     issues.append(
       ConfigIssue(
         f"route {spec_route.route_name}: {field} mismatch: manifest={from_spec} config={from_config}",
@@ -459,9 +459,8 @@ def _compare_route(
           self_healing=True,
         )
       )
-  else:
-    if spec_route.host_port != conf_route.host_port:
-      mismatch("host port", spec_route.host_port, conf_route.host_port)
+  elif spec_route.host_port != conf_route.host_port:
+    mismatch("host port", spec_route.host_port, conf_route.host_port)
   if spec_route.container_port != conf_route.container_port:
     mismatch("container port", spec_route.container_port, conf_route.container_port)
   if spec_route.scheme != conf_route.scheme:
@@ -675,11 +674,11 @@ def shown_environment(
   }
 
 
-def _depends_on_kproxy(depends_on: Any) -> dict[str, Any]:
+def _depends_on_kproxy(depends_on: list[str] | dict[str, Any]) -> dict[str, Any]:
   if isinstance(depends_on, list):
     depends_on = {name: {"condition": "service_started"} for name in depends_on}
   return {
-    **(depends_on or {}),
+    **depends_on,
     kproxy.KPROXY_SERVICE: {"condition": "service_healthy"},
   }
 
@@ -784,7 +783,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     # The manifest validator guarantees this never shadows a kelso-managed key.
     service.update(run_unit.compose_extra)
     if restricted:
-      service["depends_on"] = _depends_on_kproxy(service.get("depends_on"))
+      service["depends_on"] = _depends_on_kproxy(service.get("depends_on", {}))
 
     services[str(run_name)] = service
 
@@ -969,7 +968,7 @@ def network_mode(spec: AppSpec, ctx: KelsoCtx) -> str:
 
 def _ingress(
   routes: Mapping[str, AssignedRoute], ports: Mapping[str, AssignedPort]
-) -> list[tuple[str, int, str, int, str]]:
+) -> list[tuple[str, int, str, int, Literal["tcp", "udp"]]]:
   return sorted(
     [
       (name, route.host_port, route.run_unit_name, route.container_port, "tcp")
