@@ -229,20 +229,26 @@ def logs(page: PageDep, app_id: str):
   )
 
 
-@router.get("/apps/{app_id}/logs.json")
-def logs_json(app_id: str):
+def _app_json(app_id: str, section: str):
   try:
-    return JSONResponse(api(f"/apps/{quote(app_id)}/logs"), headers=NO_STORE)
+    return JSONResponse(api(f"/apps/{quote(app_id)}/{section}"), headers=NO_STORE)
   except ApiError as e:
     return JSONResponse({"error": str(e)}, status_code=502, headers=NO_STORE)
+
+
+@router.get("/apps/{app_id}/logs.json")
+def logs_json(app_id: str):
+  return _app_json(app_id, "logs")
+
+
+@router.get("/apps/{app_id}/diff.json")
+def diff_json(app_id: str):
+  return _app_json(app_id, "diff")
 
 
 @router.get("/apps/{app_id}/net.json")
 def net_json(app_id: str):
-  try:
-    return JSONResponse(api(f"/apps/{quote(app_id)}/net"), headers=NO_STORE)
-  except ApiError as e:
-    return JSONResponse({"error": str(e)}, status_code=502, headers=NO_STORE)
+  return _app_json(app_id, "net")
 
 
 @router.post("/apps/{app_id}/net.json")

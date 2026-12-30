@@ -15,6 +15,7 @@ from kelso.daemon.app_api import icon_response
 from kelso.daemon.jobs import JobRunner
 from kelso.lib import views
 from kelso.lib.apps import AppID
+from kelso.lib.bundle import load_bundle
 from kelso.lib.config import load_config_file
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import app_config_request
@@ -35,6 +36,7 @@ from kelso.operations.config import (
 )
 from kelso.operations.maintenance import set_builtin_enabled, set_cron_enabled
 from kelso.operations.routes import remove_published_route
+from kelso.operations.update import update_spec
 from kelso.operations.volumes import (
   add_host_volume,
   remove_host_volume,
@@ -193,6 +195,22 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       return views.app_logs_view(ctx.resolve_app_id(app_id), ctx, tail=tail)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(404, str(e)) from e
+
+  @app.get("/apps/{app_id}/diff", tags=["apps"])
+  def get_app_diff(app_id: str, ctx: Ctx) -> dict:
+    try:
+      name, qualified, repo = app_id.partition("@")
+      app = AppID(name)
+      loaded = ctx.require_loaded_spec(app)
+      if qualified:
+        entry = ctx.inventory.bundle(app, validate_identifier(repo))
+        assert entry is not None  # A named repo must carry the app.
+        incoming = load_bundle(entry.path).app_spec()
+      else:
+        incoming = update_spec(app, ctx)
+      return views.manifest_diff_view(loaded, incoming)
+    except (ValueError, RuntimeError) as e:
+      raise HTTPException(400, str(e)) from e
 
   @app.get("/apps/{app_id}/net", tags=["apps"])
   def get_app_net(app_id: str, ctx: Ctx) -> dict:

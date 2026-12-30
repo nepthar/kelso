@@ -14,6 +14,7 @@ from kelso.cli import (
   config,
   cron,
   deploy,
+  diff,
   doctor,
   gateway,
   list_apps,
@@ -67,6 +68,7 @@ COMMANDS = [
   shell,
   check,
   deploy,
+  diff,
   net,
   root,
   backup,
@@ -91,6 +93,7 @@ Apps
   start APP...      Start apps by name, loading each first if needed
   stop APP...       Stop apps by name; each stays stopped until you start it
   restart APP...    Stop apps and start them again, applying config changes
+  diff APP          Compare the loaded manifest with its source (--json)
   reload APP...     Re-load apps from where each was loaded, restarting the running
   update APP...     Back up apps and re-load each from its repo's new version
                     (--all: every app with one)

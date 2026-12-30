@@ -1,8 +1,10 @@
 import argparse
 import logging
+import sys
 
 from kelso.cli.action import cli_action
 from kelso.cli.confirm import confirm
+from kelso.cli.diff import print_changes
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
 from kelso.lib.backup import DEV_BACKUP_NOTE
@@ -11,6 +13,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
+from kelso.lib.views import manifest_diff_view
 from kelso.operations.load import load_source, load_target, refuse_dev_load
 from kelso.operations.run import reload_app
 
@@ -34,8 +37,8 @@ def register(subparsers) -> None:
     "--human-yes",
     action="store_true",
     help=(
-      "Load although its access card marks something DANGER; the operator "
-      "should review it first"
+      "Skip confirmation after the operator has reviewed manifest changes "
+      "and any access marked DANGER"
     ),
   )
   parser.add_argument(
@@ -107,26 +110,30 @@ def review(
   spec: AppSpec, ctx: KelsoCtx | None, *, human_yes: bool, batch: bool = False
 ) -> bool:
   items = access_card(spec, ctx)
-  loaded = _loaded_spec(spec.app, ctx) if ctx is not None else None
-  if loaded is not None and access_card(loaded, ctx) == items:
-    if not batch:
-      print(format_access_card(items))
+  loaded = ctx.readable_spec(spec.app) if ctx is not None else None
+  same_access = loaded is not None and access_card(loaded, ctx) == items
+  if not same_access or not batch:
+    if batch:
+      print(f"{spec.app}:")
+    heading = (
+      "Access has changed - Access Card"
+      if loaded and not same_access
+      else "Access Card"
+    )
+    print(format_access_card(items, heading=heading))
+  has_changes = False
+  if loaded:
+    view = manifest_diff_view(loaded, spec)
+    if view["changes"]:
+      print_changes(view)
+      has_changes = True
+  if human_yes:
     return True
-  if batch:
-    print(f"{spec.app}:")
-  heading = "Access Card" if loaded is None else "Access has changed - Access Card"
-  print(format_access_card(items, heading=heading))
-  if human_yes or not any(item.level == "danger" for item in items):
-    return True
-  return confirm(
-    f"{spec.app} has access marked DANGER (above). Load it anyway?",
-    flag="--human-yes",
-  )
-
-
-def _loaded_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
-  try:
-    return ctx.loaded_spec(app)
-  except ValueError:
-    # A loaded copy that no longer parses is what loading fixes.
-    return None
+  if not same_access and any(item.level == "danger" for item in items):
+    return confirm(
+      f"{spec.app} has access marked DANGER (above). Load it anyway?",
+      flag="--human-yes",
+    )
+  if has_changes and sys.stdin.isatty():
+    return confirm(f"Apply these manifest changes to {spec.app}?")
+  return True

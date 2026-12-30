@@ -119,6 +119,12 @@ Deploy copies the manifest and the contents of `app` volumes to the host's
 local repo. It starts a new app or backs up and updates the existing one
 from the same source. Deploy starts even a previously stopped app.
 
+On redeploy the host compares the uploaded manifest with its loaded copy.
+Declining the update leaves the upload in the local repo and the loaded
+app untouched. Run `kelso diff com.example.notes` on the host to review
+it again. The diff covers manifest properties only. Files in app volumes
+and newer builds of the same image can change without a manifest edit.
+
 ### Check the link and backup on the host
 
 Run the following **on the host**, using the full id. See `kelso agent-help`

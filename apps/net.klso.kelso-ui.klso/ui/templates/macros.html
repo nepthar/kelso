@@ -146,11 +146,12 @@
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="", action="") -%}
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="", action="", preview=false) -%}
 <button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
+  {%- if preview or verb in ('update', 'diff') %} data-preview="1"{% endif %}
   {%- if action %} data-action="{{ action }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"{% if warn %} data-warn="{{ warn }}"{% endif %}
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
@@ -203,6 +204,10 @@
 {%- else %}{{ status('loaded', 'ok') }}{% endif %}
 {%- endmacro %}
 
+{% macro view_changes(target) -%}
+{{- job_button('View changes', 'diff', title='Manifest changes for ' ~ target, args={'app': target}) -}}
+{%- endmacro %}
+
 {#- Load or Reload a bundle from its repo, or nothing when its manifest could
   not be read. The confirmation names a DANGER on its access card. -#}
 {% macro bundle_load_button(app, bar=false, default=false, icon=false) -%}
@@ -212,7 +217,7 @@
 {% set target = app_id ~ '@' ~ repo if repo else app_id %}
 {% set danger_note = ' Warning: its access card marks something DANGER. Review it before continuing.' if app.get('access', [])|selectattr('level', 'equalto', 'danger')|list else '' %}
 {% if app.get('state') == 'loaded' %}
-{{- job_button('Reload', 'load', icon='reload' if icon else '', title='Reload ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
+{{- job_button('Reload', 'load', preview=true, icon='reload' if icon else '', title='Reload ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
     desc='Rebuilds ' ~ app_id ~ ' from ' ~ repo ~ ', restarting it if it is running. Any data and configuration it already has are kept.' ~ danger_note) -}}
 {% else %}
 {{- job_button('Load', 'load', icon='plus-box-outline' if icon else '', title='Load ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,

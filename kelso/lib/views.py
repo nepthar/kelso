@@ -25,6 +25,7 @@ from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.gateways import get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
+from kelso.lib.manifest_diff import compare_manifests
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, finished_one_shots, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
@@ -37,6 +38,24 @@ from kelso.lib.run_layout import (
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.volumes import volumes_on_disk
+
+
+def manifest_diff_view(loaded: AppSpec, incoming: AppSpec) -> dict:
+  if loaded.app != incoming.app:
+    raise ValueError(f"Cannot compare {loaded.app} with {incoming.app}")
+  diff = compare_manifests(loaded.manifest, incoming.manifest)
+  changes = []
+  for path in sorted(diff.added.keys() | diff.removed.keys() | diff.changed.keys()):
+    row: dict[str, Any] = {"path": list(path)}
+    if path in diff.added:
+      row["after"] = diff.added[path]
+    elif path in diff.removed:
+      row["before"] = diff.removed[path]
+    else:
+      change = diff.changed[path]
+      row.update(before=change.before, after=change.after)
+    changes.append(row)
+  return {"app": loaded.app, "changes": changes}
 
 
 def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:

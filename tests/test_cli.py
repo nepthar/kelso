@@ -241,7 +241,7 @@ def test_status_app_notes_when_the_source_manifest_has_drifted(kelso_env):
   assert "Note:" in inspected.stdout
   assert (
     f"manifest has changed, `kelso load {BASIC}` may be required to "
-    f"reflect changes" in inspected.stdout
+    f"reflect changes. Review them with `kelso diff {BASIC}`." in inspected.stdout
   )
 
 

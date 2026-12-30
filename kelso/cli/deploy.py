@@ -9,7 +9,7 @@ from pathlib import Path
 from kelso import VERSION
 from kelso.cli.confirm import Refused
 from kelso.cli.load import review
-from kelso.cli.remote import SSH, remote
+from kelso.cli.remote import SSH, remote, run_remote
 from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, app_id_from_path, load_bundle
 from kelso.lib.config import REPOS_DIR
 from kelso.lib.configflow import ConfigRequest, request_from_view
@@ -40,8 +40,8 @@ def register(subparsers) -> None:
     "--human-yes",
     action="store_true",
     help=(
-      "Load although its access card marks something DANGER; the operator "
-      "should review it first"
+      "Skip confirmation after the operator has reviewed manifest changes "
+      "and any access marked DANGER"
     ),
   )
   parser.set_defaults(func=run)
@@ -53,9 +53,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   host = args.host
   spec = load_bundle(source).app_spec()
   files = _files(source, spec)
-  if not review(spec, None, human_yes=args.human_yes):
-    print("Nothing deployed.")
-    return
 
   found = subprocess.run(
     remote(host, "kelso --version && kelso root"), capture_output=True, text=True
@@ -77,9 +74,15 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   there = json.loads(asked.stdout) if asked.returncode == 0 else {}
   was = there.get("bundle") if there.get("loaded") else None
   if not was:
+    if not review(spec, None, human_yes=args.human_yes):
+      print("Nothing deployed.")
+      return
     command = f"kelso start {app}@{LOCAL_REPO} --human-yes --wait"
   elif was == dest:
-    command = f"kelso update {app} --human-yes --start"
+    # Review on the host after copying, against its loaded manifest.
+    command = f"kelso update {app} --start"
+    if args.human_yes:
+      command += " --human-yes"
     if args.no_backup:
       command += " --no-backup"
   else:
@@ -102,7 +105,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   _check(copy)
 
   _check_settings(host, app, updating=bool(was))
-  _check(subprocess.run(remote(host, command)))
+  run_remote(host, command)
 
 
 def _release(version: str) -> tuple[int, int]:
@@ -133,6 +136,8 @@ def _check_settings(host: str, app: str, *, updating: bool) -> None:
   if not missing:
     return
 
+  if updating:
+    run_remote(host, f"kelso diff {app}")
   action, past = ("update", "updated") if updating else ("start", "started")
   lines = [f"{app} was copied to {host} but not {past}. Required settings are missing:"]
   for name in missing:

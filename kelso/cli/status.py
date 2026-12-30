@@ -274,7 +274,7 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
         again = f"--dev {dev}" if dev else str(app)
         notes += (
           f"manifest has changed, `kelso load {again}` may be required to "
-          f"reflect changes",
+          f"reflect changes. Review them with `kelso diff {app}`.",
         )
       if facts.needs_restart:
         notes += (

@@ -106,7 +106,10 @@ def test_deploy_lists_missing_settings_and_waits_for_redeploy(
   assert f"kelso config {APP}@local NAME=VALUE --host box" in done.stderr
   retry_action = "update" if updating else "start"
   assert done.stderr.rstrip().endswith(f"Once addressed, redeploy to {retry_action}.")
-  assert [c[-1] for c in remote.calls[4:]] == [f"kelso config {APP}@local --json"]
+  expected = [f"kelso config {APP}@local --json"]
+  if updating:
+    expected.append(f"kelso diff {APP}")
+  assert [c[-1] for c in remote.calls[4:]] == expected
 
   saved = kelso_env.run("config", f"{APP}@local", "volume.media=nas", "--host", "box")
   assert saved.returncode == 0
@@ -114,8 +117,9 @@ def test_deploy_lists_missing_settings_and_waits_for_redeploy(
   remote.fields = []
   retry = kelso_env.run("deploy", str(remote.bundle), "box", tty=tty)
   assert retry.returncode == 0, retry.stderr
+  assert ("-t" in remote.calls[-1]) == tty
   assert remote.calls[-1][-1] == (
-    f"kelso update {APP} --human-yes --start"
+    f"kelso update {APP} --start"
     if updating
     else f"kelso start {APP}@local --human-yes --wait"
   )
@@ -160,11 +164,20 @@ def test_config_host_runs_the_same_command_on_the_host(kelso_env, remote):
   assert remote.calls[-1][-1].endswith(f"kelso config {APP} --edit")
 
 
-def test_deploy_to_a_loaded_app_updates_it(kelso_env, remote):
+@pytest.mark.parametrize("approval", [[], ["--human-yes"]])
+def test_deploy_to_a_loaded_app_updates_it(kelso_env, remote, approval):
   remote.source = f"{ROOT}/repos/local/{APP}.klso"
-  done = kelso_env.run("deploy", str(remote.bundle), "box", "--no-backup")
+  done = kelso_env.run("deploy", str(remote.bundle), "box", "--no-backup", *approval)
   assert done.returncode == 0, done.stderr
-  assert remote.calls[-1][-1] == (f"kelso update {APP} --human-yes --start --no-backup")
+  assert remote.calls[3][0] == "rsync"
+  assert remote.calls[5][-1].split() == [
+    "kelso",
+    "update",
+    APP,
+    "--start",
+    *approval,
+    "--no-backup",
+  ]
 
 
 def test_deploy_refuses_a_volume_whose_files_are_missing(kelso_env, remote):

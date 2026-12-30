@@ -5,6 +5,7 @@ const dialog = document.getElementById("job-dialog");
 if (dialog) {
   const titleEl = document.getElementById("job-title");
   const descEl = document.getElementById("job-desc");
+  const diffEl = document.getElementById("job-diff");
   const warnEl = document.getElementById("job-warn");
   const fieldsEl = document.getElementById("job-fields");
   const choicesEl = document.getElementById("job-choices");
@@ -66,6 +67,7 @@ if (dialog) {
 
   function specOf(btn) {
     return {
+      preview: !!btn.dataset.preview,
       verb: btn.getAttribute("data-verb"),
       title: btn.getAttribute("data-title") || btn.getAttribute("data-verb"),
       desc: btn.getAttribute("data-desc") || "",
@@ -172,12 +174,44 @@ if (dialog) {
     }
   }
 
+  function changeLine(row) {
+    const path = row.path.map(k => /^[a-zA-Z0-9_-]+$/.test(k) ? k : JSON.stringify(k)).join(".");
+    const before = JSON.stringify(row.before);
+    const after = JSON.stringify(row.after);
+    if (!("before" in row)) return `+ ${path} = ${after}`;
+    if (!("after" in row)) return `- ${path} = ${before}`;
+    return `~ ${path} = ${before} → ${after}`;
+  }
+
+  async function preview(s) {
+    const readOnly = s.verb === "diff";
+    if (readOnly) settle();
+    go.disabled = true;
+    diffEl.hidden = false;
+    diffEl.textContent = "Comparing manifests…";
+    try {
+      const response = await fetch("/apps/" + encodeURIComponent(s.args.app) + "/diff.json");
+      const result = await response.json();
+      if (spec !== s || !dialog.open) return;
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      const lines = result.changes.map(changeLine);
+      if (lines.length && !readOnly) lines.unshift("Manifest changes");
+      diffEl.textContent = lines.join("\n") || "No manifest changes.";
+      diffEl.hidden = !readOnly && !lines.length;
+      go.disabled = readOnly;
+    } catch (error) {
+      if (spec !== s || !dialog.open) return;
+      diffEl.textContent = "Could not compare manifests. " + error.message;
+    }
+  }
+
   function show(s) {
     spec = s;
     ran = false;
     titleEl.textContent = s.title;
     descEl.textContent = s.desc;
     descEl.hidden = !s.desc;
+    diffEl.hidden = true;
     warnEl.textContent = s.warn || "";
     warnEl.hidden = !s.warn;
     fieldsEl.textContent = "";
@@ -233,7 +267,9 @@ if (dialog) {
     choicesEl.hidden = !s.choices.length;
     go.disabled = s.choices.length > 0 && !first;
     dialog.showModal();
-    if (s.log) {
+    if (s.preview) {
+      preview(s);
+    } else if (s.log) {
       settle();
       follow(s.log);
     } else if (s.autorun) {

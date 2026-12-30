@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, app_status, self_note %}
+{% from "macros.html" import view_changes, job_button, app_status, self_note %}
 {% from "shared.html" import command, command_gap, icon_link, status %}
 
 {#- One loaded app as a card (visual-direction.md, "Loaded apps"). Expects an
@@ -32,6 +32,7 @@
         desc='Pulls the newer build of ' ~ app.newer_images|join(', ') ~ ' and reloads ' ~ id ~ ' on it. ' ~ backup,
         args={'app': id}) }}</span>
     {%- elif app.get('version') %}<span><span class="tile-label">version</span> <span class="mono">{{ app.version }}</span></span>{% endif %}
+    {% if 'needs_reload' in app.get('lists', []) %}{{ view_changes(id) }}{% endif %}
     <span><span class="tile-label">volumes</span> <span class="mono">{{ app.get('volume_count', 0) }}</span></span>
   </div>
   <div class="tile-foot">

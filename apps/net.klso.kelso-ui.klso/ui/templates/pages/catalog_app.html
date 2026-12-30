@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, access_card, manifest_card, bundle_status, bundle_load_button %}
+{% from "macros.html" import view_changes, byline, access_card, manifest_card, bundle_status, bundle_load_button %}
 {% from "shared.html" import card, empty %}
 
 {% block headnote %}{{ bundle_status(app) }}{% if app.get('version') %}<span class="mono">{{ app.version }}</span>{% endif %}{% endblock %}
@@ -8,7 +8,7 @@
 
 {% block content %}
 {% if app.others %}<div class="notice"><b>Loading from here binds {{ app.app_id }} to {{ app.repo }}.</b> {{ app.others|join(', ') }} also carr{{ 'ies' if app.others|length == 1 else 'y' }} it.</div>{% endif %}
-{% if app.get('manifest_stale') %}<div class="notice"><b>Reload to pick up the new manifest.</b> It has changed since this app was loaded.</div>{% endif %}
+{% if app.get('manifest_stale') %}<div class="notice"><b>Reload to pick up the new manifest.</b> It has changed since this app was loaded. {{ view_changes(app.app_id ~ '@' ~ app.repo) }}</div>{% endif %}
 {% if app.get('configured') is none %}
 <div class="notice error"><b>This app's manifest could not be read.</b> Fix it in the repo, then come back.</div>
 {% endif %}

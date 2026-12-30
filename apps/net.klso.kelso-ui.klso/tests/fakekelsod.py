@@ -80,6 +80,12 @@ APPS = [
   },
 ]
 
+MANIFEST_DIFF = {
+  "app": "kelso-ui",
+  "changes": [{"path": ["app", "version"], "before": "0.5.0", "after": "0.6.0"}],
+}
+
+
 APP_DETAIL = {
   **APPS[0],
   "lists": [*APPS[0]["lists"], "attention", "needs_restart", "needs_reload"],
@@ -961,6 +967,8 @@ GET = {
   "/apps/kelso-ui/config-request": APP_CONFIG,
   "/apps/kelso-ui/logs": LOGS,
   "/apps/kelso-ui/net": NET,
+  "/apps/kelso-ui/diff": MANIFEST_DIFF,
+  "/apps/kelso-ui@examples/diff": MANIFEST_DIFF,
   "/apps/mealie": APP_BARE,
   "/apps/immich": APP_IMMICH,
   "/apps/jellyfin": APP_JELLYFIN,
