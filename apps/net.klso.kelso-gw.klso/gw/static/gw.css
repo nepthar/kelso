@@ -251,6 +251,7 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .bar .ribbon .mdi { width: 16px; height: 16px; }
 .card:has(.people), .apps { border-radius: 10px; overflow: hidden; container-type: inline-size; }
 :is(.apps, .people) :is(th, td) { padding: 18px 12px; vertical-align: middle; }
+.apps td { padding-block: 9px; }
 :is(.apps, .people) th { font: 600 14px var(--sans); color: var(--ink-2); background: var(--foot); padding-block: 14px; }
 :is(.apps, .people) tr:nth-child(even) { background: transparent; }
 :is(.apps, .people) :is(th,td):first-child { padding-left: 20px; }
@@ -294,6 +295,7 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
     padding: 18px 14px; border-bottom: 1px solid var(--line);
   }
+  .apps tbody tr { padding-block: 9px; }
   :is(.apps, .people) tbody tr:last-child { border: none; }
   :is(.apps, .people) tbody tr td:nth-child(n) {
     padding: 0; border: 0; width: auto; white-space: normal; overflow-wrap: anywhere;

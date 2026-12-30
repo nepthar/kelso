@@ -528,6 +528,7 @@ VOLUMES = {
       "name": "tls",
       "kind": "data",
       "use": "in use",
+      "backup": True,
       "bytes": 864,
     },
     {
@@ -535,6 +536,7 @@ VOLUMES = {
       "name": EVIL,
       "kind": "data",
       "use": "orphaned",
+      "backup": True,
       "bytes": None,
     },
     {
@@ -542,6 +544,7 @@ VOLUMES = {
       "name": "cache",
       "kind": "temp",
       "use": "idle",
+      "backup": False,
       "bytes": 0,
     },
     {
@@ -549,6 +552,7 @@ VOLUMES = {
       "name": "config",
       "kind": "data",
       "use": "idle",
+      "backup": True,
       "bytes": 601653,
     },
   ],

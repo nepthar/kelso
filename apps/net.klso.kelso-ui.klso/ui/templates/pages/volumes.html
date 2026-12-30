@@ -37,7 +37,7 @@
 {{ empty('No app volumes on disk yet.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
-  <th>Volume</th><th>App</th><th>Kind</th><th>Use</th><th>Size</th><th class="act"></th>
+  <th>Volume</th><th>App</th><th>Kind</th><th>Use</th><th>Backed Up?</th><th>Size</th><th class="act"></th>
 </tr></thead><tbody>
 {% for v in volumes %}
 {% set orphaned = v.use == 'orphaned' %}
@@ -46,6 +46,7 @@
   <td class="muted">{{ v.app_id }}</td>
   <td class="muted">{{ v.kind }}</td>
   <td>{{ status(v.use, {'in use': 'ok', 'orphaned': 'attention'}.get(v.use, '')) }}</td>
+  <td>{{ 'yes' if v.get('backup') }}</td>
   <td class="muted">{{ v.get('bytes')|size }}</td>
   <td class="act">{% if orphaned %}<form method="post" action="/volumes" data-action="Delete volume" data-confirm="Are you sure you want to delete the orphaned volume {{ v.name }} of {{ v.app_id }}? Everything in it is deleted, and this cannot be undone.">
     <input type="hidden" name="action" value="delete-volume">

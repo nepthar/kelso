@@ -726,6 +726,7 @@ def test_volumes_view_reports_ownership_and_use(kelso_env, client):
   assert volumes["config"]["app_id"] == APP
   assert volumes["config"]["kind"] == "data"
   assert volumes["config"]["use"] == "in use"
+  assert volumes["config"]["backup"] is True
   assert volumes["config"]["bytes"] is None
   dirs = by_name(body["kelso_dirs"])
   assert set(dirs) == {"repos", "backups", "var"}

@@ -192,6 +192,14 @@ def _gauge_bytes(gauges: dict[str, Any], name: str) -> int | None:
 
 def volumes_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
   gauges = ctx.read_gauges("volume_size_bytes/")
+  volumes = volumes_on_disk(ctx)
+  apps = {v.app_id for v in volumes}
+  dev = {app for app in apps if ctx.dev_source(app)}
+  bulk = {
+    app: store.backed_up_bulk()
+    for app in apps
+    if (store := ctx.existing_app_store(app))
+  }
   return [
     {
       "app_id": str(v.app_id),
@@ -199,9 +207,12 @@ def volumes_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
       "kind": v.kind,
       "path": str(v.path),
       "use": v.use,
+      "backup": backup_lib.volume_backup(
+        v.kind, v.name, bulk.get(v.app_id, frozenset()), dev=v.app_id in dev
+      ).included,
       "bytes": _gauge_bytes(gauges, f"volume_size_bytes/{v.app_id}/{v.kind}/{v.name}"),
     }
-    for v in volumes_on_disk(ctx)
+    for v in volumes
   ]
 
 
