@@ -8,7 +8,6 @@ from kelso.lib.apps import AppID
 from kelso.lib.docker import (
   DockerImage,
   container_images,
-  image_id,
   list_images,
 )
 from kelso.lib.image_pins import (
@@ -143,20 +142,24 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
   if (source := kproxy.source_dir()) is not None:
     named.add(_normal(kproxy.image_tag(source)))
   pinned_keys: set[tuple[str, str]] = set()
-  pinned_ids: set[str] = set()
   for raw_id in ctx.config.run_root.iterdir() if ctx.config.run_root.is_dir() else ():
     spec = ctx.loaded_spec(raw_id.name)
     if spec is None:
       continue
-    named |= {_normal(unit.image) for unit in spec.run_units.values()}
     store = ctx.existing_app_store(spec.app)
-    if store is None:
-      continue
-    for pin in load_valid_pins(store.get_meta(IMAGE_PINS_META), spec).values():
-      pinned_keys.add(pin.canonical_key)
-      if local_id := image_id(pin.resolved):
-        pinned_ids.add(local_id.removeprefix("sha256:")[:12])
+    pins = (
+      load_valid_pins(store.get_meta(IMAGE_PINS_META), spec)
+      if store is not None
+      else {}
+    )
+    for unit_name, unit in spec.run_units.items():
+      if pin := pins.get(unit_name):
+        if key := canonical_ref_key(pin.resolved):
+          pinned_keys.add(key)
+      else:
+        named.add(_normal(unit.image))
   used = container_images()
+  pinned_keys |= {k for ref in used if (k := canonical_ref_key(ref)) is not None}
   keep = named | {_normal(ref) for ref in used}
   # A reference pinned by digest keeps every tag of its repository.
   pinned = {ref.split("@")[0] for ref in keep if "@" in ref}
@@ -168,8 +171,6 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
     if any(canonical_ref_key(d) in pinned_keys for d in image.digests):
       continue
     short_id = image.id.removeprefix("sha256:")[:12]
-    if short_id in pinned_ids:
-      continue
     if any(ref.removeprefix("sha256:")[:12] == short_id for ref in used):
       continue
     unused.append(image)

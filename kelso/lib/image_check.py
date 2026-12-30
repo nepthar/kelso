@@ -6,11 +6,18 @@ import logging
 import subprocess
 
 from kelso.lib.apps import AppID
-from kelso.lib.docker import DockerError, has_buildx, local_digests, registry_digest
-from kelso.lib.image_pins import IMAGE_PINS_META, ImagePin, load_valid_pins
+from kelso.lib.docker import DockerError, has_buildx, registry_digest
+from kelso.lib.image_pins import (
+  IMAGE_PINS_META,
+  ImagePin,
+  load_valid_pins,
+  local_matching_digests,
+  unit_never_pulls,
+)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import AppStore
 
 logger = logging.getLogger("kelso.image_check")
 
@@ -24,61 +31,51 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
     )
     return {}
 
-  loaded: list[tuple[AppID, AppSpec, dict[str, ImagePin]]] = []
+  loaded: list[tuple[AppID, AppSpec, AppStore, dict[str, ImagePin]]] = []
   for app in sorted(ctx.inventory.loaded):
     try:
       spec = ctx.loaded_spec(app)
     except ValueError as e:
       logger.warning("Skipped %s: %s", app, e)
       continue
-    if spec is None:
+    store = ctx.existing_app_store(app) if spec is not None else None
+    if spec is None or store is None:
       continue
-    store = ctx.existing_app_store(app)
-    pins = (
-      load_valid_pins(store.get_meta(IMAGE_PINS_META), spec)
-      if store is not None
-      else {}
-    )
-    loaded.append((app, spec, pins))
+    pins = load_valid_pins(store.get_meta(IMAGE_PINS_META), spec)
+    loaded.append((app, spec, store, pins))
 
   local_cache: dict[str, set[str]] = {}
   to_query: set[str] = set()
-  for _, spec, pins in loaded:
+  for _, spec, _, pins in loaded:
     for unit_name, unit in spec.run_units.items():
-      if "@" in unit.image:
+      if "@" in unit.image or unit_never_pulls(unit):
         continue
       if unit_name in pins:
         to_query.add(unit.image)
       else:
         if unit.image not in local_cache:
-          local_cache[unit.image] = local_digests(unit.image)
+          local_cache[unit.image] = set(local_matching_digests(unit.image))
         if local_cache[unit.image]:
           to_query.add(unit.image)
 
-  remote_by_image: dict[str, str | None] = {}
-  for image in sorted(to_query):
-    remote_by_image[image] = _remote_digest(image)
+  remote_by_image = {image: _remote_digest(image) for image in sorted(to_query)}
 
   found: dict[AppID, list[str]] = {}
-  for app, spec, pins in loaded:
-    store = ctx.existing_app_store(app)
-    if store is None:
-      continue
+  for app, spec, store, pins in loaded:
     before = set(store.get_meta(NEWER_IMAGES) or [])
     now_set: set[str] = set()
     for unit_name, unit in spec.run_units.items():
-      if "@" in unit.image:
+      if "@" in unit.image or unit_never_pulls(unit):
         continue
       pin = pins.get(unit_name)
+      remote = remote_by_image.get(unit.image)
       if pin is not None:
-        remote = remote_by_image.get(unit.image)
         is_newer = remote != pin.digest if remote is not None else unit.image in before
       else:
         local = local_cache.get(unit.image, set())
         if not local:
           is_newer = False
         else:
-          remote = remote_by_image.get(unit.image)
           is_newer = remote not in local if remote is not None else unit.image in before
       if is_newer:
         now_set.add(unit.image)

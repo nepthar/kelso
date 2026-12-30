@@ -558,3 +558,94 @@ image = "{IMG}"
   pins = _ctx(kelso_env).app_store("shrink").get_meta(IMAGE_PINS_META)
   assert set(pins) == {"main"}
   assert pins["main"]["resolved"] == f"{REPO}@{DIGEST_A}"
+
+
+def test_local_only_default_policy_and_restart_of_legacy_running_app(kelso_env):
+  # Local-only image with default pull_policy never pulls from the registry.
+  _write_bundle(kelso_env, "local-dev", _demo_manifest())
+  kelso_env.set_registry(_registry(DIGEST_B, ID_B))
+  kelso_env.set_images(
+    [{"ID": "local123", "Repository": REPO, "Tag": "latest", "Size": "5MB"}]
+  )
+  assert kelso_env.run("start", "local-dev").returncode == 0
+  assert not any(c[:1] == ["pull"] for c in _docker_calls(kelso_env))
+  assert _compose(kelso_env, "local-dev")["services"]["main"]["image"] == IMG
+
+  # Legacy unpinned running container survives `restart` without jumping to moved tag B.
+  _write_bundle(kelso_env, "legacy-restart", _demo_manifest())
+  kelso_env.set_images(
+    [
+      {
+        "ID": ID_A,
+        "Repository": REPO,
+        "Tag": "<none>",
+        "Digest": DIGEST_A,
+        "RepoDigests": [f"{REPO}@{DIGEST_A}"],
+        "Size": "10MB",
+      },
+      {
+        "ID": ID_B,
+        "Repository": REPO,
+        "Tag": "latest",
+        "Digest": DIGEST_B,
+        "RepoDigests": [f"{REPO}@{DIGEST_B}"],
+        "Size": "10MB",
+      },
+    ]
+  )
+  assert kelso_env.run("load", "legacy-restart").returncode == 0
+  _ctx(kelso_env).app_store("legacy-restart").set_meta(IMAGE_PINS_META, None)
+  kelso_env.set_containers(
+    [
+      {
+        "app_id": "legacy-restart",
+        "run_unit": "main",
+        "id": "legacy-r1",
+        "state": "running",
+        "image": IMG,
+        "image_id": ID_A,
+      }
+    ]
+  )
+  assert kelso_env.run("restart", "legacy-restart").returncode == 0
+  assert (
+    _compose(kelso_env, "legacy-restart")["services"]["main"]["image"]
+    == f"{REPO}@{DIGEST_A}"
+  )
+
+
+def test_cmd_on_stopped_app_pins_only_target_unit_and_never_skips_image_check(
+  kelso_env,
+):
+  manifest = f"""\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "localhost:5000/other:latest"
+
+[run.tool]
+image = "{IMG}"
+
+[commands.ping]
+run_unit = "tool"
+cmd = "true"
+"""
+  _write_bundle(kelso_env, "cmd-app", manifest)
+  # Only IMG is in the registry; `other` would fail if cmd tried to pull all units.
+  kelso_env.set_registry(_registry(DIGEST_A, ID_A))
+  assert kelso_env.run("load", "cmd-app").returncode == 0
+  assert kelso_env.run("cmd", "cmd-app", "ping").returncode == 0
+  pins = _ctx(kelso_env).app_store("cmd-app").get_meta(IMAGE_PINS_META)
+  assert set(pins) == {"tool"}
+
+  # `pull_policy = "never"` is skipped by image_check even when cached locally.
+  _write_bundle(
+    kelso_env,
+    "never-check",
+    _demo_manifest(extra='[run.main.compose]\npull_policy = "never"\n'),
+  )
+  kelso_env.set_registry(_registry(DIGEST_B, ID_B))
+  assert kelso_env.run("load", "never-check").returncode == 0
+  assert "never-check" not in image_check.check_images(_ctx(kelso_env))

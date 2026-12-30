@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections.abc import Sequence, Set
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from kelso.lib import kproxy
@@ -9,6 +10,7 @@ from kelso.lib.compose import blank_env, compose_env
 from kelso.lib.docker import (
   DockerError,
   DockerTimeout,
+  KelsoRunUnitStatus,
   docker_run_command,
   image_exists,
   server_major,
@@ -17,6 +19,7 @@ from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.image_pins import (
   IMAGE_PINS_META,
   ensure_pins_for_spec,
+  load_valid_pins,
   serialize_pins,
 )
 from kelso.lib.kelso import KelsoCtx
@@ -65,24 +68,63 @@ def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
   record_app_status("start-failed", app, ctx)
 
 
+def _running_container_ids(
+  containers: Sequence[KelsoRunUnitStatus],
+) -> dict[str, str]:
+  return {
+    c.run_unit: c.container_id
+    for c in containers
+    if c.state.lower() == "running" and c.run_unit and c.container_id
+  }
+
+
 def _ensure_start_pins(
-  spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx
+  spec: AppSpec,
+  run_data: AppRunData,
+  ctx: KelsoCtx,
+  *,
+  containers: Sequence[KelsoRunUnitStatus] | None = None,
+  only_units: Set[str] | None = None,
 ) -> AppRunData:
   store = ctx.app_store(spec.app)
   existing_raw = store.get_meta(IMAGE_PINS_META)
-  running = {
-    c.run_unit: c.container_id
-    for c in ctx.run_state(spec.app).containers
-    if c.state.lower() == "running" and c.run_unit and c.container_id
-  }
+  existing = load_valid_pins(existing_raw, spec)
+  targets = set(spec.run_units) if only_units is None else set(only_units)
+  if targets <= existing.keys():
+    return run_data
+  seen = ctx.run_state(spec.app).containers if containers is None else containers
   pins = ensure_pins_for_spec(
-    spec, existing_raw, running_containers=running, allow_pull=True
+    spec,
+    existing_raw,
+    running_containers=_running_container_ids(seen),
+    allow_pull=True,
+    only_units=only_units,
   )
   serialized = serialize_pins(pins)
   if serialized != existing_raw:
     store.set_meta(IMAGE_PINS_META, serialized)
-    return load_run_data(spec, ctx)
+    return replace(run_data, image_pins=pins)
   return run_data
+
+
+def _capture_running_pins(app: AppID, ctx: KelsoCtx) -> None:
+  spec = ctx.readable_spec(app)
+  store = ctx.existing_app_store(app) if spec is not None else None
+  if spec is None or store is None:
+    return
+  existing_raw = store.get_meta(IMAGE_PINS_META)
+  existing = load_valid_pins(existing_raw, spec)
+  if set(spec.run_units) <= existing.keys():
+    return
+  running = _running_container_ids(ctx.run_state(app).containers)
+  if not running:
+    return
+  pins = ensure_pins_for_spec(
+    spec, existing_raw, running_containers=running, allow_pull=False
+  )
+  serialized = serialize_pins(pins)
+  if serialized != existing_raw:
+    store.set_meta(IMAGE_PINS_META, serialized)
 
 
 def start(
@@ -242,6 +284,7 @@ def restart(app: AppID, ctx: KelsoCtx) -> LoadResult:
   with ctx.locked(f"restart {app}", app):
     refuse_restart(app, ctx)
     if ctx.run_state(app).running_count:
+      _capture_running_pins(app, ctx)
       stop(app, ctx)
     return start(app, ctx)
 
@@ -292,7 +335,13 @@ def run_command(
       # so compose mounts resolve, then tear them down again if nothing else is up.
       was_fully_stopped = state.running_count == 0
       run_data = load_run_data(spec, ctx)
-      updated = _ensure_start_pins(spec, run_data, ctx)
+      updated = _ensure_start_pins(
+        spec,
+        run_data,
+        ctx,
+        containers=state.containers,
+        only_units={entry.run_unit},
+      )
       if updated is not run_data:
         write_compose(spec, updated, ctx)
         run_data = updated
@@ -338,6 +387,7 @@ def reload_app(
 
     check_same_version(app, bundle, ctx)
     if running:
+      _capture_running_pins(app, ctx)
       stop(app, ctx)
     result = load(app, bundle, ctx, dev=dev)
     if running:

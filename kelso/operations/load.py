@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 from collections.abc import Mapping
@@ -20,11 +21,12 @@ from kelso.lib.image_pins import (
   ImagePin,
   ensure_pins_for_spec,
   explicit_pin_for,
-  parse_pins,
   serialize_pins,
   unit_platform,
+  validate_pins_for_spec,
 )
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
+from kelso.lib.logtab import LogTab
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
 from kelso.lib.rootfs import show_to_docker
@@ -564,16 +566,27 @@ def load(
     run_path = paths.run_path
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
+    existing_store = ctx.existing_app_store(app)
+    existing_pins = (
+      existing_store.get_meta(IMAGE_PINS_META) if existing_store is not None else None
+    )
     try:
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(previous, spec)
-      validated_candidates = (
-        parse_pins({u: p.to_record() for u, p in image_pins.items()}, spec=spec)
-        if image_pins is not None
-        else None
-      )
+      if image_pins is not None:
+        next_pins = validate_pins_for_spec(image_pins, spec)
+        for unit_name, unit in spec.run_units.items():
+          if unit_name not in next_pins and (
+            pin := explicit_pin_for(unit.image, unit_platform(unit))
+          ):
+            next_pins[unit_name] = pin
+      else:
+        next_pins = ensure_pins_for_spec(spec, existing_pins, allow_pull=False)
+      serialized_pins = serialize_pins(next_pins)
+      if serialized_pins is not None:
+        LogTab.validate_value(json.dumps(serialized_pins, separators=(",", ":")))
     except Exception:
       _discard_incoming(run_path)
       raise
@@ -583,18 +596,8 @@ def load(
     store.clear_flags(ROUTES_UNPUBLISHED)
     store.set_meta("origin", str(bundle))
     store.set_meta("dev", dev or None)
-    if validated_candidates is not None:
-      next_pins = dict(validated_candidates)
-      for unit_name, unit in spec.run_units.items():
-        if unit_name not in next_pins and (
-          pin := explicit_pin_for(unit.image, unit_platform(unit))
-        ):
-          next_pins[unit_name] = pin
-    else:
-      next_pins = ensure_pins_for_spec(
-        spec, store.get_meta(IMAGE_PINS_META), allow_pull=False
-      )
-    store.set_meta(IMAGE_PINS_META, serialize_pins(next_pins))
+    if serialized_pins != existing_pins:
+      store.set_meta(IMAGE_PINS_META, serialized_pins)
     store.set_meta(
       "loaded_by",
       {

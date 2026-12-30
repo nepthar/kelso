@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -170,19 +171,32 @@ def remove_image(image: DockerImage) -> None:
 _PULL_DIGEST = re.compile(r"^Digest:\s*(sha256:[0-9a-f]{64})\s*$", re.M)
 
 
+class _TeeSink:
+  def __init__(self, primary: TextIO | None) -> None:
+    self._primary = primary
+    self.captured = io.StringIO()
+
+  def write(self, text: str) -> int:
+    self.captured.write(text)
+    if self._primary is not None:
+      self._primary.write(text)
+    else:
+      sys.stdout.write(text)
+    return len(text)
+
+  def flush(self) -> None:
+    if self._primary is not None:
+      self._primary.flush()
+    else:
+      sys.stdout.flush()
+
+
 def pull_image(image: str, *, platform: str | None = None) -> str | None:
-  cmd = ["pull"]
-  if platform:
-    cmd += ["--platform", platform]
-  cmd.append(image)
-  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
-  sink = _output_sink.get()
-  if sink is not None and result.stdout:
-    sink.write(result.stdout)
-    sink.flush()
-  if result.returncode != 0:
-    raise DockerError(cmd, result.returncode, result.stderr or result.stdout)
-  found = _PULL_DIGEST.search(result.stdout)
+  cmd = ["pull", *(["--platform", platform] if platform else ()), image]
+  tee = _TeeSink(_output_sink.get())
+  with sink_output(tee):
+    docker_run_command(cmd, json_output=False)
+  found = _PULL_DIGEST.search(tee.captured.getvalue())
   return found.group(1) if found else None
 
 
@@ -193,10 +207,6 @@ def local_repo_digests(image: str) -> list[str]:
     return []
   refs = json.loads(result.stdout or "null") or []
   return [str(ref) for ref in refs if isinstance(ref, str) and "@" in ref]
-
-
-def local_digests(image: str) -> set[str]:
-  return {ref.split("@", 1)[1] for ref in local_repo_digests(image)}
 
 
 def image_id(image: str) -> str | None:

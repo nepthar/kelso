@@ -102,15 +102,15 @@ def update(
   candidate_pins = prepare_update_pins(spec)
 
   by = f"update {app}"
-  store = ctx.app_store(app)
-  previous = store.get_meta("loaded_version")
-  old_spec = ctx.readable_spec(app)
-  old_pins = (
-    load_valid_pins(store.get_meta(IMAGE_PINS_META), old_spec)
-    if old_spec is not None
-    else {}
-  )
   with ctx.app_lock(app, by):
+    store = ctx.app_store(app)
+    previous = store.get_meta("loaded_version")
+    old_spec = ctx.readable_spec(app)
+    old_pins = (
+      load_valid_pins(store.get_meta(IMAGE_PINS_META), old_spec)
+      if old_spec is not None
+      else {}
+    )
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
       if running or start_after:
@@ -133,7 +133,7 @@ def update(
     should_start = running or start_after
     with ctx.kelso_lock(by):
       try:
-        load(app, source, ctx, version_change=True, image_pins=candidate_pins)
+        loaded = load(app, source, ctx, version_change=True, image_pins=candidate_pins)
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
@@ -146,6 +146,7 @@ def update(
           f"{e}\n{app} is stopped. To go back to "
           f"{previous or 'the old version'}, {back}"
         ) from e
+      new_pins = loaded.run_data.image_pins
       record_app_status(
         "updated",
         app,
@@ -159,14 +160,14 @@ def update(
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
         try:
-          start(app, ctx)
+          started = start(app, ctx)
+          new_pins = started.run_data.image_pins
         except (ValueError, RuntimeError) as e:
           if name is None:
             raise
           raise RuntimeError(f"{e}\n{go_back(app, name)}") from e
     if should_start:
       ensure_ready(app, wait=wait, backup=name)
-  new_pins = load_valid_pins(ctx.app_store(app).get_meta(IMAGE_PINS_META), spec)
   return UpdateResult(
     previous,
     spec.version,

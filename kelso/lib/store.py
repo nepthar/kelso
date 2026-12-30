@@ -439,6 +439,9 @@ class AppStore:
     return self._store.read(f"meta/{name}")
 
 
+BACKUP_RUN_MAX_BYTES = 2048
+
+
 def _fitted(run: dict[str, Any]) -> dict[str, Any]:
   failed: list[str] = run["failed"]
   shown, length = len(failed), 500
@@ -449,7 +452,7 @@ def _fitted(run: dict[str, Any]) -> dict[str, Any]:
       "failed": [f[:length] for f in failed[:shown]]
       + ([f"and {hidden} more"] if hidden else []),
     }
-    if len(json.dumps(fitted, separators=(",", ":"))) <= LogTab.MAX_VAL_LENGTH:
+    if len(json.dumps(fitted, separators=(",", ":"))) <= BACKUP_RUN_MAX_BYTES:
       return fitted
     if shown > 1:
       shown -= 1

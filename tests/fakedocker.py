@@ -48,11 +48,14 @@ class FakeDocker:
     path = self.registry_path
     return json.loads(path.read_text()) if path.exists() else None
 
+  def _canon_tag(self, ref: str) -> tuple[str, str] | None:
+    repo, tag, _ = split_image_ref(ref)
+    return (canonical_repo(repo), tag or "latest") if repo else None
+
   def _find_image(self, ref: str) -> dict | None:
     images = self._images()
     want_key = canonical_ref_key(ref)
-    req_repo, req_tag, _ = split_image_ref(ref)
-    req_canon = (canonical_repo(req_repo), req_tag or "latest") if req_repo else None
+    req_canon = self._canon_tag(ref)
     for img in images:
       img_id = img.get("ID", "")
       if img_id and (
@@ -77,8 +80,7 @@ class FakeDocker:
     repo, tag, _ = split_image_ref(ref)
     images = self._images()
     if tag is not None:
-      # Untag any previous image holding the same repo:tag (as Docker does).
-      want = (canonical_repo(repo), tag)
+      want = self._canon_tag(ref)
       for img in images:
         if (
           img.get("Repository")
@@ -118,11 +120,9 @@ class FakeDocker:
         if canonical_ref_key(k) == key:
           return key[1], entry["id"]
       return None
-    repo, tag, _ = split_image_ref(ref)
-    want = (canonical_repo(repo), tag or "latest")
+    want = self._canon_tag(ref)
     for k, entry in (reg.get("tags") or {}).items():
-      k_repo, k_tag, _ = split_image_ref(k)
-      if (canonical_repo(k_repo), k_tag or "latest") == want:
+      if self._canon_tag(k) == want:
         return entry["digest"], entry["id"]
     return None
 
@@ -145,25 +145,19 @@ class FakeDocker:
     if args[:3] == ["compose", "up", "-d"]:
       app_id, project, services = _compose_app(cwd)
       containers = [c for c in containers if c["app_id"] != app_id]
-      units = list(services) or ["main"]
-      if len(args) > 3:
-        units = args[3:]
-      for unit in units:
-        if unit == "kproxy":
-          continue
-        img_ref = services.get(unit, {}).get("image", "")
-        found_img = self._find_image(img_ref) if img_ref else None
-        containers.append(
-          {
-            "app_id": app_id,
-            "run_unit": unit,
-            "id": f"fake-{app_id}-{unit}",
-            "state": "running",
-            "project": project,
-            "image": img_ref,
-            "image_id": found_img["ID"] if found_img else "",
-          }
-        )
+      img_ref = services.get("main", {}).get("image", "")
+      found_img = self._find_image(img_ref) if img_ref else None
+      containers.append(
+        {
+          "app_id": app_id,
+          "run_unit": "main",
+          "id": "fake-container",
+          "state": "running",
+          "project": project,
+          "image": img_ref,
+          "image_id": found_img["ID"] if found_img else "",
+        }
+      )
       self.state.write_text(json.dumps(containers))
     elif args[:3] == ["compose", "up", "--exit-code-from"]:
       unit = args[3]
@@ -228,10 +222,15 @@ class FakeDocker:
       out += [json.dumps(image) for image in self._images()]
     elif args[:2] == ["image", "inspect"]:
       fmt = args[args.index("--format") + 1] if "--format" in args else None
-      target = args[-1]
+      rest = args[2:]
+      target = next(
+        a
+        for i, a in enumerate(rest)
+        if a != "--format" and (i == 0 or rest[i - 1] != "--format")
+      )
       found = self._find_image(target)
       if found is None:
-        if fmt is None and self._registry() is None:
+        if fmt in (None, "json") and self._registry() is None:
           return 0, "", ""
         return 1, "", f"Error: No such image: {target}\n"
       if fmt == "{{json .RepoDigests}}":

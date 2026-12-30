@@ -27,10 +27,10 @@ from kelso.lib.image_pins import (
   ImagePin,
   diff_image_pins,
   ensure_restored_pins,
+  explicit_pin_for,
   load_valid_pins,
   parse_pins,
   read_pins_from_logtab,
-  read_pins_from_logtab_text,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest_diff import format_change, manifest_diff_view
@@ -270,7 +270,7 @@ def _mutable_images(
     dict.fromkeys(
       unit.image
       for name, unit in spec.run_units.items()
-      if name not in pinned and "@sha256:" not in unit.image
+      if name not in pinned and explicit_pin_for(unit.image) is None
     )
   )
 
@@ -431,21 +431,28 @@ def restore_preview(
   target_version = (
     backup_spec.version if backup_spec is not None else (backup.version or None)
   )
-  saved_pins: dict[str, ImagePin] = {}
+  saved_pins: dict[str, ImagePin] | None = None
   if backup_spec is not None and backup.has_config and DATA in backup.snapshots:
     config_path = f"{APP_ROOT}/{app}/config.logtab"
+    raw_config: str | None = None
     try:
       raw_config = restic.dump(
         backup.snapshots[DATA], config_path, what=f"read {app}'s saved image pins"
       )
-      saved_pins = parse_pins(read_pins_from_logtab_text(raw_config), spec=backup_spec)
-    except (ResticError, ValueError) as e:
-      backup_errors.append(
-        f"Saved image pins in backup {backup.id} could not be validated: {e}"
+    except ResticError as e:
+      preview_warnings.append(
+        f"Could not preview saved image pins in backup {backup.id}: {e}"
       )
+    if raw_config is not None:
+      try:
+        saved_pins = parse_pins(read_pins_from_logtab(raw_config), spec=backup_spec)
+      except ValueError as e:
+        backup_errors.append(f"Saved image pins in backup {backup.id} are invalid: {e}")
 
   mutable_images = (
-    _mutable_images(backup_spec, saved_pins) if backup_spec is not None else ()
+    _mutable_images(backup_spec, saved_pins)
+    if backup_spec is not None and saved_pins is not None
+    else ()
   )
   current_store = ctx.existing_app_store(app)
   current_pins = (
@@ -455,10 +462,17 @@ def restore_preview(
   )
   image_changes = (
     diff_image_pins(current_pins, saved_pins)
-    if backup_spec is not None and (current_pins or saved_pins)
+    if backup_spec is not None
+    and saved_pins is not None
+    and (current_pins or saved_pins)
     else ()
   )
-  pinned_images = bool(backup_spec is not None and saved_pins and not mutable_images)
+  pinned_images = bool(
+    backup_spec is not None
+    and backup_spec.run_units
+    and saved_pins is not None
+    and not mutable_images
+  )
 
   manifest_diff: dict[str, Any] | None = None
   manifest_diff_note: str | None = None
@@ -583,7 +597,6 @@ def _restore_from(
         f"Backup {plan.backup.id} of {app} has invalid image pins; "
         f"nothing was changed.\n{e}"
       ) from e
-    ensure_restored_pins(spec, saved_pins)
 
   safety = _safety_backup_plan(
     app,
@@ -598,6 +611,9 @@ def _restore_from(
   )
   if safety.status == "blocked":
     raise ValueError(f"Cannot restore {app}; nothing was changed. {safety.note}")
+
+  if spec is not None:
+    ensure_restored_pins(spec, saved_pins)
 
   pre: str | None = None
   safety_unloaded = False

@@ -17,7 +17,9 @@ def app(kelso_env, monkeypatch):
   )
   assert kelso_env.run("load", APP).returncode == 0
   monkeypatch.setattr(image_check, "has_buildx", lambda: True)
-  monkeypatch.setattr(image_check, "local_digests", lambda image: {"sha256:old"})
+  monkeypatch.setattr(
+    image_check, "local_matching_digests", lambda image: ["sha256:old"]
+  )
   return lambda: image_check.check_images(KelsoCtx(load_config_file(kelso_env.config)))
 
 

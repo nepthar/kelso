@@ -28,7 +28,7 @@ class LogTab:
   FS = "\t"
   KEY_RE = re.compile(r"[a-zA-Z0-9_/.-]+\Z")
   MAX_KEY_LENGTH = 512
-  MAX_VAL_LENGTH = 2048
+  MAX_VAL_LENGTH = 16384
 
   OPERATIONS = set(["set", "del", "clr"])
 
@@ -110,35 +110,10 @@ class LogTab:
     else:
       logger.error(errmsg)
 
-  def _records(self) -> Iterator[list[str]]:
-    with open(self.path) as f:
-      for line_number, line in enumerate(f, start=1):
-        if line.startswith("#") or not line.strip():
-          continue
-        try:
-          split = line.strip("\n").split(LogTab.FS, 3)
-          if len(split) != 4 or split[1] not in LogTab.OPERATIONS:
-            raise ValueError
-          datetime.fromisoformat(split[0])
-        except ValueError:
-          errmsg = (
-            f"Skipping malformed logtab record at {self.path}:{line_number}: "
-            f"{line.rstrip('\n')!r}"
-          )
-          self._value_err(errmsg)
-          continue
-        yield split
-
   @staticmethod
-  def parse_lines(
-    lines: Iterable[str],
-    *,
-    at: str | None = None,
-    source: str = "<text>",
-    on_error=None,
-  ) -> dict[str, "LogTab.Entry"]:
-    until = datetime.fromisoformat(at) if at is not None else None
-    results: dict[str, LogTab.Entry] = {}
+  def _iter_records(
+    lines: Iterable[str], *, source: str, on_error=None
+  ) -> Iterator[tuple[datetime, list[str]]]:
     for line_number, line in enumerate(lines, start=1):
       if line.startswith("#") or not line.strip():
         continue
@@ -157,7 +132,28 @@ class LogTab:
         else:
           logger.error(errmsg)
         continue
-      ts, operation, key, value = split
+      yield ts_dt, split
+
+  def _records(self) -> Iterator[list[str]]:
+    with open(self.path) as f:
+      for _, split in LogTab._iter_records(
+        f, source=str(self.path), on_error=self._value_err
+      ):
+        yield split
+
+  @staticmethod
+  def parse_lines(
+    lines: Iterable[str],
+    *,
+    at: str | None = None,
+    source: str = "<text>",
+    on_error=None,
+  ) -> dict[str, "LogTab.Entry"]:
+    until = datetime.fromisoformat(at) if at is not None else None
+    results: dict[str, LogTab.Entry] = {}
+    for ts_dt, (ts, operation, key, value) in LogTab._iter_records(
+      lines, source=source, on_error=on_error
+    ):
       if until is not None and ts_dt > until:
         break
       match operation:
