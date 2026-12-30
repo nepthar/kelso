@@ -41,11 +41,7 @@ def purge(ctx: KelsoCtx) -> list[AppID]:
   purged = []
   for app in held_apps(ctx):
     with ctx.locked(f"purge {app}", app):
-      try:
-        running = ctx.run_state(app).running_count
-      except ValueError:
-        running = 0
-      if running:
+      if ctx.run_state(app).running_count:
         stop(app, ctx)
       rm(removal_plan(app, ctx, mode=PURGE), ctx)
     purged.append(app)

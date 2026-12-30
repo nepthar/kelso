@@ -145,7 +145,7 @@ def _start_containers(result: LoadResult, ctx: KelsoCtx, refresh_files: bool) ->
     kproxy.image_tag(run_data.restricted.source)
   ):
     logger.info(
-      "Building kproxy for restricted network access. "
+      f"Building kproxy for {app} ({run_data.network_mode}). "
       "This happens once per kelso version and takes about a minute."
     )
 
@@ -282,7 +282,7 @@ def reload_app(
       refuse_dev_load(bundle, ctx)
     candidate_images = reload_images(app, bundle, ctx)
     with ctx.kelso_lock(by):
-      running = bool(ctx.run_state(app, check=True).running_count)
+      running = bool(ctx.run_state(app).running_count)
       if running:
         stop(app, ctx)
       result = load(app, bundle, ctx, dev=dev, resolved_images=candidate_images)

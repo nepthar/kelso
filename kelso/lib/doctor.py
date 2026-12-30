@@ -132,10 +132,28 @@ def check_tools() -> tuple[list[Finding], dict]:
   try:
     info = docker_info()
   except DockerError as e:
-    return [*findings, Finding("the docker daemon", _docker_unreachable(e.stderr))], {}
+    findings.append(Finding("the docker daemon", _docker_unreachable(e.stderr)))
+    info = {}
   except OSError:
     return [*findings, Finding("the docker daemon", "docker is not installed.")], {}
+  else:
+    findings.extend(_engine_problems(info))
 
+  for plugin in ("compose", "buildx"):
+    try:
+      docker_output([plugin, "version"])
+    except DockerError:
+      findings.append(
+        Finding(
+          f"docker {plugin}",
+          f"`{DOCKER} {plugin} version` failed. Install the docker {plugin} plugin.",
+        )
+      )
+  return findings, info
+
+
+def _engine_problems(info: dict) -> list[Finding]:
+  findings = []
   version = info.get("ServerVersion") or ""
   major = version.partition(".")[0]
   if not major.isdecimal():
@@ -162,18 +180,7 @@ def check_tools() -> tuple[list[Finding], dict]:
         "docker group.",
       )
     )
-
-  for plugin in ("compose", "buildx"):
-    try:
-      docker_output([plugin, "version"])
-    except DockerError:
-      findings.append(
-        Finding(
-          f"docker {plugin}",
-          f"`{DOCKER} {plugin} version` failed. Install the docker {plugin} plugin.",
-        )
-      )
-  return findings, info
+  return findings
 
 
 def _docker_unreachable(stderr: str) -> str:

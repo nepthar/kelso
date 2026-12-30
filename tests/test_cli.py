@@ -1294,9 +1294,13 @@ def test_init_requires_docker_plugins(kelso_env, fresh, monkeypatch, plugin):
     if cmd == [plugin, "version"]:
       raise DockerError(cmd, 1, "missing plugin")
 
+  _docker_info(monkeypatch, DockerError(["info"], 1, "daemon unavailable"))
+  monkeypatch.setattr(shutil, "which", lambda name: None)
   monkeypatch.setattr(kelso.lib.doctor, "docker_output", probe)
   result = run_at(kelso_env, fresh, "system", "init", "--yes")
   assert result.returncode == 1
+  assert "daemon unavailable" in result.stderr
+  assert "Install uv" in result.stderr
   assert f"Install the docker {plugin} plugin" in result.stderr
   assert not fresh.exists()
 

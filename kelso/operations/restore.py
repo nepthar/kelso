@@ -229,7 +229,7 @@ class RestoreResult:
 
 
 def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
-  running_count = ctx.run_state(app, check=True).running_count
+  running_count = ctx.run_state(app).running_count
   if running_count:
     raise ValueError(
       f"App {app} has {running_count} running Kelso-labeled container(s); "
@@ -339,7 +339,7 @@ def restore_preview(
   found = backups(restic, app) if available is None else available
   backup = find_backup_in(app, backup_id, found)
   is_latest_pre = latest_pre_restores(found).get(app) == backup.id
-  running_count = ctx.run_state(app, check=True).running_count
+  running_count = ctx.run_state(app).running_count
   data_volumes = backup.volumes(DATA)
   bulk_volumes = backup.volumes(BULK)
   kept_data = tuple(sorted(set(volume_dirs(ctx, app, DATA)) - set(data_volumes)))
