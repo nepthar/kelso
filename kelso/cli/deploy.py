@@ -137,7 +137,8 @@ def _check_settings(host: str, app: str, *, updating: bool) -> None:
     return
 
   if updating:
-    run_remote(host, f"kelso diff {app}")
+    # A failed preview must still leave the operator with the config commands.
+    subprocess.run(remote(host, f"kelso diff {app}"))
   action, past = ("update", "updated") if updating else ("start", "started")
   lines = [f"{app} was copied to {host} but not {past}. Required settings are missing:"]
   for name in missing:

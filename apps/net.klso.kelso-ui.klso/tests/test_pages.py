@@ -1315,9 +1315,10 @@ def test_manifest_preview_uses_the_selected_source(client, fake):
   ]:
     text = client.get(path).text
     assert "View changes" in text
+    assert re.search(r'data-preview="1"[^>]*data-verb=""', text)
     assert re.search(r'data-preview="1"[^>]*data-verb="load"', text)
     assert any(
-      b["verb"] == "diff" and b["args"]["app"] == target for b in _job_buttons(text)
+      not b["verb"] and b["args"].get("app") == target for b in _job_buttons(text)
     )
     response = client.get(f"/apps/{target}/diff.json")
     assert response.json() == MANIFEST_DIFF

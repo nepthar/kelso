@@ -1272,6 +1272,8 @@ def test_manifest_diff_matches_cli_and_respects_repo(kelso_env, client):
   assert view["changes"][0]["after"] == "42.0"
   assert client.get(f"/apps/{APP}/diff").json() == view
   assert client.get(f"/apps/{APP}@local/diff").json() == view
+  assert client.get("/apps/basic-features/diff").json() == view
+  assert client.get("/apps/basic-features@local/diff").json() == view
   assert client.get(f"/apps/{APP}@missing/diff").status_code == 400
   extra = kelso_env.root / "other"
   bundle = extra / f"{APP}.klso"

@@ -200,7 +200,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def get_app_diff(app_id: str, ctx: Ctx) -> dict:
     try:
       name, qualified, repo = app_id.partition("@")
-      app = AppID(name)
+      app = ctx.resolve_app_id(name, prefer_loaded=True)
       loaded = ctx.require_loaded_spec(app)
       if qualified:
         entry = ctx.inventory.bundle(app, validate_identifier(repo))

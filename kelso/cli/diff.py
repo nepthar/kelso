@@ -24,7 +24,10 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   elif view["changes"]:
     print_changes(view)
   else:
-    print(f"No manifest changes for {app}.")
+    print(
+      f"No manifest properties changed for {app}. "
+      "Comments, formatting and table order are ignored."
+    )
 
 
 def _value(value: object) -> str:

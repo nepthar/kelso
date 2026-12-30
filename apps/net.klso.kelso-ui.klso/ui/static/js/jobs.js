@@ -184,7 +184,7 @@ if (dialog) {
   }
 
   async function preview(s) {
-    const readOnly = s.verb === "diff";
+    const readOnly = !s.verb;
     if (readOnly) settle();
     go.disabled = true;
     diffEl.hidden = false;
@@ -196,13 +196,13 @@ if (dialog) {
       if (!response.ok) throw new Error(result.error || response.statusText);
       const lines = result.changes.map(changeLine);
       if (lines.length && !readOnly) lines.unshift("Manifest changes");
-      diffEl.textContent = lines.join("\n") || "No manifest changes.";
+      diffEl.textContent = lines.join("\n") || "No manifest properties changed. Comments, formatting and table order are ignored.";
       diffEl.hidden = !readOnly && !lines.length;
-      go.disabled = readOnly;
     } catch (error) {
       if (spec !== s || !dialog.open) return;
       diffEl.textContent = "Could not compare manifests. " + error.message;
     }
+    go.disabled = readOnly;
   }
 
   function show(s) {

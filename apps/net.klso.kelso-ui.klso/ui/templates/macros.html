@@ -151,7 +151,7 @@
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
-  {%- if preview or verb in ('update', 'diff') %} data-preview="1"{% endif %}
+  {%- if preview %} data-preview="1"{% endif %}
   {%- if action %} data-action="{{ action }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"{% if warn %} data-warn="{{ warn }}"{% endif %}
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
@@ -205,7 +205,7 @@
 {%- endmacro %}
 
 {% macro view_changes(target) -%}
-{{- job_button('View changes', 'diff', title='Manifest changes for ' ~ target, args={'app': target}) -}}
+{{- job_button('View changes', preview=true, title='Manifest changes for ' ~ target, args={'app': target}) -}}
 {%- endmacro %}
 
 {#- Load or Reload a bundle from its repo, or nothing when its manifest could

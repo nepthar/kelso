@@ -385,7 +385,7 @@ def test_manifest_review_before_load_reload_and_update(kelso_env):
     assert '~ app.version = "1.0" → "2.0"' in result.stdout
     assert "Apply these manifest changes" in result.stdout + result.stderr
   assert kelso_env.run("update", APP, "--no-backup", "--human-yes").returncode == 0
-  assert "No manifest changes" in kelso_env.run("diff", APP).stdout
+  assert "No manifest properties changed" in kelso_env.run("diff", APP).stdout
   result = kelso_env.run("reload", APP, tty=True)
   assert result.returncode == 0, result.stderr
   assert "manifest changes" not in result.stdout + result.stderr
