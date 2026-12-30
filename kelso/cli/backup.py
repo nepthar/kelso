@@ -7,9 +7,9 @@ from kelso.lib import backup as backups_lib
 from kelso.lib.backup import (
   MANUAL,
   Backup,
-  find_backup,
+  find_backup_in,
   latest_pre_restores,
-  resolve_backup_app,
+  resolve_app_backups,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import fmt_size
@@ -162,8 +162,10 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not restic.exists():
     print("No backups yet. Take one with `kelso backup run`.")
     return
-  app = resolve_backup_app(args.app, ctx, restic) if args.app else None
-  found = backups_lib.backups(restic, app)
+  if args.app:
+    app, found = resolve_app_backups(args.app, ctx, restic)
+  else:
+    app, found = None, backups_lib.backups(restic)
   if not found:
     print(f"No backups of {app}." if app else "No backups yet.")
     return
@@ -172,8 +174,8 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 def run_delete(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   restic = backups_lib.repository(ctx)
-  app = resolve_backup_app(args.app, ctx, restic)
-  found = find_backup(app, args.backup, restic)
+  app, available = resolve_app_backups(args.app, ctx, restic)
+  found = find_backup_in(app, args.backup, available)
   with cli_action(ctx, "delete-backup", app=app):
     backups_lib.delete(restic, found)
   print(f"Deleted backup {found.id} of {found.app}")

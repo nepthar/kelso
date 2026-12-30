@@ -15,6 +15,7 @@ def backup_app(
   reason: str,
   run: str | None = None,
   extra_bulk: Set[str] = frozenset(),
+  include_bundle: bool = True,
 ) -> str | None:
   by = f"back up {app}"
   with ctx.app_lock(app, by):
@@ -33,13 +34,16 @@ def backup_app(
       "reason": reason,
       "run": run,
     }
+    sources = backup.app_sources(ctx, app, include_bundle=include_bundle)
     bulk = backup.bulk_sources(ctx, app, extra=extra_bulk)
     bulk_names = [guest.rsplit("/", 1)[-1] for guest in bulk.values()]
     backup.refuse_without_space(
       restic,
-      {**backup.app_sources(ctx, app), **bulk},
+      {**sources, **bulk},
       by,
-      estimated_bytes=backup.recorded_app_bytes(ctx, app, bulk_names),
+      estimated_bytes=backup.recorded_app_bytes(
+        ctx, app, bulk_names, include_bundle=include_bundle
+      ),
     )
     running = False
     if ctx.is_loaded(app):
@@ -49,7 +53,7 @@ def backup_app(
           stop(app, ctx)
     try:
       restic.backup(
-        backup.app_sources(ctx, app),
+        backup.app_sources(ctx, app, include_bundle=include_bundle),
         {**tags, "part": backup.DATA},
         what=f"back up {app}",
       )

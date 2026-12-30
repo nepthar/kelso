@@ -218,8 +218,8 @@ def _known_app_id(raw: str, ctx: KelsoCtx) -> AppID | None:
 def restore_app(ctx: KelsoCtx, job: Job) -> None:
   with job.action(ctx, _known_app_id(job.args["app"], ctx)):
     restic = backups.repository(ctx)
-    app = backups.resolve_backup_app(job.args["app"], ctx, restic)
-    plan = restore_plan(app, job.args["backup"], ctx, restic)
+    app, available = backups.resolve_app_backups(job.args["app"], ctx, restic)
+    plan = restore_plan(app, job.args["backup"], ctx, restic, available=available)
     result = restore(plan, ctx, restic, backup_first=not job.flag("no_backup"))
     logger.info("%s", result.summary())
 
@@ -228,9 +228,9 @@ def restore_app(ctx: KelsoCtx, job: Job) -> None:
 def delete_backup(ctx: KelsoCtx, job: Job) -> None:
   with job.action(ctx, _known_app_id(job.args["app"], ctx)):
     restic = backups.repository(ctx)
-    app = backups.resolve_backup_app(job.args["app"], ctx, restic)
+    app, available = backups.resolve_app_backups(job.args["app"], ctx, restic)
     backup_id = job.args["backup"]
-    backups.delete(restic, backups.find_backup(app, backup_id, restic))
+    backups.delete(restic, backups.find_backup_in(app, backup_id, available))
     logger.info("Deleted backup %s of %s", backup_id, app)
 
 

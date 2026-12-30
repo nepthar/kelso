@@ -365,8 +365,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def get_restore_preview(app_id: str, backup_id: str, ctx: Ctx) -> dict:
     try:
       restic = backup_lib.repository(ctx)
-      resolved = backup_lib.resolve_backup_app(app_id, ctx, restic)
-      return restore_preview(resolved, backup_id, ctx, restic).to_dict()
+      resolved, available = backup_lib.resolve_app_backups(app_id, ctx, restic)
+      return restore_preview(
+        resolved, backup_id, ctx, restic, available=available
+      ).to_dict()
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
 

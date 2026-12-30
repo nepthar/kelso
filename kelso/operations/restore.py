@@ -52,6 +52,7 @@ class SafetyBackupPlan:
   status: SafetyStatus
   note: str
   extra_bulk: frozenset[str] = frozenset()
+  include_bundle: bool = True
 
 
 def _volume_line(replaced: tuple[str, ...], kept: tuple[str, ...]) -> str:
@@ -75,6 +76,7 @@ class RestorePreview:
   manifest_diff_note: str | None
   mutable_images: tuple[str, ...] = ()
   backup_errors: tuple[str, ...] = ()
+  preview_warnings: tuple[str, ...] = ()
 
   @property
   def blockers(self) -> tuple[str, ...]:
@@ -146,7 +148,7 @@ class RestorePreview:
         )
     elif self.manifest_diff_note:
       lines.append(f"  Manifest changes  {self.manifest_diff_note}")
-    for err in self.backup_errors:
+    for err in (*self.backup_errors, *self.preview_warnings):
       if err != self.manifest_diff_note:
         lines.append(f"  Warning           {err}")
     return "\n".join(lines)
@@ -181,6 +183,7 @@ class RestoreResult:
   safety_backup_id: str | None
   loaded: bool
   mutable_images: tuple[str, ...] = ()
+  safety_backup_unloaded: bool = False
 
   def summary(self) -> str:
     version = f" (v{self.backup.version})" if self.backup.version else ""
@@ -188,7 +191,12 @@ class RestoreResult:
       f"Restored {self.app_id} from backup {self.backup.id}{version} ({self.backup.time})."
     ]
     if self.safety_backup_id:
-      lines.append(f"Safety backup: {self.safety_backup_id}")
+      extra = (
+        " (data and config only; current manifest was unreadable)"
+        if self.safety_backup_unloaded
+        else ""
+      )
+      lines.append(f"Safety backup: {self.safety_backup_id}{extra}")
     if self.loaded:
       lines.append(f"App is stopped. Start it with `kelso start {self.app_id}`.")
     else:
@@ -205,14 +213,20 @@ class RestoreResult:
         f"different image build than when this backup was taken."
       )
     if self.safety_backup_id:
-      lines.append(
-        f"To undo this restore: `kelso restore {self.app_id} {self.safety_backup_id}`"
-      )
+      if self.safety_backup_unloaded:
+        lines.append(
+          f"To undo this restore (data and config only; leaves {self.app_id} "
+          f"unloaded): `kelso restore {self.app_id} {self.safety_backup_id}`"
+        )
+      else:
+        lines.append(
+          f"To undo this restore: `kelso restore {self.app_id} {self.safety_backup_id}`"
+        )
     return "\n".join(lines)
 
 
 def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
-  running_count = ctx.run_state(app).running_count
+  running_count = ctx.run_state(app, check=True).running_count
   if running_count:
     raise ValueError(
       f"App {app} has {running_count} running Kelso-labeled container(s); "
@@ -272,13 +286,30 @@ def _safety_backup_plan(
       f"copy existing data elsewhere or run `kelso restore {app} {backup_id} "
       f"--no-backup` to overwrite it.",
     )
+  include_bundle = True
+  bundle_dir = ctx.loaded_paths(app).bundle_path_in_run
+  if bundle_dir.is_dir():
+    try:
+      if ctx.loaded_spec(app) is None:
+        include_bundle = False
+    except ValueError:
+      include_bundle = False
   store = ctx.existing_app_store(app)
   selected_bulk = store.backed_up_bulk() if store is not None else frozenset()
   added_bulk = sorted(overwritten_bulk - selected_bulk)
-  note = "taken before restore"
+  details: list[str] = []
+  if not include_bundle:
+    details.append(
+      "data and config only; current manifest is unreadable, so undo leaves the app unloaded"
+    )
   if added_bulk:
-    note += f" (also includes bulk: {', '.join(added_bulk)})"
-  return SafetyBackupPlan("taken", note, overwritten_bulk)
+    details.append(f"also includes bulk: {', '.join(added_bulk)}")
+  note = "taken before restore"
+  if details:
+    note += f" ({'; '.join(details)})"
+  return SafetyBackupPlan(
+    "taken", note, overwritten_bulk, include_bundle=include_bundle
+  )
 
 
 def restore_plan(
@@ -313,7 +344,7 @@ def restore_preview(
   found = backups(restic, app) if available is None else available
   backup = find_backup_in(app, backup_id, found)
   is_latest_pre = latest_pre_restores(found).get(app) == backup.id
-  running_count = ctx.run_state(app).running_count
+  running_count = ctx.run_state(app, check=True).running_count
   data_volumes = backup.volumes(DATA)
   bulk_volumes = backup.volumes(BULK)
   kept_data = tuple(sorted(set(volume_dirs(ctx, app, DATA)) - set(data_volumes)))
@@ -340,23 +371,29 @@ def restore_preview(
 
   backup_spec: AppSpec | None = None
   backup_errors: list[str] = []
+  preview_warnings: list[str] = []
   if not backup.has_config:
     backup_errors.append(
       f"Backup {backup.id} holds no config.logtab and cannot be restored."
     )
   if backup.has_bundle and DATA in backup.snapshots:
     manifest_path = f"{APP_ROOT}/{app}/app_bundle/manifest.toml"
+    raw: str | None = None
     try:
       raw = restic.dump(
         backup.snapshots[DATA], manifest_path, what=f"read {app}'s saved manifest"
       )
-      backup_spec = AppSpec.from_bytes(
-        raw.encode(), app, Path(f"backup:{backup.id}/app_bundle/manifest.toml")
+    except ResticError as e:
+      preview_warnings.append(
+        f"Could not preview saved manifest in backup {backup.id}: {e}"
       )
-    except (ResticError, ValueError) as e:
-      backup_errors.append(
-        f"Saved manifest in backup {backup.id} could not be read: {e}"
-      )
+    if raw is not None:
+      try:
+        backup_spec = AppSpec.from_bytes(
+          raw.encode(), app, Path(f"backup:{backup.id}/app_bundle/manifest.toml")
+        )
+      except ValueError as e:
+        backup_errors.append(f"Saved manifest in backup {backup.id} is invalid: {e}")
 
   target_version = (
     backup_spec.version if backup_spec is not None else (backup.version or None)
@@ -369,7 +406,11 @@ def restore_preview(
     manifest_diff_note = "Backup was taken while unloaded (no saved manifest)."
   elif backup_spec is None:
     manifest_diff_note = (
-      backup_errors[-1] if backup_errors else "Saved manifest is unavailable."
+      backup_errors[-1]
+      if backup_errors
+      else preview_warnings[-1]
+      if preview_warnings
+      else "Saved manifest is unavailable."
     )
   elif current_broken:
     manifest_diff_note = (
@@ -395,6 +436,7 @@ def restore_preview(
     manifest_diff_note=manifest_diff_note,
     mutable_images=mutable_images,
     backup_errors=tuple(backup_errors),
+    preview_warnings=tuple(preview_warnings),
   )
 
 
@@ -485,11 +527,18 @@ def _restore_from(
     raise ValueError(f"Cannot restore {app}; nothing was changed. {safety.note}")
 
   pre: str | None = None
+  safety_unloaded = False
   if safety.status == "taken":
     try:
       pre = backup_app(
-        app, ctx, restic, reason=PRE_RESTORE, extra_bulk=safety.extra_bulk
+        app,
+        ctx,
+        restic,
+        reason=PRE_RESTORE,
+        extra_bulk=safety.extra_bulk,
+        include_bundle=safety.include_bundle,
       )
+      safety_unloaded = bool(pre) and not safety.include_bundle
     except Exception as e:
       raise ValueError(
         f"Backing up {app} before restoring failed; nothing was changed. "
@@ -531,6 +580,7 @@ def _restore_from(
         backup=plan.backup,
         safety_backup_id=pre,
         loaded=False,
+        safety_backup_unloaded=safety_unloaded,
       )
 
     plan.run_path.mkdir(parents=True, mode=0o700)
@@ -553,4 +603,5 @@ def _restore_from(
       safety_backup_id=pre,
       loaded=True,
       mutable_images=_mutable_images(spec),
+      safety_backup_unloaded=safety_unloaded,
     )

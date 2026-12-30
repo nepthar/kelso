@@ -10,7 +10,7 @@ from kelso.cli.backup import backup_table
 from kelso.cli.confirm import Refused, confirm
 from kelso.lib import backup as backups_lib
 from kelso.lib.apps import AppID
-from kelso.lib.backup import Backup, resolve_backup_app
+from kelso.lib.backup import Backup, resolve_app_backups
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import Restic, ResticError
@@ -138,8 +138,7 @@ def _pick_and_restore(raw_app: str, args: argparse.Namespace, ctx: KelsoCtx) -> 
   restic = backups_lib.repository(ctx)
   if not restic.exists():
     raise ValueError("No backups yet. Take one with `kelso backup run`.")
-  app = resolve_backup_app(raw_app, ctx, restic)
-  available = backups_lib.backups(restic, app)
+  app, available = resolve_app_backups(raw_app, ctx, restic)
   if not available:
     raise ValueError(f"No backups of {app}.")
 
@@ -177,8 +176,7 @@ def _restore_app(
   raw_app: str, backup_id: str, args: argparse.Namespace, ctx: KelsoCtx
 ) -> None:
   restic = backups_lib.repository(ctx)
-  app = resolve_backup_app(raw_app, ctx, restic)
-  available = backups_lib.backups(restic, app)
+  app, available = resolve_app_backups(raw_app, ctx, restic)
   _execute_restore(app, backup_id, args, ctx, restic, available)
 
 

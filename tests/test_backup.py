@@ -941,6 +941,11 @@ def test_restore_refuses_if_app_starts_after_plan(kelso_env, backup_first):
 
 
 def test_restore_does_not_ignore_container_state_errors(kelso_env, monkeypatch):
+  import subprocess
+
+  import kelso.lib.docker as docker_lib
+  from kelso.operations.restore import restore_preview
+
   app_id = AppID("ports-demo")
   assert kelso_env.run("load", app_id).returncode == 0
   backup_id = _back_up(kelso_env, app_id)
@@ -948,13 +953,27 @@ def test_restore_does_not_ignore_container_state_errors(kelso_env, monkeypatch):
   restic = backup_lib.repository(ctx)
   plan = restore_plan(app_id, backup_id, ctx, restic)
 
-  def broken_state(_app):
-    raise ValueError("docker ps failed")
+  real_run = docker_lib.subprocess.run
 
-  monkeypatch.setattr(ctx, "run_state", broken_state)
-  with pytest.raises(ValueError, match="docker ps failed"):
+  def failing_ps(argv, *args, **kwargs):
+    if argv[:2] == ["docker", "ps"]:
+      return subprocess.CompletedProcess(
+        argv, 1, "", "Cannot connect to the Docker daemon"
+      )
+    return real_run(argv, *args, **kwargs)
+
+  monkeypatch.setattr(docker_lib.subprocess, "run", failing_ps)
+  with pytest.raises(
+    docker_lib.DockerError, match="Cannot connect to the Docker daemon"
+  ):
     restore_plan(app_id, backup_id, ctx, restic)
-  with pytest.raises(ValueError, match="docker ps failed"):
+  with pytest.raises(
+    docker_lib.DockerError, match="Cannot connect to the Docker daemon"
+  ):
+    restore_preview(app_id, backup_id, ctx, restic)
+  with pytest.raises(
+    docker_lib.DockerError, match="Cannot connect to the Docker daemon"
+  ):
     restore(plan, ctx, restic)
 
 
@@ -1079,14 +1098,31 @@ volumes = { db = "/db", attachments = "/attachments" }
 
 def test_restore_repairs_broken_current_manifest_and_handles_unloaded_backup(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
+  db = kelso_env.volumes_root / "data" / BASIC / "config" / "db.txt"
+  db.write_text("before-break")
   backup_loaded = _back_up(kelso_env, BASIC)
 
+  db.write_text("during-break")
   (kelso_env.run_root / BASIC / "app_bundle" / "manifest.toml").write_text("bad = [")
   repaired = kelso_env.run("restore", BASIC, backup_loaded, input="y\n", tty=True)
   assert repaired.returncode == 0, repaired.stderr
   assert "Current loaded manifest is unreadable" in repaired.stdout
+  assert "data and config only" in repaired.stdout
+  assert "leaves" in repaired.stdout and "unloaded" in repaired.stdout
   assert _ctx(kelso_env).loaded_spec(BASIC) is not None
+  assert db.read_text() == "before-break"
 
+  # Execute the advertised undo command: it must succeed and recover the previous data.
+  match = re.search(rf"kelso restore {re.escape(BASIC)} (\S+)", repaired.stdout)
+  assert match is not None
+  undo_id = match.group(1).rstrip("`")
+  undone = kelso_env.run("restore", BASIC, undo_id, "-y")
+  assert undone.returncode == 0, undone.stderr
+  assert db.read_text() == "during-break"
+  assert not (kelso_env.run_root / BASIC).exists()
+  assert f"kelso load {BASIC}" in undone.stdout
+
+  assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("unload", BASIC, "-y").returncode == 0
   backup_unloaded = _back_up(kelso_env, BASIC)
   assert kelso_env.run("load", BASIC).returncode == 0
@@ -1152,18 +1188,72 @@ def test_restore_optional_preview_failure_does_not_block_recovery(
   kelso_env, monkeypatch
 ):
   from kelso.cli import restore as restore_cli
+  from kelso.lib.restic import Restic, ResticError
 
   assert kelso_env.run("load", BASIC).returncode == 0
   backup_id = _back_up(kelso_env, BASIC)
 
+  # A restic.dump failure during preview warns without blocking interactive restore.
+  with monkeypatch.context() as patch:
+    patch.setattr(
+      Restic,
+      "dump",
+      lambda *_, **__: (_ for _ in ()).throw(ResticError("transient dump error")),
+    )
+    restored = kelso_env.run("restore", BASIC, backup_id, input="y\n", tty=True)
+  assert restored.returncode == 0, restored.stderr
+  assert "Could not preview saved manifest" in restored.stdout
+  assert f"Restored {BASIC} from backup {backup_id}" in restored.stdout
+
+  # An unexpected preview error also falls back without blocking recovery.
   def broken_preview(*_, **__):
     raise RuntimeError("preview exploded")
 
   monkeypatch.setattr(restore_cli, "restore_preview", broken_preview)
-  restored = kelso_env.run("restore", BASIC, backup_id, input="y\n", tty=True)
-  assert restored.returncode == 0, restored.stderr
-  assert "Could not build restore preview" in restored.stderr
-  assert f"Restored {BASIC} from backup {backup_id}" in restored.stdout
+  restored2 = kelso_env.run("restore", BASIC, backup_id, input="y\n", tty=True)
+  assert restored2.returncode == 0, restored2.stderr
+  assert "Could not build restore preview" in restored2.stderr
+  assert f"Restored {BASIC} from backup {backup_id}" in restored2.stdout
+
+
+def test_backup_delete_and_restore_prefer_exact_id_and_refuse_ambiguous_short_names(
+  kelso_env,
+):
+  simple = (
+    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n'
+    '[run.main]\nimage = "alpine:latest"\n'
+  )
+  _write_bundle(kelso_env, "basic-features", simple)
+  assert kelso_env.run("load", BASIC).returncode == 0
+  assert kelso_env.run("load", "basic-features").returncode == 0
+  taken = kelso_env.run("backup", "run")
+  assert taken.returncode == 0, taken.stderr
+  run_id = taken.stdout.split("Backup ")[1].split()[0]
+
+  # Unload and remove `basic-features` from the repo so only `net.klso.basic-features`
+  # stays loaded; deleting `basic-features` must still target the exact ID.
+  assert kelso_env.run("unload", "basic-features", "-y").returncode == 0
+  shutil.rmtree(kelso_env.local_repo / "basic-features.klso")
+  deleted = kelso_env.run("backup", "delete", "basic-features", run_id)
+  assert deleted.returncode == 0, deleted.stderr
+  assert _backups(kelso_env, "basic-features") == []
+  assert [b.id for b in _backups(kelso_env, BASIC)] == [run_id]
+
+  # Two apps sharing a stem (one unloaded, one loaded) must refuse ambiguous short names.
+  _write_bundle(kelso_env, "io.a.dup", simple)
+  _write_bundle(kelso_env, "io.b.dup", simple)
+  assert kelso_env.run("load", "io.a.dup").returncode == 0
+  assert kelso_env.run("load", "io.b.dup").returncode == 0
+  dup_run = kelso_env.run("backup", "run", "io.a.dup", "io.b.dup")
+  assert dup_run.returncode == 0, dup_run.stderr
+  dup_id = dup_run.stdout.split("Backup ")[1].split()[0]
+  assert kelso_env.run("unload", "io.a.dup", "-y").returncode == 0
+  shutil.rmtree(kelso_env.local_repo / "io.a.dup.klso")
+
+  ambiguous = kelso_env.run("backup", "delete", "dup", dup_id)
+  assert ambiguous.returncode == 1
+  assert "Multiple apps matching" in ambiguous.stderr
+  assert "io.a.dup" in ambiguous.stderr and "io.b.dup" in ambiguous.stderr
 
 
 def test_restore_picker_lists_and_selects_by_short_name(kelso_env):

@@ -6,7 +6,6 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any
 
-from kelso.lib.app_inventory import match_app_id
 from kelso.lib.apps import AppID
 from kelso.lib.config import BackupKeep
 from kelso.lib.cronexpr import CronSchedule
@@ -194,7 +193,11 @@ def free_bytes(path: Path) -> int:
 
 
 def recorded_app_bytes(
-  ctx: KelsoCtx, app: AppID, bulk_names: Iterable[str]
+  ctx: KelsoCtx,
+  app: AppID,
+  bulk_names: Iterable[str],
+  *,
+  include_bundle: bool = True,
 ) -> int | None:
   expected = [
     *((DATA, name) for name in volume_dirs(ctx, app, DATA)),
@@ -208,7 +211,7 @@ def recorded_app_bytes(
       return None
     total += int(float(entry.value))
   bundle = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle.is_dir():
+  if include_bundle and bundle.is_dir():
     total += path_size(bundle)
   config = ctx.config.app_config_path(app)
   if config.is_file():
@@ -318,11 +321,13 @@ def _volume_sources(
   }
 
 
-def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
+def app_sources(
+  ctx: KelsoCtx, app: AppID, *, include_bundle: bool = True
+) -> dict[Path, str]:
   base = f"{APP_ROOT}/{app}"
   sources = _volume_sources(ctx, app, DATA)
   bundle = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle.is_dir():
+  if include_bundle and bundle.is_dir():
     sources[bundle] = f"{base}/app_bundle"
   config = ctx.config.app_config_path(app)
   if config.is_file():
@@ -502,27 +507,50 @@ def find_backup(app: AppID, backup_id: str, restic: Restic) -> Backup:
   return find_backup_in(app, backup_id, backups(restic, app))
 
 
-def resolve_backup_app(raw: str, ctx: KelsoCtx, restic: Restic | None = None) -> AppID:
+def _known_app_ids(ctx: KelsoCtx) -> set[AppID]:
   inv = ctx.inventory
-  known = inv.loaded | set(inv.origins) | {e.app_id for e in inv.catalog}
-  for ids in (inv.loaded, known):
-    if match_app_id(raw, ids):
-      return inv.app_id(raw, prefer_loaded=True)
-  backed = (
-    {b.app for b in backups(restic) if b.app is not None}
-    if restic is not None and restic.exists()
-    else set()
-  )
-  found = match_app_id(raw, backed)
+  return set(inv.loaded) | set(inv.origins) | {e.app_id for e in inv.catalog}
+
+
+def _resolve_from_pool(raw: str, known: set[AppID], backed: set[AppID]) -> AppID:
+  if raw in backed:
+    return AppID(raw)
+  if raw in known:
+    return AppID(raw)
+  found = sorted(i for i in (backed | known) if i.stem == raw)
   if len(found) == 1:
     return found[0]
   if len(found) > 1:
     listed = ", ".join(str(i) for i in found)
     raise ValueError(
-      f'Multiple backed-up apps matching "{raw}" found: {listed}. '
-      "Name the one you mean in full."
+      f'Multiple apps matching "{raw}" found: {listed}. Name the one you mean in full.'
     )
   return AppID(raw)
+
+
+def resolve_backup_app(raw: str, ctx: KelsoCtx, restic: Restic | None = None) -> AppID:
+  known = _known_app_ids(ctx)
+  if raw in known:
+    return AppID(raw)
+  backed = (
+    {b.app for b in backups(restic) if b.app is not None}
+    if restic is not None and restic.exists()
+    else set()
+  )
+  return _resolve_from_pool(raw, known, backed)
+
+
+def resolve_app_backups(
+  raw: str, ctx: KelsoCtx, restic: Restic
+) -> tuple[AppID, list[Backup]]:
+  known = _known_app_ids(ctx)
+  if raw in known:
+    app = AppID(raw)
+    return app, backups(restic, app)
+  all_backups = backups(restic) if restic.exists() else []
+  backed = {b.app for b in all_backups if b.app is not None}
+  app = _resolve_from_pool(raw, known, backed)
+  return app, [b for b in all_backups if b.app == app]
 
 
 def delete(restic: Restic, backup: Backup) -> None:
