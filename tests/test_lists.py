@@ -121,7 +121,7 @@ def test_a_running_app_with_changed_config_needs_a_restart(two):
   assert two.run("start", "ports-demo").returncode == 0
   assert listed(_ctx(two), "needs_restart") == []
 
-  assert two.run("config", "ports-demo", "run_group=late_app").returncode == 0
+  assert two.run("config", "ports-demo", "subdomain=changed").returncode == 0
 
   assert _list(two, "needs_restart") == ["ports-demo"]
   assert _list(two, "attention") == ["ports-demo"]
@@ -245,29 +245,20 @@ def test_reload_refuses_an_app_that_is_not_loaded(two):
   assert "Reloaded" not in result.stdout
 
 
-def test_ps_leaves_services_out_and_says_so(two):
-  assert two.run("start", "routes-demo").returncode == 0
+@pytest.mark.parametrize("running", [False, True])
+def test_ps_shows_apps_and_services_by_default(two, running):
+  if running:
+    assert two.run("start", "routes-demo").returncode == 0
 
   ps = two.run("ps")
-
-  assert "ports-demo" in ps.stdout
-  assert "routes-demo" not in ps.stdout
-  assert "1 service not listed, all running. `kelso ps -a`" in ps.stderr
-
-
-def test_ps_calls_out_a_service_that_is_not_running(two):
-  ps = two.run("ps")
-
-  assert "Warning: 1 service not listed, and " in ps.stderr
-  assert "routes-demo is down" in ps.stderr
-
-
-def test_ps_a_lists_services_too(two):
-  everything = two.run("ps", "-a")
-
-  assert "routes-demo" in everything.stdout
-  assert "ports-demo" in everything.stdout
-  assert "not listed" not in everything.stderr
+  assert ps.returncode == 0, ps.stderr
+  assert ps.stderr == ""
+  assert ps.stdout == two.run("ps", "-a").stdout
+  header, _, *rows = ps.stdout.splitlines()
+  kind = header.split().index("KIND")
+  assert [row.split()[kind] for row in rows] == ["app", "service"]
+  assert "routes-demo" in rows[1]
+  assert ("running" if running else "down") in rows[1]
 
 
 def test_a_reload_takes_the_manifests_new_run_group(kelso_env):
@@ -275,7 +266,7 @@ def test_a_reload_takes_the_manifests_new_run_group(kelso_env):
   assert kelso_env.run("load", "grouped").returncode == 0
   assert _list(kelso_env, "network") == ["grouped"]
 
-  _bundle(kelso_env, "grouped", "late_app")
+  _bundle(kelso_env, "grouped", "app")
   assert kelso_env.run("reload", "grouped").returncode == 0
 
   assert _list(kelso_env, "network") == []
@@ -285,14 +276,14 @@ def test_a_reload_takes_the_manifests_new_run_group(kelso_env):
 def test_the_operators_run_group_outlasts_a_reload(kelso_env):
   _bundle(kelso_env, "grouped", "network")
   assert kelso_env.run("load", "grouped").returncode == 0
-  assert kelso_env.run("config", "grouped", "run_group=early_app").returncode == 0
+  assert kelso_env.run("config", "grouped", "run_group=service").returncode == 0
 
-  _bundle(kelso_env, "grouped", "late_app")
+  _bundle(kelso_env, "grouped", "app")
   assert kelso_env.run("reload", "grouped").returncode == 0
 
-  assert _list(kelso_env, "apps") == ["grouped"]
+  assert _list(kelso_env, "services") == ["grouped"]
   assert (
-    _ctx(kelso_env).app_store("grouped").stored_config("run_group").value == "early_app"
+    _ctx(kelso_env).app_store("grouped").stored_config("run_group").value == "service"
   )
 
 
@@ -472,12 +463,12 @@ def _partly_running(env, app, monkeypatch):
 def _config_while_stopped(env, app, monkeypatch):
   _ok(env.run("start", app))
   _ok(env.run("stop", app))
-  _ok(env.run("config", app, "run_group=late_app"))
+  _ok(env.run("config", app, "subdomain=changed"))
 
 
 def _new_source_and_config(env, app, monkeypatch):
   _ok(env.run("start", app))
-  _ok(env.run("config", app, "run_group=late_app"))
+  _ok(env.run("config", app, "subdomain=changed"))
   _app(env, "svc", version="2")
 
 

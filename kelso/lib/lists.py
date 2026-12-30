@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import DEGRADED, DOWN, FAILED, AppObservation
-from kelso.lib.options import APP_RUN_GROUPS, APPS, SERVICE_RUN_GROUPS, SERVICES
+from kelso.lib.options import APPS, DEFAULT_RUN_GROUP, SERVICE_RUN_GROUPS, SERVICES
 from kelso.lib.run_layout import AppRunData, load_run_data, run_group
 from kelso.lib.spec import AppSpec
 
@@ -75,17 +75,13 @@ def app_facts(
   )
 
 
-def _named(run_groups: tuple[str, ...]) -> str:
-  return f"run_group {', '.join(run_groups[:-1])} or {run_groups[-1]}"
-
-
 Filter = Callable[[AppFacts], bool]
 
 # kelso-ui's tabs are the first six.
 FILTERS: dict[str, tuple[str, Filter]] = {
   "all": ("every loaded app", lambda a: True),
-  APPS: (_named(APP_RUN_GROUPS), lambda a: not a.service),
-  SERVICES: (_named(SERVICE_RUN_GROUPS), lambda a: a.service),
+  APPS: (f"run_group {DEFAULT_RUN_GROUP}", lambda a: not a.service),
+  SERVICES: (f"run_group {' or '.join(SERVICE_RUN_GROUPS)}", lambda a: a.service),
   "running": ("something of it is running", lambda a: a.running),
   "stopped": (
     "stopped with `kelso stop`, or by a failed update: `kelso up` leaves it",

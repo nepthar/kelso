@@ -29,28 +29,15 @@ def _subdomain(value: str) -> None:
     raise ValueError("use letters, digits, _ and -, with no periods") from None
 
 
-_RUN_GROUP_TABLE: tuple[tuple[str, bool, str], ...] = (
-  ("always", True, "up with kelsod; up and down leave it alone"),
-  ("service", True, "what apps or networking depend on"),
-  ("network", True, "gateways, proxies, tunnels"),
-  ("early_app", False, "before the other apps"),
-  ("app", False, ""),
-  ("late_app", False, "after everything else"),
-)
 DEFAULT_RUN_GROUP = "app"
-# Up with kelsod and docker, and left alone by `kelso up` and `kelso down`.
-ALWAYS = "always"
-
-RUN_GROUPS = tuple(name for name, _, _ in _RUN_GROUP_TABLE)
+SERVICE_RUN_GROUPS = ("service", "network")
+RUN_GROUPS = (*SERVICE_RUN_GROUPS, DEFAULT_RUN_GROUP)
 RunGroup = Literal[*RUN_GROUPS]
-SERVICE_RUN_GROUPS = tuple(name for name, service, _ in _RUN_GROUP_TABLE if service)
-APP_RUN_GROUPS = tuple(name for name, service, _ in _RUN_GROUP_TABLE if not service)
 SERVICES, APPS = "services", "apps"
-RUN_GROUP_LABELS = tuple(
-  name
-  + (" (default)" if name == DEFAULT_RUN_GROUP else "")
-  + (f": {desc}" if desc else "")
-  for name, _, desc in _RUN_GROUP_TABLE
+RUN_GROUP_LABELS = (
+  "service: what apps or networking depend on",
+  "network: gateways, proxies, tunnels",
+  "app (default)",
 )
 
 

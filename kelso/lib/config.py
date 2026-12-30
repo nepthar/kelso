@@ -153,7 +153,6 @@ class KelsodEntry(BaseModel):
   # For a gateway container its socket cannot reach into (Docker Desktop).
   sign_in_port: int | None = Field(default=None, ge=1, le=65535)
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
-  # run_group always starts with kelsod regardless.
   up_at_boot: Literal["none", "services", "apps"] = "apps"
 
 

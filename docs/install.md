@@ -166,8 +166,7 @@ kelso system update
 ```
 This looks up the newest commit of the branch kelso follows. If it is not
 yours, it asks, installs it with `uv`, replaces `repos/staples` with the new kelso's own
-apps, and restarts kelsod with `sudo`. Apps keep running, except those in
-run_group `always`, which stop and start with kelsod. Loaded apps keep the
+apps, and restarts kelsod with `sudo`. Apps keep running. Loaded apps keep the
 version they were loaded at; `kelso update <app>` moves one to what its repo
 holds now.
 
@@ -192,8 +191,7 @@ uv tool uninstall kelso
 `kelso system uninstall` prints these with your kelso root in them, and
 removes nothing itself.
 
-- `kelso down` stops every app but kelso-ui (run_group `always`), which stops
-  with kelsod in the second command.
+- `kelso down` stops every app, including kelso-ui.
 - The fourth command deletes all of kelso's data, app volumes included; it
   needs `sudo` because containers write volume files as root. Skip it to keep
   the root, which stays a folder of ordinary compose projects.

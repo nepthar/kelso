@@ -17,11 +17,12 @@ fix.
 
 kelsod runs `kelso up`: it starts every loaded app that is not running, in
 run_group order. `[kelsod] up_at_boot` in `config.toml` can limit that to
-`services`, or to `none`. Three kinds of app are left as they are:
+`services`, or to `none`. With either setting, start the operator UI
+by hand with `kelso start kelso-ui` if needed. Both `kelso down` and
+`kelso down apps` stop the UI.
 
-- one stopped with `kelso stop`, until `kelso start <app>`;
-- one missing config, which `kelso start <app>` names;
-- one in run_group `always` (kelso-ui), which kelsod starts itself.
+`kelso up` skips apps stopped with `kelso stop` and apps missing config.
+Run `kelso start <app>` to start one or see which settings it needs.
 
 An app whose start failed is tried again at the next `kelso up` or reboot; one
 whose update failed is left until it is restored or started by name.

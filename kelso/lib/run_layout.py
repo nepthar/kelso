@@ -23,7 +23,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme
-from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP
+from kelso.lib.options import DEFAULT_RUN_GROUP
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -216,7 +216,6 @@ class AppRunData:
   route_specs: Mapping[str, AppRoute] = field(default_factory=dict)
   kelso_id: str = ""
   loaded_by: Mapping[str, str] = field(default_factory=dict)
-  run_group: str = DEFAULT_RUN_GROUP
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -596,14 +595,13 @@ def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
   return resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain").value
 
 
-def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:
+def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
   if spec is None:
     return DEFAULT_RUN_GROUP
-  return resolve_value(spec, store, "run_group").value or DEFAULT_RUN_GROUP
-
-
-def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
-  return resolved_run_group(spec, ctx.existing_app_store(app))
+  return (
+    resolve_value(spec, ctx.existing_app_store(app), "run_group").value
+    or DEFAULT_RUN_GROUP
+  )
 
 
 def _app_domain(
@@ -716,12 +714,9 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
         **HEALTHCHECK_TIMING,
       }
 
-    # At boot kelsod starts apps by run_group, so docker brings back only
-    # `always`, which has to be up before kelsod is.
     # The cap makes docker give up on a crash loop and leave the container
     # exited, which is how kelso sees the app as failed.
-    always = "unless-stopped" if data.run_group == ALWAYS else "on-failure:5"
-    service["restart"] = always if run_unit.restart == "yes" else "no"
+    service["restart"] = "on-failure:5" if run_unit.restart == "yes" else "no"
 
     # Rotate container logs; dockerd otherwise keeps every byte. Deliberately not a
     # managed key, so a manifest's own `logging` overrides it below.
@@ -874,7 +869,6 @@ def build_run_data(
     port_binds=port_binds,
     kelso_id=kelso_id,
     loaded_by=store.get_meta("loaded_by") or {},
-    run_group=resolved_run_group(spec, store),
   )
 
 

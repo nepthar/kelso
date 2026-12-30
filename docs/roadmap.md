@@ -109,9 +109,8 @@ Timing is open.
   Keep client-specific work in the bundle.
 - **Restricted networking.** Show what is allowed after operator changes.
   Count DNS questions refused by kproxy separately from connections.
-- **Operations.** Keep an intentional stop across reboots. Simplify startup
-  order by removing early and late app groups. Surface missed backups and
-  changes that need attention, with operator notifications to follow.
+- **Operations.** Surface missed backups and changes that need attention,
+  with operator notifications to follow.
 
 ## Future ideas
 
@@ -190,12 +189,6 @@ Parked post-0.6 reminders, not committed specs.
 
 ## Small fixes & docs
 
-- **kelsod's shutdown cleanup never runs.** uvicorn re-raises SIGTERM after
-  shutting down, with the default handler restored, so `systemctl stop kelsod`
-  kills it before the `finally` in `serve`: run_group `always` keeps running
-  and the admin socket is left behind. A SIGTERM handler that exits normally
-  fixes it, but then every kelsod restart, upgrades included, stops run_group
-  `always` (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** A form with more rows
   than the terminal runs off the bottom.
 - **Fix edit mode.**

@@ -35,8 +35,8 @@ Keep the workstation's local preview and the host's live data separate.
 kelso --version           # version and the git commit this install is from
 kelso root                # the kelso root; everything lives under it
 kelso status              # host, apps, routes, storage, last backup
-kelso ps                  # loaded apps and their state; services are left out
-kelso ps -a               # ...services too, and apps unloaded with data kept
+kelso ps                  # loaded apps and services, with their state
+kelso ps -a               # also unloaded apps with saved config or data
 kelso list attention      # just the app ids that match, for another command:
                           # failed, exited, updateable, needs_config,
                           # needs_restart or needs_reload. Each is a filter

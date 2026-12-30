@@ -7,9 +7,8 @@ from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import finished_one_shots
 from kelso.lib.options import (
-  ALWAYS,
-  APP_RUN_GROUPS,
   APPS,
+  DEFAULT_RUN_GROUP,
   RUN_GROUPS,
   SERVICE_RUN_GROUPS,
   SERVICES,
@@ -25,8 +24,6 @@ DEFAULT_WAIT = 60
 SETTLE = 10
 
 RunGroups = list[tuple[str, list[AppID]]]
-# run_group always is kelsod's.
-_SERVICES = tuple(group for group in SERVICE_RUN_GROUPS if group != ALWAYS)
 
 
 # `specs` holds the manifest of each app that is not loaded yet.
@@ -85,32 +82,7 @@ def _loaded(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> RunGroups:
 
 def up(ctx: KelsoCtx, which: str = APPS, *, wait: float = DEFAULT_WAIT) -> list[str]:
   check_which(which)
-  for _, members in _loaded(ctx, (ALWAYS,)):
-    for app in members:
-      if not ctx.run_state(app).running_count:
-        logger.info(
-          "%s is in run_group always, which `kelso up` leaves alone; start it "
-          "with `kelso start %s`",
-          app,
-          app,
-        )
-  return _up(ctx, _SERVICES + (APP_RUN_GROUPS if which == APPS else ()), wait)
-
-
-def down(ctx: KelsoCtx, which: str = SERVICES) -> list[str]:
-  check_which(which)
-  return _down(ctx, APP_RUN_GROUPS + (_SERVICES if which == SERVICES else ()))
-
-
-def start_always(ctx: KelsoCtx) -> list[str]:
-  return _up(ctx, (ALWAYS,), None)
-
-
-def stop_always(ctx: KelsoCtx) -> list[str]:
-  return _down(ctx, (ALWAYS,))
-
-
-def _up(ctx: KelsoCtx, run_groups: tuple[str, ...], wait: float | None) -> list[str]:
+  run_groups = RUN_GROUPS if which == APPS else SERVICE_RUN_GROUPS
   stopped: list[AppID] = []
   blocked: list[AppID] = []
 
@@ -156,7 +128,10 @@ def _up(ctx: KelsoCtx, run_groups: tuple[str, ...], wait: float | None) -> list[
   return problems
 
 
-def _down(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> list[str]:
+def down(ctx: KelsoCtx, which: str = SERVICES) -> list[str]:
+  check_which(which)
+  run_groups = RUN_GROUPS if which == SERVICES else (DEFAULT_RUN_GROUP,)
+
   def act(app: AppID) -> bool:
     with ctx.locked(f"down {app}", app):
       stop(app, ctx, action="down")
