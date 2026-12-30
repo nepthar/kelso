@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+import yaml
+
 import kelso
 from kelso.lib import kproxy
 from kelso.lib.app_config import ConfigSource, resolve_value, resolved_network_mode
@@ -28,7 +30,7 @@ from kelso.lib.run_layout import (
   AssignedPort,
   AssignedRoute,
   load_run_data,
-  write_compose,
+  make_compose_dict,
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
@@ -290,17 +292,16 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   _allocate_subnet(spec, ctx)
 
   run_data = load_run_data(spec, ctx)
-  if run_data.load_blockers:
+  blockers = [issue for issue in run_data.start_blockers if issue.load_blocking]
+  if blockers:
     raise ValueError(
-      "\n".join(
-        f"{i.problem}\n  {i.fix}" if i.fix else i.problem
-        for i in run_data.load_blockers
-      )
+      "\n".join(f"{i.problem}\n  {i.fix}" if i.fix else i.problem for i in blockers)
     )
 
   rebuild_volume_links(spec, run_data)
-  rebuild_kproxy_dir(spec, run_data)
-  write_compose(spec, run_data, ctx)
+  if run_data.restricted is None:
+    shutil.rmtree(run_data.run_path / kproxy.KPROXY_RUN_DIR, ignore_errors=True)
+  write_run_files(spec, run_data, ctx)
   if ctx.config.docker_in_vm:
     show_to_docker(ctx.config.run_root, _binds_in_run_dir(spec, run_data))
 
@@ -328,13 +329,9 @@ def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
     db.set_subnet(spec.app, db.next_free_subnet())
 
 
-def rebuild_kproxy_dir(spec: AppSpec, run_data: AppRunData) -> None:
-  if run_data.restricted is None:
-    shutil.rmtree(run_data.run_path / kproxy.KPROXY_RUN_DIR, ignore_errors=True)
-  write_kproxy_rules(run_data)
-
-
-def write_kproxy_rules(run_data: AppRunData) -> None:
+def write_run_files(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
+  with ctx.loaded_paths(spec.app).compose_path.open("w") as f:
+    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
   if run_data.restricted is None:
     return
   root = run_data.run_path / kproxy.KPROXY_RUN_DIR

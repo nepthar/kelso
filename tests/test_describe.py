@@ -48,13 +48,13 @@ def test_a_loaded_app(kelso_env):
   (route,) = d.routes
   assert route.host_port is not None and route.host_port > 0
   assert route.host_url == f"http://127.0.0.1:{route.host_port}"
-  assert route.providers == (("web", "https://probe.kelso.localhost"),)
+  assert route.providers == {"web": "https://probe.kelso.localhost"}
   assert route.url == "https://probe.kelso.localhost"
 
   dyn, fixed = d.ports
-  assert dyn.proto == "udp" and dyn.declared_host_port is None
+  assert dyn.port.proto == "udp" and dyn.port.needs_allocation
   assert dyn.host_port is not None and dyn.host_port > 0
-  assert fixed.host_port == fixed.declared_host_port == 41999
+  assert fixed.host_port == fixed.port.host_port == 41999
 
   state, files = d.volumes
   assert state.path == state.default_path
@@ -80,9 +80,8 @@ def test_a_bundle_that_is_not_loaded(kelso_env, tmp_path):
 
   (route,) = d.routes
   assert (route.host_port, route.host_url, route.url) == (None, None, None)
-  assert route.providers == ()
+  assert route.providers == {}
   assert [p.host_port for p in d.ports] == [None, None]
-  assert [p.declared_host_port for p in d.ports] == [None, 41999]
   state, files = d.volumes
   assert state.path is None
   assert state.default_path == str(

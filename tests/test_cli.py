@@ -1172,13 +1172,20 @@ def test_ps_reports_config_readiness_and_volume_count(kelso_env):
   assert row[1:4] == ["down", "ready", "3"]
 
 
-def test_unallocated_routes_are_not_reported_as_missing_config(kelso_env):
+@pytest.mark.parametrize("damage", ["missing", "wrong_port"])
+def test_start_repairs_route_allocations_without_reporting_missing_config(
+  kelso_env, damage
+):
   app_id = "ports-demo"
   assert kelso_env.run("start", app_id).returncode == 0
   assert kelso_env.run("stop", app_id).returncode == 0
 
-  # Route rows gone while the run dir survives -- the pre-start allocation state.
-  KelsoCtx(load_config_file(kelso_env.config)).kelso_db.clear_routes(app_id)
+  db = KelsoCtx(load_config_file(kelso_env.config)).kelso_db
+  if damage == "missing":
+    db.clear_routes(app_id)
+  else:
+    web = db.list_routes(app_id)["web"]
+    db.set_route(app_id, "web", {**web, "container_port": 1234})
   assert (kelso_env.run_root / app_id / "compose.yml").is_file()
 
   listed = kelso_env.run("ps")
@@ -1186,6 +1193,7 @@ def test_unallocated_routes_are_not_reported_as_missing_config(kelso_env):
   assert _ps_row(listed.stdout, app_id)[2] == "ready"
 
   assert kelso_env.run("start", app_id).returncode == 0
+  assert kelso_env.read_db()["routes"][app_id]["web"]["container_port"] == 8080
 
 
 def test_an_unmet_bind_is_reported_as_missing_config(kelso_env, host_path):

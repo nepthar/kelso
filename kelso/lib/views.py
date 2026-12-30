@@ -561,19 +561,19 @@ def _unit_state(container: KelsoRunUnitStatus | None) -> str | None:
 def _route_view(description: AppDescription) -> dict[str, Any]:
   routes = [
     {
-      "name": route.name,
-      "unit": route.unit,
-      "desc": route.desc,
-      "admin": route.admin,
-      "scheme": route.scheme,
-      "container_port": route.container_port,
-      "host_port": route.host_port,
-      "url": route.url,
-      "published_url": next(iter(description.provider_urls(route)), None),
-      "host_url": route.host_url,
-      "providers": [{"tag": tag, "url": url} for tag, url in route.providers],
+      "name": fact.route.route_name,
+      "unit": fact.route.run_unit_name,
+      "desc": fact.route.desc,
+      "admin": fact.route.admin,
+      "scheme": fact.route.scheme,
+      "container_port": fact.route.container_port,
+      "host_port": fact.host_port,
+      "url": fact.url,
+      "published_url": next(iter(description.provider_urls(fact)), None),
+      "host_url": fact.host_url,
+      "providers": [{"tag": tag, "url": url} for tag, url in fact.providers.items()],
     }
-    for route in description.routes
+    for fact in description.routes
   ]
   return {"routes": routes, "publication_error": description.publication_error}
 
@@ -581,14 +581,14 @@ def _route_view(description: AppDescription) -> dict[str, Any]:
 def _ports(description: AppDescription) -> list[dict[str, Any]]:
   return [
     {
-      "name": port.name,
-      "unit": port.unit,
-      "desc": port.desc,
-      "proto": port.proto,
-      "container_port": port.container_port,
-      "host_port": port.host_port,
+      "name": fact.port.name,
+      "unit": fact.port.run_unit_name,
+      "desc": fact.port.desc,
+      "proto": fact.port.proto,
+      "container_port": fact.port.container_port,
+      "host_port": fact.host_port,
     }
-    for port in description.ports
+    for fact in description.ports
   ]
 
 

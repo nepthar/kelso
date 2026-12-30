@@ -16,12 +16,7 @@ from kelso.lib.docker import (
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
-from kelso.lib.run_layout import (
-  ConfigIssue,
-  command_argv,
-  load_run_data,
-  write_compose,
-)
+from kelso.lib.run_layout import ConfigIssue, command_argv, load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
 from kelso.lib.util import now_ts
@@ -35,9 +30,10 @@ from kelso.operations.load import (
   reload_images,
   routes_behind_assignment,
   unlink_host_volumes,
-  write_kproxy_rules,
+  write_run_files,
 )
 from kelso.operations.routes import (
+  assigned_routes,
   preflight_app_routes,
   refuse_taken_subdomains,
   register_app_routes,
@@ -64,112 +60,116 @@ def start(
 ) -> LoadResult:
   by = f"start {app}"
   with ctx.app_lock(app, by):
-    paths = ctx.loaded_paths(app)
-    result: LoadResult | None = None
     if not ctx.is_loaded(app):
       if bundle is None:
         raise ValueError(no_bundle_message(app))
       result = load(app, bundle, ctx, dev=dev)
+      with ctx.kelso_lock(by):
+        return start_loaded(result, ctx)
 
     with ctx.kelso_lock(by):
-      if result is None:
-        spec = ctx.require_loaded_spec(app)
-        run_data = load_run_data(spec, ctx)
-        routes_changed = changes_since_start(
-          ctx.config.app_config_path(app)
-        ).routes or routes_behind_assignment(run_data, ctx)
-        if routes_changed:
-          take_down_routes(app, ctx)
-        if routes_changed or any(issue.self_healing for issue in run_data.issues):
-          run_data = materialize(spec, ctx)
-        result = LoadResult(spec, run_data)
+      spec = ctx.require_loaded_spec(app)
+      run_data = load_run_data(spec, ctx)
+      routes_changed = changes_since_start(
+        ctx.config.app_config_path(app)
+      ).routes or routes_behind_assignment(run_data, ctx)
+      if routes_changed:
+        take_down_routes(app, ctx)
+      rebuild = routes_changed or run_data.needs_allocation
+      if rebuild:
+        run_data = materialize(spec, ctx)
+      return start_loaded(LoadResult(spec, run_data), ctx, refresh_files=not rebuild)
 
-      spec, run_data = result.spec, result.run_data
-      if run_data.start_blockers:
-        raise ValueError("\n".join(recovery_lines(app, run_data.start_blockers)))
-      refuse_taken_subdomains(run_data, ctx)
-      if run_data.restricted is not None:
-        major = server_major()
-        if major is None:
-          raise RuntimeError(
-            "Unable to communicate with the docker daemon. Is it running?"
-          )
-        if problem := kproxy.docker_too_old(major):
-          raise RuntimeError(
-            f"{app} runs behind kproxy ({run_data.network_mode}), and {problem}"
-          )
 
-      if not paths.compose_path.is_file():
-        raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
-      write_compose(spec, run_data, ctx)
+# Caller holds the app and Kelso locks.
+def start_loaded(
+  result: LoadResult, ctx: KelsoCtx, *, refresh_files: bool = False
+) -> LoadResult:
+  spec, run_data = result.spec, result.run_data
+  app = spec.app
+  if run_data.start_blockers:
+    raise ValueError("\n".join(recovery_lines(app, run_data.start_blockers)))
+  refuse_taken_subdomains(run_data, ctx)
+  if run_data.restricted is not None:
+    major = server_major()
+    if major is None:
+      raise RuntimeError("Unable to communicate with the docker daemon. Is it running?")
+    if problem := kproxy.docker_too_old(major):
+      raise RuntimeError(
+        f"{app} runs behind kproxy ({run_data.network_mode}), and {problem}"
+      )
 
-      store = ctx.app_store(app)
-      store.clear_flags(ROUTES_UNPUBLISHED)
-      unreachable: GatewayProviderUnreachable | None = None
-      try:
-        preflight_app_routes(run_data, ctx)
-      except GatewayProviderUnreachable as e:
-        unreachable = e
-      except GatewayProviderError as e:
-        _start_failed(app, ctx)
-        raise ValueError(str(e)) from e
+  if refresh_files and not ctx.loaded_paths(app).compose_path.is_file():
+    raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
 
-      # Rebuilt from scratch every start, so a bind recorded since the last one --
-      # loading does not touch these -- takes effect now.
-      link_host_volumes(spec, run_data)
-      write_kproxy_rules(run_data)
-      if run_data.restricted is not None and not image_exists(
-        kproxy.image_tag(run_data.restricted.source)
-      ):
-        logger.info(
-          "Building kproxy, the proxy apps behind kproxy reach the network through. "
-          "This happens once per kelso version and takes about a minute."
-        )
+  store = ctx.app_store(app)
+  store.clear_flags(ROUTES_UNPUBLISHED)
+  routes = assigned_routes(spec, run_data.routes, ctx.config)
+  unreachable: GatewayProviderUnreachable | None = None
+  try:
+    preflight_app_routes(routes, ctx)
+  except GatewayProviderUnreachable as e:
+    unreachable = e
+  except GatewayProviderError as e:
+    _start_failed(app, ctx)
+    raise ValueError(str(e)) from e
 
-      env = {**blank_env(paths.run_path), **run_data.config_env()}
-      awaited = spec.awaited_unit
-      if awaited is not None:
-        was_running = bool(ctx.run_state(app).running_count)
-        _run_awaited(app, awaited, paths.run_path, env, ctx, was_running=was_running)
-      others = [unit for unit in spec.run_units if unit != awaited]
-      try:
-        docker_run_command(
-          ["compose", "up", "-d", *(others if awaited else ())],
-          cwd=paths.run_path,
-          json_output=False,
-          check=True,
-          env=env,
-        )
-      except DockerError as e:
-        _start_failed(app, ctx)
-        raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
+  if refresh_files:
+    write_run_files(spec, run_data, ctx)
+  # Host binds belong to the run, so a change since loading takes effect now.
+  link_host_volumes(spec, run_data)
+  if run_data.restricted is not None and not image_exists(
+    kproxy.image_tag(run_data.restricted.source)
+  ):
+    logger.info(
+      "Building kproxy, the proxy apps behind kproxy reach the network through. "
+      "This happens once per kelso version and takes about a minute."
+    )
 
-      try:
-        if unreachable is None:
-          register_app_routes(run_data, ctx)
-      except GatewayProviderUnreachable as e:
-        unreachable = e
-      except GatewayProviderError as e:
-        store.set_meta(ROUTES_UNPUBLISHED, str(e))
-        _start_failed(app, ctx)
-        raise ValueError(
-          f"{str(e).rstrip('.')}. Containers may still be running; run `kelso stop {app}` to stop them."
-        ) from e
-      if unreachable:
-        store.set_meta(ROUTES_UNPUBLISHED, str(unreachable))
-        logger.warning(
-          "%s is running, but its routes are not published: %s. "
-          "Run `kelso start %s` again once the gateway provider answers.",
-          app,
-          str(unreachable).rstrip("."),
-          app,
-        )
+  env = {**blank_env(run_data.run_path), **run_data.config_env()}
+  awaited = spec.awaited_unit
+  if awaited is not None:
+    was_running = bool(ctx.run_state(app).running_count)
+    _run_awaited(app, awaited, run_data.run_path, env, ctx, was_running=was_running)
+  others = [unit for unit in spec.run_units if unit != awaited]
+  try:
+    docker_run_command(
+      ["compose", "up", "-d", *(others if awaited else ())],
+      cwd=run_data.run_path,
+      json_output=False,
+      check=True,
+      env=env,
+    )
+  except DockerError as e:
+    _start_failed(app, ctx)
+    raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
 
-      # Everything on file is now what runs; `changes_since_start` counts from here.
-      store.set_meta("started_at", now_ts())
-      store.clear_flags(STOPPED_BY_OPERATOR, FAILURE)
-      record_app_status("started", app, ctx)
-      return result
+  try:
+    if unreachable is None:
+      register_app_routes(routes, ctx)
+  except GatewayProviderUnreachable as e:
+    unreachable = e
+  except GatewayProviderError as e:
+    store.set_meta(ROUTES_UNPUBLISHED, str(e))
+    _start_failed(app, ctx)
+    raise ValueError(
+      f"{str(e).rstrip('.')}. Containers may still be running; run `kelso stop {app}` to stop them."
+    ) from e
+  if unreachable:
+    store.set_meta(ROUTES_UNPUBLISHED, str(unreachable))
+    logger.warning(
+      "%s is running, but its routes are not published: %s. "
+      "Run `kelso start %s` again once the gateway provider answers.",
+      app,
+      str(unreachable).rstrip("."),
+      app,
+    )
+
+  # Everything on file is now what runs; `changes_since_start` counts from here.
+  store.set_meta("started_at", now_ts())
+  store.clear_flags(STOPPED_BY_OPERATOR, FAILURE)
+  record_app_status("started", app, ctx)
+  return result
 
 
 # Attached, so its output reaches the console and the activity log as it runs.
@@ -312,7 +312,7 @@ def reload_app(
         stop(app, ctx)
       result = load(app, bundle, ctx, dev=dev, resolved_images=candidate_images)
       if running:
-        start(app, ctx)
+        start_loaded(result, ctx)
       return ReloadResult(load=result, was_running=running)
 
 

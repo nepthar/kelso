@@ -146,14 +146,11 @@ def test_the_app_socket_serves_only_metrics(ctx):
   assert client.get("/openapi.json").status_code == 404
 
 
-def test_typed_ports_follow_what_is_loaded(ctx):
-  from kelso.lib.typed_ports import TypedPort, ports_of
-
-  assert ports_of("prometheus", ctx) == (TypedPort(APP, "metrics", 41001),)
-  assert ports_of("postgres", ctx) == ()
-  # Another process, such as the CLI, unloads the app.
+def test_prometheus_ports_follow_what_is_loaded(ctx):
+  ctx.kelso_db.set_port(APP, "http", {"host_port": 41002})
+  assert ctx.kelso_db.prometheus_ports() == {APP: 41001}
   KelsoCtx(load_config()).kelso_db.clear_ports(APP)
-  assert ports_of("prometheus", ctx) == ()
+  assert ctx.kelso_db.prometheus_ports() == {}
 
 
 def test_a_redirect_is_refused_not_followed():

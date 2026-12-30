@@ -2,38 +2,29 @@
 for both the CLI receipts and the web UI. Wording belongs to `receipt` and `views`.
 """
 
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from kelso.lib.backup import DEV_BACKUP_NOTE, VolumeBackup, volume_backup
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, provider_route_urls, route_host_port
-from kelso.lib.spec import AppSpec
+from kelso.lib.spec import AppPort, AppRoute, AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
 
 
 @dataclass(frozen=True)
 class RouteFact:
-  name: str
-  unit: str
-  desc: str
-  admin: bool
-  scheme: str
-  container_port: int
+  route: AppRoute
   host_port: int | None
   url: str | None
   host_url: str | None
-  providers: tuple[tuple[str, str], ...]
+  providers: Mapping[str, str]
 
 
 @dataclass(frozen=True)
 class PortFact:
-  name: str
-  unit: str
-  desc: str
-  proto: str
-  container_port: int
+  port: AppPort
   host_port: int | None
-  declared_host_port: int | None
 
 
 @dataclass(frozen=True)
@@ -56,11 +47,9 @@ class AppDescription:
   backup_note: str | None
   dev: bool
 
-  def provider_urls(self, route: RouteFact) -> list[str]:
+  def provider_urls(self, route: RouteFact) -> Collection[str]:
     # A failed start-time registration doesn't identify which routes made it.
-    if self.publication_error:
-      return []
-    return [url for _, url in route.providers]
+    return () if self.publication_error else route.providers.values()
 
 
 def describe(
@@ -75,33 +64,18 @@ def describe(
     providers = provider_route_urls(assigned, ctx.config) if assigned else {}
     routes.append(
       RouteFact(
-        name=name,
-        unit=route.run_unit_name,
-        desc=route.desc,
-        admin=route.admin,
-        scheme=route.scheme,
-        container_port=route.container_port,
+        route=route,
         host_port=assigned.host_port if assigned else None,
         url=run_data.route_urls.get(name) if run_data else None,
         host_url=host_url,
-        providers=tuple(providers.items()),
+        providers=providers,
       )
     )
 
   ports = []
   for name, port in spec.ports.items():
     assigned_port = run_data.ports.get(name) if run_data else None
-    ports.append(
-      PortFact(
-        name=name,
-        unit=port.run_unit_name,
-        desc=port.desc,
-        proto=port.proto,
-        container_port=port.container_port,
-        host_port=assigned_port.host_port if assigned_port else None,
-        declared_host_port=None if port.needs_allocation else port.host_port,
-      )
-    )
+    ports.append(PortFact(port, assigned_port.host_port if assigned_port else None))
 
   store = ctx.existing_app_store(spec.app) if run_data else None
   binds = run_data.binds if run_data else {}

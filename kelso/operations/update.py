@@ -18,7 +18,7 @@ from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
 from kelso.operations.backup import backup_app
 from kelso.operations.load import load
-from kelso.operations.run import start, stop
+from kelso.operations.run import start, start_loaded, stop
 from kelso.operations.updown import DEFAULT_WAIT, ensure_ready, go_back
 
 
@@ -125,7 +125,9 @@ def update(
     should_start = running or start_after
     with ctx.kelso_lock(by):
       try:
-        load(app, source, ctx, version_change=True, resolved_images=candidate_images)
+        loaded = load(
+          app, source, ctx, version_change=True, resolved_images=candidate_images
+        )
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
@@ -151,7 +153,7 @@ def update(
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
         try:
-          start(app, ctx)
+          start_loaded(loaded, ctx)
         except (ValueError, RuntimeError) as e:
           if name is None:
             raise

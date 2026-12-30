@@ -6,8 +6,6 @@ import urllib.request
 
 from kelso.lib.docker import running_apps
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PortType
-from kelso.lib.typed_ports import ports_of
 
 logger = logging.getLogger("kelso.scrape")
 
@@ -69,24 +67,24 @@ def fetch_metrics(url: str) -> str:
 def record_app_metrics(ctx: KelsoCtx) -> int:
   n = 0
   running = running_apps()
-  for port in ports_of(PortType.PROMETHEUS, ctx):
-    if port.app not in running:
+  for app, port in sorted(ctx.kelso_db.prometheus_ports().items()):
+    if app not in running:
       continue
     # A prometheus port is published on the host's loopback alone.
-    url = f"http://127.0.0.1:{port.host_port}/metrics"
+    url = f"http://127.0.0.1:{port}/metrics"
     try:
       samples = parse_exposition(fetch_metrics(url))
     except Exception as e:  # noqa: BLE001 - one app must not fail the job
-      logger.warning("could not read metrics from %s at %s: %s", port.app, url, e)
+      logger.warning("could not read metrics from %s at %s: %s", app, url, e)
       continue
     if len(samples) > MAX_SERIES:
       logger.warning(
         "%s sent %d metric series; kept the first %d",
-        port.app,
+        app,
         len(samples),
         MAX_SERIES,
       )
-    n += _record(ctx, port.app, samples[:MAX_SERIES], time.monotonic())
+    n += _record(ctx, app, samples[:MAX_SERIES], time.monotonic())
   return n
 
 

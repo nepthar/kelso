@@ -4,7 +4,10 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+  from kelso.lib.run_layout import AssignedPort, AssignedRoute
 
 KPROXY_SERVICE = "kproxy"
 KPROXY_GUEST_DIR = "/run/kproxy"
@@ -94,7 +97,7 @@ def dynamic_range(subnet: str) -> str:
 def rules_text(
   hosts: Iterable[str],
   forwards: Mapping[str, str],
-  ingress: Iterable[tuple[str, int, str, int, str]] = (),
+  ingress: Iterable["AssignedRoute | AssignedPort"] = (),
   *,
   default: str = "deny",
   denied: Iterable[str] = (),
@@ -115,8 +118,8 @@ def rules_text(
   lines = [f"http {name}{dest}" for name, dest in sorted(http.items())]
   lines += [f"https {name}{verdict}" for name, verdict in sorted(https.items())]
   lines += [
-    f"ingress {proto} :{ingress_port(i)} {name} {unit}:{container_port}"
-    for i, (name, _, unit, container_port, proto) in enumerate(ingress)
+    f"ingress {entry.proto} :{ingress_port(i)} {entry.name} {entry.run_unit_name}:{entry.container_port}"
+    for i, entry in enumerate(ingress)
   ]
   return "\n".join([f"default {default}", *lines]) + "\n"
 

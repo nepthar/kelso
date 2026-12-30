@@ -14,7 +14,6 @@ from kelso.lib.run_layout import (
   AppRunData,
   AssignedPort,
   AssignedRoute,
-  ConfigIssue,
   Restricted,
   _host_mounts,
   _route_urls,
@@ -43,7 +42,6 @@ def run_data(
   host_ports: dict[str, int] | None = None,
   config_values: dict[str, ResolvedValue] | None = None,
   host_mounts: tuple[dict, ...] = (),
-  issues: tuple[ConfigIssue, ...] = (),
   assignments: dict[str, list[str]] | None = None,
 ) -> AppRunData:
   host_ports = host_ports or {}
@@ -81,7 +79,7 @@ def run_data(
     routes=routes,
     route_urls=_route_urls(routes, config),
     host_mounts=host_mounts,
-    issues=issues,
+    start_blockers=(),
     network_mode=spec.network_mode,
     ports={
       name: AssignedPort(
@@ -679,28 +677,6 @@ restart = "no"
   assert services["db"]["hostname"] == "db"
 
 
-def test_start_blockers_leave_out_what_loading_repairs_itself():
-  operator = ConfigIssue("config api_key is unset", "Set with `kelso config`")
-  allocation = ConfigIssue("route web: not allocated", "…", self_healing=True)
-  fatal = ConfigIssue("volume data: unreadable", "…", load_blocking=True)
-
-  data = AppRunData(
-    app="demo",
-    run_path=Path("/kelso/run/demo"),
-    app_domain=None,
-    volume_links={},
-    config_values={},
-    routes={},
-    route_urls={},
-    host_mounts=(),
-    issues=(operator, allocation, fatal),
-    network_mode="open",
-  )
-
-  assert data.start_blockers == (operator, fatal)
-  assert data.load_blockers == (fatal,)
-
-
 def test_config_env_names_every_value_including_the_unset_ones():
   data = AppRunData(
     app="demo",
@@ -718,7 +694,7 @@ def test_config_env_names_every_value_including_the_unset_ones():
     routes={},
     route_urls={},
     host_mounts=(),
-    issues=(),
+    start_blockers=(),
     network_mode="open",
   )
 

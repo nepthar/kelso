@@ -22,13 +22,14 @@ def published_urls(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> list[s
 
 def route_lines(description: AppDescription) -> list[str]:
   lines: list[str] = []
-  for route in description.routes:
-    where = route.host_url or "(no host port allocated)"
-    line = f"{route.name}: {route.unit}:{route.container_port} <- {where}"
-    urls = description.provider_urls(route)
+  for fact in description.routes:
+    where = fact.host_url or "(no host port allocated)"
+    declared = fact.route
+    line = f"{declared.route_name}: {declared.run_unit_name}:{declared.container_port} <- {where}"
+    urls = description.provider_urls(fact)
     if urls:
       line += f" <- {', '.join(urls)}"
-    if route.admin:
+    if declared.admin:
       line += " (admin)"
     lines.append(line)
   return lines
@@ -36,13 +37,14 @@ def route_lines(description: AppDescription) -> list[str]:
 
 def port_lines(ports: Sequence[PortFact], host: str) -> list[str]:
   lines: list[str] = []
-  for port in ports:
-    host_port = (
-      port.host_port if port.host_port is not None else port.declared_host_port
-    )
+  for fact in ports:
+    port = fact.port
+    host_port = fact.host_port
+    if host_port is None and not port.needs_allocation:
+      host_port = port.host_port
     where = "(no host port allocated)" if host_port is None else f"{host}:{host_port}"
     lines.append(
-      f"{port.name}: {port.unit}:{port.container_port}/{port.proto} <- {where}"
+      f"{port.name}: {port.run_unit_name}:{port.container_port}/{port.proto} <- {where}"
     )
   return lines
 

@@ -202,6 +202,24 @@ def test_loading_allocates_a_subnet_that_reloading_keeps(kelso_env):
   assert _subnet("restricted-demo") == subnet
 
 
+@pytest.mark.parametrize("missing", ["subnet", "port"])
+def test_start_restores_missing_network_allocations(kelso_env, missing):
+  app = "restricted-demo"
+  _write(kelso_env, RESTRICTED)
+  assert kelso_env.run("load", app).returncode == 0
+  db = KelsoCtx(load_config()).kelso_db
+  if missing == "subnet":
+    db.clear_subnet(app)
+  else:
+    db.clear_ports(app)
+
+  started = kelso_env.run("start", app)
+  assert started.returncode == 0, started.stderr
+  data = _run_data(app)
+  assert data.restricted is not None
+  assert data.ports["dns"].host_port > 0
+
+
 def test_subnets_come_from_the_configured_pool(kelso_env):
   config = kelso_env.root / "config.toml"
   config.write_text('subnet_pool = "172.30.0.0/20"\n' + config.read_text())
@@ -264,6 +282,9 @@ def test_a_forward_follows_its_config_and_a_bad_value_blocks_start(kelso_env):
   assert set_ok.returncode == 0
   data = _run_data("restricted-demo")
   assert "http nas 10.0.0.5:5000" in data.restricted.rules
+  assert kelso_env.run("start", "restricted-demo").returncode == 0
+  rules = kelso_env.run_root / "restricted-demo" / "kproxy" / "rules.txt"
+  assert rules.read_text() == data.restricted.rules
   (network,) = _outbound("restricted-demo")
   assert network.level == "info"
   assert network.summary == "restrict — listed destinations only"
