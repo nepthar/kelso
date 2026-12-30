@@ -13,6 +13,7 @@ from kelso import VERSION
 from kelso.daemon import shell
 from kelso.daemon.app_api import icon_response
 from kelso.daemon.jobs import JobRunner
+from kelso.lib import backup as backup_lib
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
@@ -35,6 +36,7 @@ from kelso.operations.config import (
   decide_network,
 )
 from kelso.operations.maintenance import set_builtin_enabled, set_cron_enabled
+from kelso.operations.restore import resolve_backup_app, restore_preview
 from kelso.operations.routes import remove_published_route
 from kelso.operations.update import update_spec
 from kelso.operations.volumes import (
@@ -356,8 +358,31 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     return {"host_volumes": views.host_volumes_view(ctx)}
 
   @app.get("/backups", tags=["backups"])
-  def list_backups(ctx: Ctx) -> dict:
-    return views.backups_view(ctx)
+  def list_backups(ctx: Ctx, app: str | None = None) -> dict:
+    try:
+      resolved = None
+      if app:
+        try:
+          restic = backup_lib.repository(ctx)
+        except ValueError:
+          restic = None
+        resolved = resolve_backup_app(app, ctx, restic)
+      return views.backups_view(ctx, app=resolved)
+    except ValueError as e:
+      raise HTTPException(400, str(e)) from e
+
+  @app.get("/backups/{app_id}/{backup_id}/preview", tags=["backups"])
+  def get_restore_preview(
+    app_id: str, backup_id: str, ctx: Ctx, no_backup: bool = False
+  ) -> dict:
+    try:
+      restic = backup_lib.repository(ctx)
+      resolved = resolve_backup_app(app_id, ctx, restic)
+      return restore_preview(
+        resolved, backup_id, ctx, restic, backup_first=not no_backup
+      ).to_dict()
+    except (ValueError, RuntimeError) as e:
+      raise HTTPException(400, str(e)) from e
 
   @app.post("/host-volumes", status_code=201, tags=["host volumes"])
   def create_host_volume(body: NewHostVolume, ctx: Ctx) -> dict:

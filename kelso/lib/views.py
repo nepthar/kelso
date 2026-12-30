@@ -346,7 +346,7 @@ def _holds_volumes(root: Path) -> bool:
   )
 
 
-def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
+def backups_view(ctx: KelsoCtx, *, app: AppID | None = None) -> dict[str, Any]:
   health = backup_lib.backup_health(ctx)
   view: dict[str, Any] = {
     "kelso_id": ctx.kelso_id(),
@@ -371,6 +371,11 @@ def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
     view["problem"] = str(e)
     return view
   if restic.exists():
+    found = backup_lib.backups(restic, app)
+    latest_pre: dict[str, str] = {}
+    for b in found:
+      if b.reason == backup_lib.PRE_RESTORE:
+        latest_pre[str(b.app)] = b.id
     view["backups"] = [
       {
         "id": b.id,
@@ -379,8 +384,13 @@ def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
         "reason": b.reason,
         "taken_at": b.time,
         "size": b.size,
+        "data_volumes": list(b.volumes(backup_lib.DATA)),
+        "bulk_volumes": list(b.volumes(backup_lib.BULK)),
+        "loaded": b.has_bundle,
+        "has_config": b.has_config,
+        "is_latest_pre_restore": latest_pre.get(str(b.app)) == b.id,
       }
-      for b in reversed(backup_lib.backups(restic))
+      for b in reversed(found)
     ]
   return view
 

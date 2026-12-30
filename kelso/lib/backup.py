@@ -73,10 +73,35 @@ class Backup:
   kelso_id: str
   snapshots: dict[str, str]
   size: int = 0
+  paths: tuple[str, ...] = ()
 
   @property
   def id(self) -> str:
     return self.run
+
+  def volumes(self, kind: str) -> tuple[str, ...]:
+    if self.app is None:
+      return ()
+    prefix = f"{APP_ROOT}/{self.app}/{kind}/"
+    names = {
+      path.removeprefix(prefix).split("/", 1)[0]
+      for path in self.paths
+      if path.startswith(prefix)
+    }
+    return tuple(sorted(name for name in names if name))
+
+  @property
+  def has_bundle(self) -> bool:
+    if self.app is None:
+      return False
+    prefix = f"{APP_ROOT}/{self.app}/app_bundle"
+    return any(p == prefix or p.startswith(prefix + "/") for p in self.paths)
+
+  @property
+  def has_config(self) -> bool:
+    if self.app is None:
+      return False
+    return f"{APP_ROOT}/{self.app}/config.logtab" in self.paths
 
 
 @dataclass
@@ -155,7 +180,7 @@ def recorded_app_bytes(
   ctx: KelsoCtx, app: AppID, bulk_names: Iterable[str]
 ) -> int | None:
   expected = [
-    *((DATA, name) for name in _volume_dirs(ctx, app, DATA)),
+    *((DATA, name) for name in volume_dirs(ctx, app, DATA)),
     *((BULK, name) for name in bulk_names),
   ]
   gauges = ctx.read_gauges(f"volume_size_bytes/{app}/")
@@ -258,7 +283,7 @@ def skip_dev(ctx: KelsoCtx, app: AppID, reason: str) -> bool:
   return True
 
 
-def _volume_dirs(ctx: KelsoCtx, app: AppID, kind: str) -> dict[str, Path]:
+def volume_dirs(ctx: KelsoCtx, app: AppID, kind: str) -> dict[str, Path]:
   root = ctx.config.volume_roots[kind] / app
   if not root.is_dir():
     return {}
@@ -271,7 +296,7 @@ def _volume_sources(
   # Folders can outlive their manifest entries.
   return {
     path: f"{APP_ROOT}/{app}/{kind}/{name}"
-    for name, path in _volume_dirs(ctx, app, kind).items()
+    for name, path in volume_dirs(ctx, app, kind).items()
     if volume_backup(kind, name, bulk).included
   }
 
@@ -288,11 +313,12 @@ def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
   return sources
 
 
-def bulk_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
+def bulk_sources(
+  ctx: KelsoCtx, app: AppID, *, extra: Set[str] = frozenset()
+) -> dict[Path, str]:
   store = ctx.existing_app_store(app)
-  if store is None:
-    return {}
-  return _volume_sources(ctx, app, BULK, store.backed_up_bulk())
+  selected = store.backed_up_bulk() if store is not None else frozenset()
+  return _volume_sources(ctx, app, BULK, selected | extra)
 
 
 LINKS_FILE = f"{STATE_ROOT}/links.toml"
@@ -425,7 +451,11 @@ def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
         snapshots={},
       )
     backup.snapshots[snap.tags.get("part", DATA)] = snap.id
-    found[key] = replace(backup, size=backup.size + snap.size)
+    found[key] = replace(
+      backup,
+      size=backup.size + snap.size,
+      paths=tuple(sorted(set(backup.paths) | set(snap.paths))),
+    )
   return sorted(found.values(), key=lambda b: b.run)
 
 

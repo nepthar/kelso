@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Set
 
 from kelso.lib import backup
 from kelso.lib.apps import AppID
@@ -25,6 +25,7 @@ def backup_app(
   *,
   reason: str,
   run: str | None = None,
+  extra_bulk: Set[str] = frozenset(),
 ) -> str | None:
   by = f"back up {app}"
   with ctx.app_lock(app, by):
@@ -43,7 +44,7 @@ def backup_app(
       "reason": reason,
       "run": run,
     }
-    bulk = backup.bulk_sources(ctx, app)
+    bulk = backup.bulk_sources(ctx, app, extra=extra_bulk)
     bulk_names = [guest.rsplit("/", 1)[-1] for guest in bulk.values()]
     backup.refuse_without_space(
       restic,

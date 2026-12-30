@@ -1074,6 +1074,7 @@ def test_app_page_gives_a_notice_for_each_list_it_is_in(
   monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "lists": rest})
   assert notice not in client.get("/apps/kelso-ui").text
 
+
 def test_a_bulk_volume_backup_is_a_checkbox(client, fake):
   text = client.get("/apps/kelso-ui").text
   row = next(r for r in text.split("<tr>") if "backup.movies" in r)
@@ -1210,6 +1211,7 @@ def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
     "Restart",
     "Reload",
     "Back up",
+    "Restore",
     "Remove…",
   ]
   assert 'class="job-open ribbon tone-stop"' in toolbar
@@ -1324,3 +1326,37 @@ def test_manifest_preview_uses_the_selected_source(client, fake):
     assert response.json() == MANIFEST_DIFF
     assert "no-store" in response.headers["cache-control"]
   assert re.search(r'data-preview="1"[^>]*data-verb="update"', client.get("/apps").text)
+
+
+def test_backups_filter_and_restore_preview_ui(client, fake):
+  from fakekelsod import RESTORE_PREVIEW
+
+  app_page = client.get("/apps/kelso-ui").text
+  assert 'href="/backups?app=kelso-ui"' in app_page
+
+  all_page = client.get("/backups").text
+  assert 'aria-label="Filter by app"' in all_page
+  assert 'href="/backups?app=kelso-ui"' in all_page
+  assert "tls, settings" in all_page
+  assert "unloaded" in all_page
+  assert 'class="tag"' in all_page and "undo</span>" in all_page
+  assert re.search(r'data-preview="restore"[^>]*data-verb="restore"', all_page)
+
+  filtered = client.get("/backups?app=kelso-ui").text
+  rows = filtered.split("<tbody>")[-1].split("<tr>")[1:]
+  assert len(rows) == 1
+  assert "20260923-030000" in rows[0]
+  assert 'href="/apps/kelso-ui"' in filtered
+
+  empty = client.get("/backups?app=mealie").text
+  assert "No backups of mealie yet." in empty
+
+  response = client.get("/backups/kelso-ui/20260923-030000/preview.json")
+  assert response.status_code == 200
+  assert response.json() == RESTORE_PREVIEW
+  assert "no-store" in response.headers["cache-control"]
+
+  fake.fail = "preview down"
+  failed = client.get("/backups/kelso-ui/20260923-030000/preview.json")
+  assert failed.status_code == 502
+  assert failed.json() == {"error": "preview down"}

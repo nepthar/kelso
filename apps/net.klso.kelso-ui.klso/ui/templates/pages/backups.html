@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, when %}
+{% from "macros.html" import job_button, tag, when %}
 {% from "shared.html" import card, empty, notice, status %}
 
 {% block toolbar %}
@@ -9,6 +9,14 @@
 {% endblock %}
 
 {% block headnote %}Backups of apps and kelso <span class="mono">{{ view.kelso_id }}</span>{% endblock %}
+
+{% block subnav %}{% if tabs|length > 1 %}
+<nav class="linetabs" aria-label="Filter by app">
+  {%- for key, label, count in tabs %}
+  <a href="/backups{{ '?app=' ~ key|urlencode if key }}"{% if key == selected_app %} aria-current="page"{% endif %}>{{ label }} <span class="mono">{{ count }}</span></a>
+  {%- endfor %}
+</nav>
+{% endif %}{% endblock %}
 
 {% block content %}
 {% set keep = view.get('keep') or {} %}
@@ -53,24 +61,32 @@
 </ul></div>{% endif %}
 {% endcall %}
 
-{% call card('Backups') %}
+{% call card('Backups' ~ (' · ' ~ selected_app if selected_app else '')) %}
 {% if not view.backups %}
-{{ empty('No backups yet.') }}
+{{ empty('No backups of ' ~ selected_app ~ ' yet.' if selected_app else 'No backups yet.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
-  <th>App</th><th>Version</th><th>Reason</th><th>Taken</th><th>Size</th><th class="act"></th>
+  <th>App</th><th>Version</th><th>Reason</th><th>Includes</th><th>Taken</th><th>Size</th><th class="act"></th>
 </tr></thead><tbody>
 {% for b in view.backups %}
+{% set data_vols = b.get('data_volumes') or [] %}
+{% set bulk_vols = b.get('bulk_volumes') or [] %}
+{% set parts = [] %}
+{% if data_vols %}{% do parts.append(data_vols|join(', ')) %}{% endif %}
+{% if bulk_vols %}{% do parts.append('bulk: ' ~ bulk_vols|join(', ')) %}{% endif %}
+{% if b.get('loaded') is false %}{% do parts.append('unloaded') %}{% endif %}
+{% if b.get('has_config') is false %}{% do parts.append('no config') %}{% endif %}
 <tr>
-  <td class="name">{{ b.app_id }}</td>
+  <td class="name">{% if b.app_id in loaded_apps %}<a href="/apps/{{ b.app_id|urlencode }}">{{ b.app_id }}</a>{% else %}{{ b.app_id }}{% endif %}</td>
   <td class="muted">{{ b.get('app_version') or '' }}</td>
-  <td class="muted">{{ b.reason }}</td>
+  <td class="muted">{{ b.reason }}{% if b.get('is_latest_pre_restore') %} {{ tag('undo', title='Latest pre-restore backup; restoring it takes no new safety backup') }}{% endif %}</td>
+  <td class="muted">{{ parts|join('; ') }}</td>
   <td class="muted">{{ when(b.taken_at) }}</td>
   <td class="muted">{{ b.size|size }}</td>
   <td class="act">
-    {{- job_button('Restore', 'restore', icon='refresh',
+    {{- job_button('Restore', 'restore', preview='restore', icon='refresh',
         title='Restore ' ~ b.app_id,
-        desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. Stop the app first. Restoring replaces current data. Development apps get no safety backup.',
+        desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. Stop the app first. Restoring leaves the app stopped.',
         args={'app': b.app_id, 'backup': b.id}) -}}
     {{- job_button('Delete', 'delete-backup', icon='delete-outline', danger=true,
         title='Delete backup ' ~ b.id ~ ' of ' ~ b.app_id,

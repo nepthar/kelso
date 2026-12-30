@@ -151,7 +151,7 @@
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
-  {%- if preview %} data-preview="1"{% endif %}
+  {%- if preview %} data-preview="{{ preview if preview is string else '1' }}"{% endif %}
   {%- if action %} data-action="{{ action }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"{% if warn %} data-warn="{{ warn }}"{% endif %}
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
