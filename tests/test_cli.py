@@ -82,7 +82,11 @@ def fresh(tmp_path) -> Path:
   return tmp_path / "fresh"
 
 
-def test_start_materializes_compose_and_port_state(kelso_env):
+@pytest.mark.parametrize(("base", "web_port"), [(41000, 41000), (9000, 9001)])
+def test_start_materializes_compose_and_port_state(kelso_env, base, web_port):
+  kelso_env.config.write_text(
+    kelso_env.config.read_text().replace("port_base = 41000", f"port_base = {base}")
+  )
   result = kelso_env.run("start", "ports-demo")
 
   assert result.returncode == 0, result.stderr
@@ -91,14 +95,14 @@ def test_start_materializes_compose_and_port_state(kelso_env):
   )
   assert compose["name"] == "ports-demo"
   assert compose["services"]["main"]["ports"] == [
-    "127.0.0.1:41000:8080",
+    f"127.0.0.1:{web_port}:8080",
     "127.0.0.1:9000:80",
   ]
 
   db = kelso_env.read_db()
   web = db["routes"]["ports-demo"]["web"]
   admin = db["routes"]["ports-demo"]["admin"]
-  assert web["host_port"] == 41000
+  assert web["host_port"] == web_port
   assert web["scheme"] == "http"
   assert admin["host_port"] == 9000
   assert "publish" not in admin
@@ -1342,7 +1346,7 @@ def test_doctor_reports_a_loaded_manifest_that_no_longer_parses(kelso_env):
 
   (problem,) = _diagnose(kelso_env).problems
   assert problem.subject == "ports-demo"
-  assert "loaded manifest no longer parses" in problem.message
+  assert problem.message.startswith("The loaded manifest no longer parses")
   assert "`kelso load ports-demo`" in problem.message
 
 

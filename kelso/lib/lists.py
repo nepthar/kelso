@@ -3,7 +3,13 @@ from dataclasses import dataclass
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.observations import DEGRADED, DOWN, FAILED, AppObservation
+from kelso.lib.observations import (
+  DEGRADED,
+  DOWN,
+  FAILED,
+  AppObservation,
+  finished_one_shots,
+)
 from kelso.lib.options import APPS, DEFAULT_RUN_GROUP, SERVICE_RUN_GROUPS, SERVICES
 from kelso.lib.run_layout import AppRunData, load_run_data, run_group
 from kelso.lib.spec import AppSpec
@@ -20,6 +26,20 @@ class AppFacts:
   needs_reload: bool
   dev: bool
   run_data: AppRunData | None
+
+  @property
+  def configured(self) -> str | None:
+    if self.manifest_error:
+      return "broken manifest"
+    if self.spec and self.observation.config_exists:
+      return "missing" if self.needs_config else "ready"
+    return None
+
+  @property
+  def container_total(self) -> int:
+    containers = self.observation.containers
+    done = finished_one_shots(containers, self.spec.one_shots if self.spec else ())
+    return len(containers) - len(done)
 
   @property
   def service(self) -> bool:

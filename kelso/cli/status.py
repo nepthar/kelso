@@ -114,9 +114,8 @@ def _apps_and_routes(
       continue
     facts = app_facts(observation, ctx)
     spec = facts.spec
-    app = views.app_summary(facts)
-    running, total = app["containers"]["running"], app["containers"]["total"]
-    config = app["configured"] or "-"
+    running, total = observation.running_count, facts.container_total
+    config = facts.configured or "-"
     if facts.needs_restart:
       config += ", restart to apply"
     if spec and facts.run_data:

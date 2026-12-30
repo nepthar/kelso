@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 
 import kelso
 from kelso.lib import kproxy
-from kelso.lib.app_config import ConfigSource, resolve_value
+from kelso.lib.app_config import ConfigSource, resolve_value, resolved_network_mode
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_status
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
@@ -28,7 +28,6 @@ from kelso.lib.run_layout import (
   AssignedPort,
   AssignedRoute,
   load_run_data,
-  network_mode,
   write_compose,
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
@@ -322,7 +321,8 @@ def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
 
 def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
   db = ctx.kelso_db
-  if network_mode(spec, ctx) not in PROXIED_MODES:
+  mode = resolved_network_mode(spec, ctx.existing_app_store(spec.app))
+  if mode not in PROXIED_MODES:
     db.clear_subnet(spec.app)
   elif db.get_subnet(spec.app) is None:
     db.set_subnet(spec.app, db.next_free_subnet())
@@ -597,14 +597,14 @@ def load(
         take_down_routes(app, ctx)
 
       generate_missing_config(spec, store)
-      if not dev and spec.routes:
+      publishable = [name for name, route in spec.routes.items() if not route.admin]
+      if not dev and publishable:
         default = ctx.config.default_gateway_provider
+        tags = [] if default == NONE_GATEWAY_PROVIDER_TAG else [default]
         assignments = store.list_route_assignments()
-        for name, route in spec.routes.items():
-          if not route.admin and name not in assignments:
-            store.set_route_assignment(
-              name, [] if default == NONE_GATEWAY_PROVIDER_TAG else [default]
-            )
+        for name in publishable:
+          if name not in assignments:
+            store.set_route_assignment(name, tags)
 
       try:
         run_data = materialize(spec, ctx)

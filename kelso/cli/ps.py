@@ -37,11 +37,17 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         continue
       facts = app_facts(observation, ctx) if observation.loaded else None
       spec = facts.spec if facts else _bundle_spec(observation.app_id, ctx)
-      if facts and facts.manifest_error:
-        logger.warning("%s", facts.manifest_error)
-        config = "broken manifest"
-      else:
-        config = _config(spec, facts, observation, ctx)
+      config = EMPTY
+      if facts:
+        if facts.manifest_error:
+          logger.warning("%s", facts.manifest_error)
+        config = facts.configured or EMPTY
+        if config == "ready" and facts.needs_restart:
+          config = "restart"
+      elif observation.config_exists:
+        config = (
+          config_status(spec, ctx.app_store(observation.app_id)) if spec else "kept"
+        )
       status = status_word(facts) if facts else observation.state
       kind = EMPTY
       if spec is not None and facts is not None:
@@ -88,27 +94,6 @@ def status_word(facts: AppFacts) -> str:
   if facts.running:
     return "running" if facts.status == OK else f"running ({facts.status})"
   return facts.status
-
-
-def _config(
-  spec: AppSpec | None,
-  facts: AppFacts | None,
-  observation: AppObservation,
-  ctx: KelsoCtx,
-) -> str:
-  if not observation.config_exists:
-    return EMPTY
-  if facts is None:
-    if spec is None:
-      return "kept"
-    return config_status(spec, ctx.app_store(observation.app_id))
-  if spec is None:
-    return EMPTY
-  if facts.needs_config:
-    return "missing"
-  if facts.needs_restart:
-    return "restart"
-  return "ready"
 
 
 def _version(observation: AppObservation, spec: AppSpec | None) -> str:

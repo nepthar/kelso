@@ -1,13 +1,13 @@
 from collections.abc import Mapping, Sequence
 
 from kelso.lib.access import access_card, format_access_card
-from kelso.lib.app_config import resolve_config
+from kelso.lib.app_config import resolve_config, resolve_value
 from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.config import Config
 from kelso.lib.configflow.app import config_fields
 from kelso.lib.describe import AppDescription, PortFact, VolumeFact, describe
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import AppRunData, resolved_subdomain
+from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
 
 LABEL_WIDTH = len("Containers:")
@@ -145,8 +145,10 @@ def status_receipt(
         f"Route publication failed at the last start: {description.publication_error.rstrip('.')}. "
         f"After fixing the problem, retry with `kelso start {app_id}`.",
       )
-  elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
-    lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
+  elif spec.routes:
+    subdomain = resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain")
+    if subdomain.value:
+      lines.append(_labeled_line("Routes:", f"subdomain={subdomain.value}"))
 
   if not full and description.dev:
     lines.append(_labeled_line("Backup:", DEV_BACKUP_NOTE))

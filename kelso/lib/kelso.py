@@ -183,7 +183,7 @@ class KelsoCtx:
       return AppSpec.from_file(paths.manifest_path, paths.app_id)
     except ValueError as e:
       raise ValueError(
-        f"{app}'s loaded manifest no longer parses; `kelso load {app}` from a "
+        f"The loaded manifest no longer parses. Run `kelso load {app}` from a "
         f"bundle that does. {e}"
       ) from e
 

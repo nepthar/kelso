@@ -571,10 +571,6 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
   }
 
 
-def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  return resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain").value
-
-
 def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
   if spec is None:
     return DEFAULT_RUN_GROUP
@@ -908,10 +904,6 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
     f"its routes are published on {was}, but route_address now resolves to "
     f"{', '.join(sorted(current))}; `kelso restart {spec.app}` republishes them"
   )
-
-
-def network_mode(spec: AppSpec, ctx: KelsoCtx) -> str:
-  return resolved_network_mode(spec, ctx.existing_app_store(spec.app))
 
 
 def _ingress(

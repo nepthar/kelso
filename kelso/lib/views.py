@@ -50,7 +50,7 @@ def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
   facts = app_facts(observation, ctx)
   spec = facts.spec
-  view = app_summary(facts)
+  view = _summary(facts)
   if spec is None:
     return view
   run_data = facts.run_data or load_run_data(spec, ctx)
@@ -442,7 +442,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   observation = observe(app_id, ctx)
   facts = app_facts(observation, ctx)
   spec = facts.spec
-  view = app_summary(facts)
+  view = _summary(facts)
   if facts.manifest_error:
     view["issues"] = [{"problem": facts.manifest_error}]
   if spec is None:
@@ -496,14 +496,8 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   return view
 
 
-def app_summary(facts: AppFacts) -> dict[str, Any]:
+def _summary(facts: AppFacts) -> dict[str, Any]:
   observation, spec = facts.observation, facts.spec
-  configured = None
-  if facts.manifest_error:
-    configured = "broken manifest"
-  elif observation.config_exists and spec is not None:
-    configured = "missing" if facts.needs_config else "ready"
-  done = finished_one_shots(observation.containers, spec.one_shots if spec else ())
   return {
     "app_id": str(observation.app_id),
     "display_name": spec.display_name if spec else "",
@@ -514,9 +508,9 @@ def app_summary(facts: AppFacts) -> dict[str, Any]:
     "state": observation.state,
     "containers": {
       "running": observation.running_count,
-      "total": len(observation.containers) - len(done),
+      "total": facts.container_total,
     },
-    "configured": configured,
+    "configured": facts.configured,
     "volume_count": len(spec.volumes) if spec else 0,
     "last_action": observation.last_action,
     "lists": lists_of(facts),
