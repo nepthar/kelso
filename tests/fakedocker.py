@@ -8,7 +8,11 @@ from pathlib import Path
 
 import yaml
 
-from kelso.lib.image_pins import canonical_ref_key, canonical_repo, split_image_ref
+from kelso.lib.resolved_images import (
+  canonical_ref_key,
+  canonical_repo,
+  split_image_ref,
+)
 from kelso.lib.restic import RESTIC_IMAGE
 
 _YAML = getattr(yaml, "CSafeLoader", yaml.SafeLoader)

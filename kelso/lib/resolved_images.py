@@ -1,4 +1,4 @@
-"""Immutable registry digest pins for app run units."""
+"""Immutable registry digest resolution for app run units."""
 
 import json
 import re
@@ -16,9 +16,9 @@ from kelso.lib.docker import (
 from kelso.lib.logtab import LogTab
 from kelso.lib.spec import AppRunUnit, AppSpec
 
-logger = getLogger("kelso.image_pins")
+logger = getLogger("kelso.resolved_images")
 
-IMAGE_PINS_PREFIX = "meta/images/"
+RESOLVED_IMAGES_PREFIX = "meta/images/"
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DOCKER_HUB_HOSTS = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
 
@@ -56,7 +56,7 @@ def canonical_ref_key(ref: str) -> tuple[str, str] | None:
   return canonical_repo(repo), digest
 
 
-def pin_digest(ref: str) -> str:
+def image_digest(ref: str) -> str:
   _, _, digest = split_image_ref(ref)
   assert digest is not None
   return digest
@@ -79,8 +79,8 @@ class ImageChange:
   after: str | None
 
   def format(self) -> str:
-    old = _short_digest(self.before) if self.before else "(unpinned)"
-    new = _short_digest(self.after) if self.after else "(unpinned)"
+    old = _short_digest(self.before) if self.before else "(unresolved)"
+    new = _short_digest(self.after) if self.after else "(unresolved)"
     return f"~ {self.unit} ({self.declared}): {old} → {new}"
 
 
@@ -92,7 +92,7 @@ def _short_digest(ref_or_digest: str) -> str:
   return val
 
 
-def diff_image_pins(
+def diff_resolved_images(
   before: Mapping[str, str], after: Mapping[str, str]
 ) -> tuple[ImageChange, ...]:
   changes: list[ImageChange] = []
@@ -110,58 +110,61 @@ def diff_image_pins(
   return tuple(changes)
 
 
-def _matches_declared(pin: str, declared: str) -> bool:
+def _matches_declared(resolved: str, declared: str) -> bool:
   if "@" in declared:
-    return pin == declared
-  return pin.partition("@")[0] == declared
+    return resolved == declared
+  return resolved.partition("@")[0] == declared
 
 
-def _validate_pin_ref(unit: str, raw: object) -> str:
+def _validate_resolved_ref(unit: str, raw: object) -> str:
   if not isinstance(raw, str) or not raw:
-    raise ValueError(f"Invalid image pin for unit {unit!r}: expected a string")
+    raise ValueError(f"Invalid resolved image for unit {unit!r}: expected a string")
   repo, _, digest = split_image_ref(raw)
   if not repo or not is_valid_digest(digest):
     raise ValueError(
-      f"Invalid image pin for unit {unit!r}: {raw!r} must include a valid @sha256 digest"
+      f"Invalid resolved image for unit {unit!r}: {raw!r} must include a valid "
+      "@sha256 digest"
     )
   return raw
 
 
-def validate_pins_for_spec(pins: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
+def validate_resolved_for_spec(
+  resolved: Mapping[str, str], spec: AppSpec
+) -> dict[str, str]:
   validated: dict[str, str] = {}
-  for unit, raw in pins.items():
-    ref = _validate_pin_ref(unit, raw)
+  for unit, raw in resolved.items():
+    ref = _validate_resolved_ref(unit, raw)
     run_unit = spec.run_units.get(unit)
     if run_unit is None:
       raise ValueError(
-        f"Image pin for unit {unit!r} does not match any run unit in {spec.app}"
+        f"Resolved image for unit {unit!r} does not match any run unit in {spec.app}"
       )
     if not _matches_declared(ref, run_unit.image):
       raise ValueError(
-        f"Image pin for unit {unit!r} ({ref}) does not match "
+        f"Resolved image for unit {unit!r} ({ref}) does not match "
         f"manifest image {run_unit.image!r}"
       )
     validated[unit] = ref
   return validated
 
 
-def parse_pins(
+def parse_resolved_images(
   raw: object, *, spec: AppSpec | None = None, strict: bool = True
 ) -> dict[str, str]:
   if raw is None:
     return {}
   if not isinstance(raw, Mapping):
     if strict:
-      raise ValueError("Invalid stored image pins: expected a mapping")
+      raise ValueError("Invalid stored resolved images: expected a mapping")
     return {}
   parsed: dict[str, str] = {}
   for unit, entry in raw.items():
     if not isinstance(unit, str) or not unit:
       if strict:
-        raise ValueError("Invalid stored image pins: unit name must be a string")
+        raise ValueError("Invalid stored resolved images: unit name must be a string")
       continue
     try:
-      ref = _validate_pin_ref(unit, entry)
+      ref = _validate_resolved_ref(unit, entry)
     except ValueError:
       if strict:
         raise
@@ -170,17 +173,17 @@ def parse_pins(
       run_unit = spec.run_units.get(unit)
       if run_unit is None or not _matches_declared(ref, run_unit.image):
         if strict:
-          validate_pins_for_spec({unit: ref}, spec)
+          validate_resolved_for_spec({unit: ref}, spec)
         continue
     parsed[unit] = ref
   return parsed
 
 
-def load_valid_pins(raw: object, spec: AppSpec) -> dict[str, str]:
-  return parse_pins(raw, spec=spec, strict=False)
+def load_resolved_images(raw: object, spec: AppSpec) -> dict[str, str]:
+  return parse_resolved_images(raw, spec=spec, strict=False)
 
 
-def read_pins_from_logtab(source: Path | str) -> dict[str, object]:
+def read_resolved_from_logtab(source: Path | str) -> dict[str, object]:
   if isinstance(source, Path):
     if not source.is_file():
       return {}
@@ -189,13 +192,13 @@ def read_pins_from_logtab(source: Path | str) -> dict[str, object]:
     text = source
   entries = LogTab.parse_lines(text.splitlines())
   return {
-    key[len(IMAGE_PINS_PREFIX) :]: json.loads(entry.value)
+    key[len(RESOLVED_IMAGES_PREFIX) :]: json.loads(entry.value)
     for key, entry in entries.items()
-    if key.startswith(IMAGE_PINS_PREFIX)
+    if key.startswith(RESOLVED_IMAGES_PREFIX)
   }
 
 
-def explicit_pin_for(image: str) -> str | None:
+def explicit_digest_ref(image: str) -> str | None:
   repo, _, digest = split_image_ref(image)
   if digest is None:
     return None
@@ -204,45 +207,45 @@ def explicit_pin_for(image: str) -> str | None:
   return image
 
 
-def with_explicit_pins(pins: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
-  complete = dict(pins)
+def with_explicit_digests(resolved: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
+  complete = dict(resolved)
   for unit_name, unit in spec.run_units.items():
-    if unit_name not in complete and (pin := explicit_pin_for(unit.image)):
-      complete[unit_name] = pin
+    if unit_name not in complete and (ref := explicit_digest_ref(unit.image)):
+      complete[unit_name] = ref
   return complete
 
 
-def _verify_local_pin(pin: str) -> None:
-  if image_id(pin) is None:
-    raise ValueError(f"Pulled {pin}, but Docker could not verify it locally")
+def _verify_local_image(ref: str) -> None:
+  if image_id(ref) is None:
+    raise ValueError(f"Pulled {ref}, but Docker could not verify it locally")
 
 
-def resolve_and_pull_pin(image: str, *, force_pull: bool = False) -> str:
-  if explicit := explicit_pin_for(image):
+def resolve_and_pull_image(image: str, *, force_pull: bool = False) -> str:
+  if explicit := explicit_digest_ref(image):
     if force_pull or image_id(explicit) is None:
       logger.info("Pulling %s", explicit)
       pull_image(explicit)
-      _verify_local_pin(explicit)
+      _verify_local_image(explicit)
     return explicit
 
   digest = registry_digest(image)
   if not is_valid_digest(digest):
     raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
-  pin = f"{image}@{digest}"
-  logger.info("Pulling %s", pin)
-  pull_image(pin)
-  _verify_local_pin(pin)
-  return pin
+  resolved = f"{image}@{digest}"
+  logger.info("Pulling %s", resolved)
+  pull_image(resolved)
+  _verify_local_image(resolved)
+  return resolved
 
 
-def resolve_pins_for_load(
+def resolve_images_for_load(
   spec: AppSpec,
   existing_raw: Mapping[str, str] | None = None,
   *,
   refresh: bool = False,
 ) -> dict[str, str]:
-  existing = {} if refresh else load_valid_pins(existing_raw, spec)
-  pins: dict[str, str] = {}
+  existing = {} if refresh else load_resolved_images(existing_raw, spec)
+  resolved: dict[str, str] = {}
   pulled: dict[str, str] = {}
 
   for unit_name, unit in spec.run_units.items():
@@ -254,35 +257,35 @@ def resolve_pins_for_load(
       and (kept := existing.get(unit_name)) is not None
       and image_id(kept) is not None
     ):
-      pins[unit_name] = kept
+      resolved[unit_name] = kept
       continue
     if unit.image not in pulled:
-      pulled[unit.image] = resolve_and_pull_pin(unit.image)
-    pins[unit_name] = pulled[unit.image]
-  return pins
+      pulled[unit.image] = resolve_and_pull_image(unit.image)
+    resolved[unit_name] = pulled[unit.image]
+  return resolved
 
 
-def ensure_restored_pins(spec: AppSpec, pins: Mapping[str, str]) -> None:
+def ensure_restored_images(spec: AppSpec, resolved: Mapping[str, str]) -> None:
   fetched: set[str] = set()
-  for unit_name, pin in sorted(pins.items()):
-    if image_id(pin) is not None:
+  for unit_name, ref in sorted(resolved.items()):
+    if image_id(ref) is not None:
       continue
     unit = spec.run_units[unit_name]
     if unit_never_pulls(unit):
       raise ValueError(
-        f"Cannot restore {spec.app}: unit {unit_name!r} requires pinned image "
-        f"{pin}, which is not present locally and cannot be pulled."
+        f"Cannot restore {spec.app}: unit {unit_name!r} requires resolved image "
+        f"{ref}, which is not present locally and cannot be pulled."
       )
-    if pin in fetched:
+    if ref in fetched:
       continue
     try:
-      logger.info("Pulling pinned image %s for %s", pin, unit_name)
-      pull_image(pin)
+      logger.info("Pulling resolved image %s for %s", ref, unit_name)
+      pull_image(ref)
     except DockerError as e:
       raise ValueError(
-        f"Cannot restore {spec.app}: unit {unit_name!r} needs pinned image "
-        f"{pin}, which could not be fetched from the registry. "
+        f"Cannot restore {spec.app}: unit {unit_name!r} needs resolved image "
+        f"{ref}, which could not be fetched from the registry. "
         f"Nothing was changed.\n{e}"
       ) from e
-    _verify_local_pin(pin)
-    fetched.add(pin)
+    _verify_local_image(ref)
+    fetched.add(ref)

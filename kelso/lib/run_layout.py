@@ -21,10 +21,10 @@ from kelso.lib.connections import (
   network_connections,
   web_rules,
 )
-from kelso.lib.image_pins import load_valid_pins
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme
 from kelso.lib.options import DEFAULT_RUN_GROUP
+from kelso.lib.resolved_images import load_resolved_images
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -217,7 +217,7 @@ class AppRunData:
   route_specs: Mapping[str, AppRoute] = field(default_factory=dict)
   kelso_id: str = ""
   loaded_by: Mapping[str, str] = field(default_factory=dict)
-  image_pins: Mapping[str, str] = field(default_factory=dict)
+  resolved_images: Mapping[str, str] = field(default_factory=dict)
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -705,7 +705,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       labels[KELSO_SUBDOMAIN_LABEL] = data.app_domain
 
     service: dict[str, Any] = {
-      "image": data.image_pins.get(run_name, run_unit.image),
+      "image": data.resolved_images.get(run_name, run_unit.image),
       "hostname": run_unit.hostname,
     }
 
@@ -871,7 +871,7 @@ def build_run_data(
     port_binds=port_binds,
     kelso_id=kelso_id,
     loaded_by=store.get_meta("loaded_by") or {},
-    image_pins=load_valid_pins(store.list_image_pins(), spec),
+    resolved_images=load_resolved_images(store.list_resolved_images(), spec),
   )
 
 

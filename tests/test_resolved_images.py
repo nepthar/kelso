@@ -6,13 +6,13 @@ import yaml
 from kelso.lib import backup as backup_lib
 from kelso.lib import image_check
 from kelso.lib.config import load_config_file
-from kelso.lib.image_pins import (
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.resolved_images import (
   canonical_repo,
-  parse_pins,
-  read_pins_from_logtab,
+  parse_resolved_images,
+  read_resolved_from_logtab,
   split_image_ref,
 )
-from kelso.lib.kelso import KelsoCtx
 from kelso.operations import load as load_ops
 from kelso.operations.load import load
 from kelso.operations.recover import purge, recover
@@ -145,9 +145,9 @@ def test_image_ref_parsing_and_canonicalization(ref, repo, tag, digest, canonica
     {"declared": IMG, "resolved": f"{REPO}@{DIGEST_A}"},
   ],
 )
-def test_invalid_pins_are_rejected(entry):
+def test_invalid_resolved_images_are_rejected(entry):
   with pytest.raises(ValueError):
-    parse_pins({"main": entry})
+    parse_resolved_images({"main": entry})
 
 
 def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kelso_env):
@@ -155,12 +155,12 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   _write_bundle(kelso_env, "app2", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
 
-  # Load resolves and pulls build A, pins it, and writes the digest into compose.yml.
+  # Load resolves and pulls build A, saves it, and writes the digest into compose.yml.
   assert kelso_env.run("load", "app1").returncode == 0
   assert ["pull", f"{IMG}@{DIGEST_A}"] in _docker_calls(kelso_env)
   assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
 
-  # Start uses the already-pinned image without pulling again.
+  # Start uses the already-resolved image without pulling again.
   before_start = len(_docker_calls(kelso_env))
   assert kelso_env.run("start", "app1").returncode == 0
   assert not any(
@@ -191,7 +191,7 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   ]
   assert len(inspect_calls) == 1
 
-  # Update only app1 (same-tag update). Update backup must hold A's pin.
+  # Update only app1 (same-tag update). Update backup must hold A's resolved image.
   updated = kelso_env.run("update", "app1")
   assert updated.returncode == 0, updated.stderr
   assert "newer image build(s)" in updated.stdout
@@ -276,7 +276,7 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_B}"
 
 
-def test_multi_unit_startup_job_explicit_pin_and_compose_run(kelso_env):
+def test_multi_unit_startup_job_explicit_digest_and_compose_run(kelso_env):
   immich = f"ghcr.io/immich-app/immich-server:v1.120@{DIGEST_C}"
   manifest = f"""\
 [app]
@@ -312,14 +312,14 @@ cmd = "true"
   assert compose["services"]["main"]["image"] == immich
   assert compose["services"]["migrate"]["image"] == f"{IMG}@{DIGEST_A}"
 
-  # Running a command on the stopped app uses the already-pinned image without pulling.
+  # Running a command on the stopped app uses the already-resolved image without pulling.
   before = len(_docker_calls(kelso_env))
   assert kelso_env.run("cmd", "multi", "check").returncode == 0
   assert not any(
     c[:1] in (["pull"], ["buildx"]) for c in _docker_calls(kelso_env)[before:]
   )
 
-  # Explicit manifest digests stay pinned during image_check.
+  # Explicit manifest digests are skipped during image_check.
   assert image_check.check_images(_ctx(kelso_env)) == {}
 
 
@@ -333,7 +333,7 @@ def test_load_pull_failure_is_atomic(kelso_env):
   assert _ctx(kelso_env).existing_app_store("fail-load") is None
 
 
-def test_pull_policy_never_skips_pulling_pinning_and_image_check(kelso_env):
+def test_pull_policy_never_skips_pulling_resolving_and_image_check(kelso_env):
   manifest = _demo_manifest(extra='[run.main.compose]\npull_policy = "never"\n')
   _write_bundle(kelso_env, "never-app", manifest)
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
@@ -350,7 +350,7 @@ def test_pull_policy_never_skips_pulling_pinning_and_image_check(kelso_env):
 
   assert kelso_env.run("start", "never-app").returncode == 0
   assert not any(c[:1] == ["pull"] for c in _docker_calls(kelso_env))
-  assert _ctx(kelso_env).app_store("never-app").list_image_pins() == {}
+  assert _ctx(kelso_env).app_store("never-app").list_resolved_images() == {}
   assert _compose(kelso_env, "never-app")["services"]["main"]["image"] == IMG
 
   assert kelso_env.run("update", "never-app", "--no-backup").returncode == 0
@@ -366,21 +366,21 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   assert kelso_env.run("start", "upd").returncode == 0
   assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
 
-  # Candidate pin for a different image is rejected before commit; old pins stay intact.
+  # Candidate resolved image for a different image is rejected before commit; old ones stay intact.
   assert kelso_env.run("stop", "upd").returncode == 0
-  bad_pin = {"main": f"other:latest@{DIGEST_B}"}
+  bad_resolved = {"main": f"other:latest@{DIGEST_B}"}
   with pytest.raises(ValueError, match="does not match manifest image"):
-    load("upd", bundle, _ctx(kelso_env), image_pins=bad_pin)
-  assert _ctx(kelso_env).app_store("upd").list_image_pins() == {
+    load("upd", bundle, _ctx(kelso_env), resolved_images=bad_resolved)
+  assert _ctx(kelso_env).app_store("upd").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
   }
 
-  # Failure before switch (offline registry pull failure) retains old pins.
+  # Failure before switch (offline registry pull failure) retains old resolved images.
   assert kelso_env.run("start", "upd").returncode == 0
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
   failed_pull = kelso_env.run("update", "upd")
   assert failed_pull.returncode == 1
-  assert _ctx(kelso_env).app_store("upd").list_image_pins() == {
+  assert _ctx(kelso_env).app_store("upd").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
   }
 
@@ -404,11 +404,11 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
 
 
-def test_cleanup_preserves_untagged_pinned_image(kelso_env):
-  _write_bundle(kelso_env, "pinned", _demo_manifest())
+def test_cleanup_preserves_untagged_resolved_image(kelso_env):
+  _write_bundle(kelso_env, "resolved-app", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
-  assert kelso_env.run("start", "pinned").returncode == 0
-  assert kelso_env.run("stop", "pinned").returncode == 0
+  assert kelso_env.run("start", "resolved-app").returncode == 0
+  assert kelso_env.run("stop", "resolved-app").returncode == 0
 
   # Simulate tag moving to B so A is untagged (<none>), plus an unrelated dangling image.
   kelso_env.set_images(
@@ -435,7 +435,7 @@ def test_cleanup_preserves_untagged_pinned_image(kelso_env):
   assert "9" * 12 in shown
 
 
-def test_whole_host_recovery_restores_and_pulls_pinned_digests(kelso_env):
+def test_whole_host_recovery_restores_and_pulls_resolved_digests(kelso_env):
   _write_bundle(kelso_env, "rec", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "rec").returncode == 0
@@ -451,11 +451,11 @@ def test_whole_host_recovery_restores_and_pulls_pinned_digests(kelso_env):
   assert "rec" in result.restored
   assert not result.failed
   assert _compose(kelso_env, "rec")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
-  pins = read_pins_from_logtab(kelso_env.app_logtab("rec"))
-  assert pins == {"main": f"{IMG}@{DIGEST_A}"}
+  resolved = read_resolved_from_logtab(kelso_env.app_logtab("rec"))
+  assert resolved == {"main": f"{IMG}@{DIGEST_A}"}
 
 
-def test_reload_drops_removed_units_and_never_copies_bundle_pins(kelso_env):
+def test_reload_drops_removed_units_and_never_copies_bundle_resolved_images(kelso_env):
   manifest_two = f"""\
 [app]
 version = "1.0"
@@ -470,28 +470,30 @@ image = "{IMG}"
   bundle = _write_bundle(kelso_env, "shrink", manifest_two)
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "shrink").returncode == 0
-  assert set(_ctx(kelso_env).app_store("shrink").list_image_pins()) == {
+  assert set(_ctx(kelso_env).app_store("shrink").list_resolved_images()) == {
     "main",
     "worker",
   }
 
-  # Drop worker and drop a rogue pins file into the bundle; reload removes worker
-  # and reuses main's cached pin offline without trusting any bundle file.
-  (bundle / "image_pins.json").write_text(json.dumps({"main": f"{IMG}@{DIGEST_B}"}))
+  # Drop worker and drop a rogue file into the bundle; reload removes worker
+  # and reuses main's cached resolved image offline without trusting any bundle file.
+  (bundle / "resolved_images.json").write_text(
+    json.dumps({"main": f"{IMG}@{DIGEST_B}"})
+  )
   (bundle / "manifest.toml").write_text(_demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
   assert kelso_env.run("reload", "shrink").returncode == 0
-  pins = _ctx(kelso_env).app_store("shrink").list_image_pins()
-  assert pins == {"main": f"{IMG}@{DIGEST_A}"}
+  resolved = _ctx(kelso_env).app_store("shrink").list_resolved_images()
+  assert resolved == {"main": f"{IMG}@{DIGEST_A}"}
 
 
-def test_restore_verifies_explicit_manifest_digests_without_metadata_pins(kelso_env):
+def test_restore_verifies_explicit_manifest_digests_without_saved_metadata(kelso_env):
   explicit_img = f"{REPO}:v1@{DIGEST_A}"
   _write_bundle(kelso_env, "exp-app", _demo_manifest(image=explicit_img))
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("load", "exp-app").returncode == 0
-  # Clear metadata pins to simulate a backup made without them.
-  _ctx(kelso_env).app_store("exp-app").set_image_pins({})
+  # Clear saved resolved images to simulate a backup made without them.
+  _ctx(kelso_env).app_store("exp-app").set_resolved_images({})
   db = kelso_env.volumes_root / "data" / "exp-app" / "db" / "data.txt"
   db.write_text("old")
   taken = kelso_env.run("backup", "run", "exp-app")
@@ -525,7 +527,7 @@ def _wait_for_registry(port: int, timeout: float = 15.0) -> None:
 
 
 @pytest.mark.docker
-def test_real_docker_controlled_registry_pin_lifecycle(tmp_path):
+def test_real_docker_controlled_registry_resolved_image_lifecycle(tmp_path):
   import os
   import re
   import shutil
@@ -545,7 +547,7 @@ def test_real_docker_controlled_registry_pin_lifecycle(tmp_path):
     sock.bind(("127.0.0.1", 0))
     reg_port = sock.getsockname()[1]
 
-  reg_name = f"kelso-pin-reg-{uuid.uuid4().hex[:8]}"
+  reg_name = f"kelso-res-reg-{uuid.uuid4().hex[:8]}"
   repo = f"localhost:{reg_port}/demo"
   helper_repo = f"localhost:{reg_port}/helper"
   tag = f"{repo}:latest"
@@ -663,52 +665,52 @@ network_mode = "open"
 [run.main]
 image = "{tag}"
 """
-    write_app("pin-app1", app1_manifest)
-    write_app("pin-app2", simple_manifest)
-    write_app("pin-stopped", simple_manifest)
+    write_app("res-app1", app1_manifest)
+    write_app("res-app2", simple_manifest)
+    write_app("res-stopped", simple_manifest)
 
-    # 1. Start two apps on A (plus one stopped app pinned on A).
-    for app in ("pin-app1", "pin-app2", "pin-stopped"):
+    # 1. Start two apps on A (plus one stopped app resolved to A).
+    for app in ("res-app1", "res-app2", "res-stopped"):
       res = kelso("start", app)
       assert res.returncode == 0, res.stderr
-    assert kelso("stop", "pin-stopped").returncode == 0
+    assert kelso("stop", "res-stopped").returncode == 0
 
-    pin_a = f"{tag}@{digest_a}"
-    pin_h = f"{helper_tag}@{digest_h}"
-    id_a = docker_out("image", "inspect", "--format", "{{.Id}}", pin_a)
-    assert compose_image("pin-app1", "main") == pin_a
-    assert compose_image("pin-app1", "worker") == pin_h
-    assert compose_image("pin-app2", "main") == pin_a
-    assert compose_image("pin-stopped", "main") == pin_a
-    assert container_img_id("pin-app1", "main") == id_a
-    assert container_marker("pin-app1", "main") == "BUILD-A"
-    assert container_marker("pin-app1", "worker") == "HELPER-1"
-    assert container_marker("pin-app2", "main") == "BUILD-A"
+    ref_a = f"{tag}@{digest_a}"
+    ref_h = f"{helper_tag}@{digest_h}"
+    id_a = docker_out("image", "inspect", "--format", "{{.Id}}", ref_a)
+    assert compose_image("res-app1", "main") == ref_a
+    assert compose_image("res-app1", "worker") == ref_h
+    assert compose_image("res-app2", "main") == ref_a
+    assert compose_image("res-stopped", "main") == ref_a
+    assert container_img_id("res-app1", "main") == id_a
+    assert container_marker("res-app1", "main") == "BUILD-A"
+    assert container_marker("res-app1", "worker") == "HELPER-1"
+    assert container_marker("res-app2", "main") == "BUILD-A"
 
-    db_file = root / "volumes" / "data" / "pin-app1" / "db" / "state.txt"
+    db_file = root / "volumes" / "data" / "res-app1" / "db" / "state.txt"
     db_file.write_text("data-A")
 
-    # 2. Move the same tag to build B; update only pin-app1 and pin-stopped.
+    # 2. Move the same tag to build B; update only res-app1 and res-stopped.
     digest_b = build_push(tag, "BUILD-B")
     assert digest_b != digest_a
-    pin_b = f"{tag}@{digest_b}"
+    ref_b = f"{tag}@{digest_b}"
     created_refs.append(f"{repo}@{digest_b}")
 
-    upd1 = kelso("update", "pin-app1")
+    upd1 = kelso("update", "res-app1")
     assert upd1.returncode == 0, upd1.stderr
-    id_b = docker_out("image", "inspect", "--format", "{{.Id}}", pin_b)
-    assert compose_image("pin-app1", "main") == pin_b
-    assert compose_image("pin-app1", "worker") == pin_h
-    assert container_img_id("pin-app1", "main") == id_b
-    assert container_marker("pin-app1", "main") == "BUILD-B"
+    id_b = docker_out("image", "inspect", "--format", "{{.Id}}", ref_b)
+    assert compose_image("res-app1", "main") == ref_b
+    assert compose_image("res-app1", "worker") == ref_h
+    assert container_img_id("res-app1", "main") == id_b
+    assert container_marker("res-app1", "main") == "BUILD-B"
 
-    upd_stopped = kelso("update", "pin-stopped")
+    upd_stopped = kelso("update", "res-stopped")
     assert upd_stopped.returncode == 0, upd_stopped.stderr
-    assert compose_image("pin-stopped", "main") == pin_b
-    assert not docker_out("ps", "-q", "--filter", "label=kelso.app_id=pin-stopped")
+    assert compose_image("res-stopped", "main") == ref_b
+    assert not docker_out("ps", "-q", "--filter", "label=kelso.app_id=res-stopped")
 
     # Confirm the pre-update backup holds A.
-    ls1 = kelso("backup", "list", "pin-app1")
+    ls1 = kelso("backup", "list", "res-app1")
     assert ls1.returncode == 0, ls1.stderr
     backup_a = next(
       line.split()[0]
@@ -717,45 +719,47 @@ image = "{tag}"
     )
     ctx = KelsoCtx(load_config_file(root / "config.toml"))
     restic = backup_lib.repository(ctx)
-    [upd_b] = [b for b in backup_lib.backups(restic, "pin-app1") if b.id == backup_a]
+    [upd_b] = [b for b in backup_lib.backups(restic, "res-app1") if b.id == backup_a]
     assert digest_a in restic.dump(
-      upd_b.snapshots["data"], "/kelso/app/pin-app1/config.logtab", what="check pin"
+      upd_b.snapshots["data"],
+      "/kelso/app/res-app1/config.logtab",
+      what="check resolved image",
     )
 
-    # 3. Stop registry: cached restart of pin-app2 needs no registry access and stays on A.
+    # 3. Stop registry: cached restart of res-app2 needs no registry access and stays on A.
     subprocess.run(["docker", "stop", reg_name], check=True, capture_output=True)
-    rst2 = kelso("restart", "pin-app2")
+    rst2 = kelso("restart", "res-app2")
     assert rst2.returncode == 0, rst2.stderr
-    assert compose_image("pin-app2", "main") == pin_a
-    assert container_img_id("pin-app2", "main") == id_a
-    assert container_marker("pin-app2", "main") == "BUILD-A"
+    assert compose_image("res-app2", "main") == ref_a
+    assert container_img_id("res-app2", "main") == id_a
+    assert container_marker("res-app2", "main") == "BUILD-A"
 
-    # Bring registry back and take a backup of pin-app1 on B with updated data.
+    # Bring registry back and take a backup of res-app1 on B with updated data.
     subprocess.run(["docker", "start", reg_name], check=True, capture_output=True)
     _wait_for_registry(reg_port)
     db_file.write_text("data-B")
-    bk_b = kelso("backup", "run", "pin-app1")
+    bk_b = kelso("backup", "run", "res-app1")
     assert bk_b.returncode == 0, bk_b.stderr
     backup_b = bk_b.stdout.split("Backup ")[1].split()[0]
 
-    # 4. Restore pin-app1 to A (cached), verify compose ref, container ID, marker, and data
+    # 4. Restore res-app1 to A (cached), verify compose ref, container ID, marker, and data
     # after start and after another restart.
-    assert kelso("stop", "pin-app1").returncode == 0
-    rest_a = kelso("restore", "pin-app1", backup_a, "-y")
+    assert kelso("stop", "res-app1").returncode == 0
+    rest_a = kelso("restore", "res-app1", backup_a, "-y")
     assert rest_a.returncode == 0, rest_a.stderr
-    assert compose_image("pin-app1", "main") == pin_a
-    assert kelso("start", "pin-app1").returncode == 0
-    assert container_img_id("pin-app1", "main") == id_a
-    assert container_marker("pin-app1", "main") == "BUILD-A"
+    assert compose_image("res-app1", "main") == ref_a
+    assert kelso("start", "res-app1").returncode == 0
+    assert container_img_id("res-app1", "main") == id_a
+    assert container_marker("res-app1", "main") == "BUILD-A"
     assert db_file.read_text() == "data-A"
-    assert kelso("restart", "pin-app1").returncode == 0
-    assert container_img_id("pin-app1", "main") == id_a
-    assert container_marker("pin-app1", "main") == "BUILD-A"
+    assert kelso("restart", "res-app1").returncode == 0
+    assert container_img_id("res-app1", "main") == id_a
+    assert container_marker("res-app1", "main") == "BUILD-A"
     assert db_file.read_text() == "data-A"
 
     # 5. Evict A from local Docker cache; verify offline failure makes no state change.
-    assert kelso("stop", "pin-app1").returncode == 0
-    assert kelso("stop", "pin-app2").returncode == 0
+    assert kelso("stop", "res-app1").returncode == 0
+    assert kelso("stop", "res-app2").returncode == 0
     subprocess.run(
       ["docker", "image", "rm", "-f", f"{repo}@{digest_a}"],
       check=True,
@@ -763,14 +767,14 @@ image = "{tag}"
     )
     assert (
       subprocess.run(
-        ["docker", "image", "inspect", pin_a], capture_output=True
+        ["docker", "image", "inspect", ref_a], capture_output=True
       ).returncode
       != 0
     )
 
     db_file.write_text("untouched-live")
     subprocess.run(["docker", "stop", reg_name], check=True, capture_output=True)
-    failed = kelso("restore", "pin-app1", backup_a, "-y")
+    failed = kelso("restore", "res-app1", backup_a, "-y")
     assert failed.returncode == 1
     assert digest_a in failed.stderr
     assert db_file.read_text() == "untouched-live"
@@ -778,25 +782,25 @@ image = "{tag}"
     # 6. Bring registry back and restore A again to prove a real digest pull, then restore B.
     subprocess.run(["docker", "start", reg_name], check=True, capture_output=True)
     _wait_for_registry(reg_port)
-    pulled_a = kelso("restore", "pin-app1", backup_a, "-y")
+    pulled_a = kelso("restore", "res-app1", backup_a, "-y")
     assert pulled_a.returncode == 0, pulled_a.stderr
-    assert kelso("start", "pin-app1").returncode == 0
-    assert container_img_id("pin-app1", "main") == docker_out(
-      "image", "inspect", "--format", "{{.Id}}", pin_a
+    assert kelso("start", "res-app1").returncode == 0
+    assert container_img_id("res-app1", "main") == docker_out(
+      "image", "inspect", "--format", "{{.Id}}", ref_a
     )
-    assert container_marker("pin-app1", "main") == "BUILD-A"
+    assert container_marker("res-app1", "main") == "BUILD-A"
     assert db_file.read_text() == "data-A"
 
-    assert kelso("stop", "pin-app1").returncode == 0
-    rest_b = kelso("restore", "pin-app1", backup_b, "-y")
+    assert kelso("stop", "res-app1").returncode == 0
+    rest_b = kelso("restore", "res-app1", backup_b, "-y")
     assert rest_b.returncode == 0, rest_b.stderr
-    assert compose_image("pin-app1", "main") == pin_b
-    assert kelso("start", "pin-app1").returncode == 0
-    assert container_img_id("pin-app1", "main") == id_b
-    assert container_marker("pin-app1", "main") == "BUILD-B"
+    assert compose_image("res-app1", "main") == ref_b
+    assert kelso("start", "res-app1").returncode == 0
+    assert container_img_id("res-app1", "main") == id_b
+    assert container_marker("res-app1", "main") == "BUILD-B"
     assert db_file.read_text() == "data-B"
   finally:
-    for app in ("pin-app1", "pin-app2", "pin-stopped"):
+    for app in ("res-app1", "res-app2", "res-stopped"):
       kelso("stop", app)
     subprocess.run(["docker", "rm", "-f", reg_name], capture_output=True)
     subprocess.run(["docker", "image", "rm", "-f", *created_refs], capture_output=True)

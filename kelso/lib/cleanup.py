@@ -10,12 +10,12 @@ from kelso.lib.docker import (
   container_images,
   list_images,
 )
-from kelso.lib.image_pins import (
-  canonical_ref_key,
-  load_valid_pins,
-)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import AppObservation
+from kelso.lib.resolved_images import (
+  canonical_ref_key,
+  load_resolved_images,
+)
 from kelso.lib.restic import RESTIC_IMAGE
 from kelso.lib.rootfs import ROOTFS_IMAGE
 
@@ -140,21 +140,25 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
   named = {_normal(ROOTFS_IMAGE), _normal(RESTIC_IMAGE.partition("@")[0])}
   if (source := kproxy.source_dir()) is not None:
     named.add(_normal(kproxy.image_tag(source)))
-  pinned_keys: set[tuple[str, str]] = set()
+  resolved_keys: set[tuple[str, str]] = set()
   for raw_id in ctx.config.run_root.iterdir() if ctx.config.run_root.is_dir() else ():
     spec = ctx.loaded_spec(raw_id.name)
     if spec is None:
       continue
     store = ctx.existing_app_store(spec.app)
-    pins = load_valid_pins(store.list_image_pins(), spec) if store is not None else {}
+    resolved = (
+      load_resolved_images(store.list_resolved_images(), spec)
+      if store is not None
+      else {}
+    )
     for unit_name, unit in spec.run_units.items():
-      if pin := pins.get(unit_name):
-        if key := canonical_ref_key(pin):
-          pinned_keys.add(key)
+      if ref := resolved.get(unit_name):
+        if key := canonical_ref_key(ref):
+          resolved_keys.add(key)
       else:
         named.add(_normal(unit.image))
   used = container_images()
-  pinned_keys |= {k for ref in used if (k := canonical_ref_key(ref)) is not None}
+  resolved_keys |= {k for ref in used if (k := canonical_ref_key(ref)) is not None}
   keep = named | {_normal(ref) for ref in used}
   # A reference pinned by digest keeps every tag of its repository.
   pinned = {ref.split("@")[0] for ref in keep if "@" in ref}
@@ -163,7 +167,7 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
   for image in list_images():
     if any(ref in keep or ref.rpartition(":")[0] in pinned for ref in image.refs):
       continue
-    if any(canonical_ref_key(d) in pinned_keys for d in image.digests):
+    if any(canonical_ref_key(d) in resolved_keys for d in image.digests):
       continue
     short_id = image.id.removeprefix("sha256:")[:12]
     if any(ref.removeprefix("sha256:")[:12] == short_id for ref in used):

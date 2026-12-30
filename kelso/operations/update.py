@@ -6,14 +6,14 @@ from kelso.lib.apps import AppID, record_app_status
 from kelso.lib.backup import UPDATE
 from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow.app import app_config_request
-from kelso.lib.image_pins import (
-  ImageChange,
-  diff_image_pins,
-  load_valid_pins,
-  resolve_pins_for_load,
-)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import NEWER_IMAGES
+from kelso.lib.resolved_images import (
+  ImageChange,
+  diff_resolved_images,
+  load_resolved_images,
+  resolve_images_for_load,
+)
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
 from kelso.operations.backup import backup_app
@@ -98,15 +98,17 @@ def update(
   if start_after or ctx.run_state(app).running_count:
     _check_settings(spec, source, ctx)
 
-  candidate_pins = resolve_pins_for_load(spec, refresh=True)
+  candidate_images = resolve_images_for_load(spec, refresh=True)
 
   by = f"update {app}"
   with ctx.app_lock(app, by):
     store = ctx.app_store(app)
     previous = store.get_meta("loaded_version")
     old_spec = ctx.readable_spec(app)
-    old_pins = (
-      load_valid_pins(store.list_image_pins(), old_spec) if old_spec is not None else {}
+    old_resolved = (
+      load_resolved_images(store.list_resolved_images(), old_spec)
+      if old_spec is not None
+      else {}
     )
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
@@ -130,7 +132,9 @@ def update(
     should_start = running or start_after
     with ctx.kelso_lock(by):
       try:
-        loaded = load(app, source, ctx, version_change=True, image_pins=candidate_pins)
+        loaded = load(
+          app, source, ctx, version_change=True, resolved_images=candidate_images
+        )
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
@@ -143,7 +147,7 @@ def update(
           f"{e}\n{app} is stopped. To go back to "
           f"{previous or 'the old version'}, {back}"
         ) from e
-      new_pins = loaded.run_data.image_pins
+      new_resolved = loaded.run_data.resolved_images
       record_app_status(
         "updated",
         app,
@@ -158,7 +162,7 @@ def update(
       if should_start:
         try:
           started = start(app, ctx)
-          new_pins = started.run_data.image_pins
+          new_resolved = started.run_data.resolved_images
         except (ValueError, RuntimeError) as e:
           if name is None:
             raise
@@ -171,5 +175,5 @@ def update(
     name,
     running,
     should_start,
-    image_changes=diff_image_pins(old_pins, new_pins),
+    image_changes=diff_resolved_images(old_resolved, new_resolved),
   )

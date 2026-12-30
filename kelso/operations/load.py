@@ -15,14 +15,14 @@ from kelso.lib.config import (
   parse_gateway_providers,
 )
 from kelso.lib.icon import drop_icon
-from kelso.lib.image_pins import (
-  resolve_pins_for_load,
-  validate_pins_for_spec,
-  with_explicit_pins,
-)
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
+from kelso.lib.resolved_images import (
+  resolve_images_for_load,
+  validate_resolved_for_spec,
+  with_explicit_digests,
+)
 from kelso.lib.rootfs import show_to_docker
 from kelso.lib.run_layout import (
   AppRunData,
@@ -528,7 +528,7 @@ def load(
   *,
   version_change: bool = False,
   dev: bool = False,
-  image_pins: Mapping[str, str] | None = None,
+  resolved_images: Mapping[str, str] | None = None,
 ) -> LoadResult:
   with ctx.locked(f"load {app}", app):
     if dev:
@@ -561,18 +561,20 @@ def load(
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     existing_store = ctx.existing_app_store(app)
-    existing_pins = (
-      existing_store.list_image_pins() if existing_store is not None else {}
+    existing_resolved = (
+      existing_store.list_resolved_images() if existing_store is not None else {}
     )
     try:
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(previous, spec)
-      if image_pins is not None:
-        next_pins = with_explicit_pins(validate_pins_for_spec(image_pins, spec), spec)
+      if resolved_images is not None:
+        next_resolved = with_explicit_digests(
+          validate_resolved_for_spec(resolved_images, spec), spec
+        )
       else:
-        next_pins = resolve_pins_for_load(spec, existing_pins)
+        next_resolved = resolve_images_for_load(spec, existing_resolved)
     except Exception:
       _discard_incoming(run_path)
       raise
@@ -582,7 +584,7 @@ def load(
     store.clear_flags(ROUTES_UNPUBLISHED)
     store.set_meta("origin", str(bundle))
     store.set_meta("dev", dev or None)
-    store.set_image_pins(next_pins)
+    store.set_resolved_images(next_resolved)
     store.set_meta(
       "loaded_by",
       {

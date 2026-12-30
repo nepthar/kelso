@@ -21,18 +21,18 @@ from kelso.lib.backup import (
   volume_dirs,
 )
 from kelso.lib.crypto import FernetCryptoEngine
-from kelso.lib.image_pins import (
-  ImageChange,
-  diff_image_pins,
-  ensure_restored_pins,
-  load_valid_pins,
-  parse_pins,
-  read_pins_from_logtab,
-  with_explicit_pins,
-)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest_diff import format_change, manifest_diff_view
 from kelso.lib.recovery import master_key_at
+from kelso.lib.resolved_images import (
+  ImageChange,
+  diff_resolved_images,
+  ensure_restored_images,
+  load_resolved_images,
+  parse_resolved_images,
+  read_resolved_from_logtab,
+  with_explicit_digests,
+)
 from kelso.lib.restic import Restic, ResticError
 from kelso.lib.rootfs import run_as_root
 from kelso.lib.spec import AppSpec
@@ -395,38 +395,42 @@ def restore_preview(
   target_version = (
     backup_spec.version if backup_spec is not None else (backup.version or None)
   )
-  saved_pins: dict[str, str] | None = None
+  saved_resolved: dict[str, str] | None = None
   if backup_spec is not None and backup.has_config and DATA in backup.snapshots:
     config_path = f"{APP_ROOT}/{app}/config.logtab"
     raw_config: str | None = None
     try:
       raw_config = restic.dump(
-        backup.snapshots[DATA], config_path, what=f"read {app}'s saved image pins"
+        backup.snapshots[DATA], config_path, what=f"read {app}'s saved resolved images"
       )
     except ResticError as e:
       preview_warnings.append(
-        f"Could not preview saved image pins in backup {backup.id}: {e}"
+        f"Could not preview saved resolved images in backup {backup.id}: {e}"
       )
     if raw_config is not None:
       try:
-        saved_pins = with_explicit_pins(
-          parse_pins(read_pins_from_logtab(raw_config), spec=backup_spec),
+        saved_resolved = with_explicit_digests(
+          parse_resolved_images(
+            read_resolved_from_logtab(raw_config), spec=backup_spec
+          ),
           backup_spec,
         )
       except ValueError as e:
-        backup_errors.append(f"Saved image pins in backup {backup.id} are invalid: {e}")
+        backup_errors.append(
+          f"Saved resolved images in backup {backup.id} are invalid: {e}"
+        )
 
   current_store = ctx.existing_app_store(app)
-  current_pins = (
-    load_valid_pins(current_store.list_image_pins(), current_spec)
+  current_resolved = (
+    load_resolved_images(current_store.list_resolved_images(), current_spec)
     if current_spec is not None and current_store is not None
     else {}
   )
   image_changes = (
-    diff_image_pins(current_pins, saved_pins)
+    diff_resolved_images(current_resolved, saved_resolved)
     if backup_spec is not None
-    and saved_pins is not None
-    and (current_pins or saved_pins)
+    and saved_resolved is not None
+    and (current_resolved or saved_resolved)
     else ()
   )
 
@@ -542,15 +546,18 @@ def _restore_from(
       f"nothing was changed.\n{e}"
     ) from e
 
-  saved_pins: dict[str, str] = {}
+  saved_resolved: dict[str, str] = {}
   if spec is not None:
     try:
-      saved_pins = with_explicit_pins(
-        parse_pins(read_pins_from_logtab(tree / "config.logtab"), spec=spec), spec
+      saved_resolved = with_explicit_digests(
+        parse_resolved_images(
+          read_resolved_from_logtab(tree / "config.logtab"), spec=spec
+        ),
+        spec,
       )
     except ValueError as e:
       raise ValueError(
-        f"Backup {plan.backup.id} of {app} has invalid image pins; "
+        f"Backup {plan.backup.id} of {app} has invalid resolved images; "
         f"nothing was changed.\n{e}"
       ) from e
 
@@ -569,7 +576,7 @@ def _restore_from(
     raise ValueError(f"Cannot restore {app}; nothing was changed. {safety.note}")
 
   if spec is not None:
-    ensure_restored_pins(spec, saved_pins)
+    ensure_restored_images(spec, saved_resolved)
 
   pre: str | None = None
   safety_unloaded = False
