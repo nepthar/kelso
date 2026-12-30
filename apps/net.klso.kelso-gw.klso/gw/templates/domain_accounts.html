@@ -25,7 +25,18 @@
 </table></div>
 {% if not rows %}{{ empty("No domain accounts yet.") }}{% endif %}
 {% endcall %}
-<p class="muted"><a href="/admin/domain-accounts/anyone">Access for anyone</a> · {{ count(anyone_grants, "grant") }} for everyone who connects, signed in or not.</p>
+{% call card("Groups") %}
+<div class="scroll"><table class="rows people">
+  <thead><tr><th>Name</th><th>Covers</th><th>Grants</th></tr></thead>
+  <tbody>
+  <tr data-href="/admin/domain-accounts/anyone">
+    <td class="name"><a href="/admin/domain-accounts/anyone">Anyone</a></td>
+    <td class="covers">Everyone who connects, signed in or not</td>
+    <td>{{ count(anyone_grants, "grant") }}</td>
+  </tr>
+  </tbody>
+</table></div>
+{% endcall %}
 {% endblock %}
 
 {% block dialogs %}
