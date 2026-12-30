@@ -104,9 +104,9 @@ def describe(
     )
 
   store = ctx.existing_app_store(spec.app) if run_data else None
-  binds = store.list_binds() if store else {}
+  binds = run_data.binds if run_data else {}
   bulk = store.backed_up_bulk() if store else set()
-  dev = run_data is not None and ctx.dev_source(spec.app) is not None
+  dev = run_data is not None and run_data.dev_source is not None
   backup_note = None
   if run_data:
     backup_note = (

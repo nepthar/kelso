@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from kelso.lib.app_config import (
   ConfigSource,
+  ResolvedValue,
   resolve_config,
   resolved_network_mode,
   unset_refusal,
@@ -13,7 +15,6 @@ from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, format_gateway_providers
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.manifest import NETWORK_MODES
 from kelso.lib.options import APP_OPTIONS
-from kelso.lib.run_layout import resolved_subdomain
 from kelso.lib.spec import PRIMARY_ROUTE_NAME, AppSpec
 from kelso.lib.util import PUBLIC_ROUTE_SCHEME
 
@@ -28,9 +29,11 @@ BACKUP_CHOICES = ("on", "off")
 NETWORK_FIELD = "network.mode"
 
 
-def config_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
+def config_fields(
+  spec: AppSpec, values: Mapping[str, ResolvedValue]
+) -> list[ConfigField]:
   fields = []
-  for name, resolved in resolve_config(spec, store).items():
+  for name, resolved in values.items():
     config = resolved.config
     option = APP_OPTIONS.get(name)
     fields.append(
@@ -70,7 +73,7 @@ def _bind_fields(
 
 
 def _route_fields(
-  spec: AppSpec, ctx: KelsoCtx, store: AppStore | None
+  spec: AppSpec, ctx: KelsoCtx, store: AppStore | None, app_subdomain: str | None
 ) -> list[ConfigField]:
   assignments = store.list_route_assignments() if store else {}
   tags = tuple(
@@ -78,7 +81,6 @@ def _route_fields(
     for tag in sorted(ctx.config.gateway_providers)
     if tag != NONE_GATEWAY_PROVIDER_TAG
   )
-  app_subdomain = resolved_subdomain(spec, ctx)
   return [
     ConfigField(
       name=f"{ROUTE_PREFIX}{name}",
@@ -140,12 +142,13 @@ def network_field(spec: AppSpec, store: AppStore | None) -> ConfigField:
 
 def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
   store = ctx.existing_app_store(spec.app)
+  values = resolve_config(spec, store)
   return ConfigRequest(
     title=str(spec.app),
     fields=(
-      *config_fields(spec, store),
+      *config_fields(spec, values),
       *_bind_fields(spec, ctx, store),
-      *_route_fields(spec, ctx, store),
+      *_route_fields(spec, ctx, store, values["subdomain"].value),
       *(_backup_fields(spec, store) if ctx.dev_source(spec.app) is None else []),
       network_field(spec, store),
     ),

@@ -2419,8 +2419,12 @@ def test_status_app_says_each_volumes_kind_and_when_nothing_runs(kelso_env):
 def test_status_shows_each_section(kelso_env):
   assert kelso_env.start(BASIC, "admin_user=root").returncode == 0
 
+  before = len(_docker_calls(kelso_env))
   shown = kelso_env.run("status")
   assert shown.returncode == 0, shown.stderr
+  calls = _docker_calls(kelso_env)[before:]
+  assert sum(call[0] == "ps" for call in calls) == 1
+  assert calls.count(["info", "--format", "json"]) == 1
   sections = [block.splitlines()[0] for block in shown.stdout.split("\n\n")]
   assert sections[1:] == [
     "Apps",

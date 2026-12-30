@@ -119,6 +119,9 @@ def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
   resolved = resolve_value(spec, reader, "db_pass")
   assert resolved.value is None
   assert says in (resolved.problem or "")
+  values = resolve_config(spec, reader)
+  assert values["db_pass"] == resolved
+  assert values["admin_user"].value == "alice"
   assert config_status(spec, reader) == "missing"
   generate_missing_config(spec, reader)
   assert writer.stored_config("db_pass") == made
@@ -149,22 +152,19 @@ def test_unset_refuses_what_has_no_default_to_go_back_to(spec, store, name, says
 
 
 def test_subdomain_is_held_while_a_route_is_published(spec, store):
-  _hold_subdomain(spec, store)
+  _hold_subdomain(spec, store, published=False)
   assert store.stored_config("subdomain") is None
 
-  store.set_route_assignment("main", ["web"])
-  _hold_subdomain(spec, store)
+  _hold_subdomain(spec, store, published=True)
   held = resolve_value(spec, store, "subdomain")
   assert (held.value, held.source) == ("example", ConfigSource.PUBLISHED)
 
-  store.set_route_assignment("main", [])
-  _hold_subdomain(spec, store)
+  _hold_subdomain(spec, store, published=False)
   assert resolve_value(spec, store, "subdomain").source is ConfigSource.DEFAULT
 
 
 def test_unsetting_a_held_subdomain_marks_routes_pending(spec, store, tmp_path):
-  store.set_route_assignment("main", ["web"])
-  _hold_subdomain(spec, store)
+  _hold_subdomain(spec, store, published=True)
   store.set_meta("started_at", "now")
   assert unset_config(spec, store, "subdomain") is True
   assert changes_since_start(tmp_path / "app.logtab").routes
@@ -172,7 +172,7 @@ def test_unsetting_a_held_subdomain_marks_routes_pending(spec, store, tmp_path):
 
 def test_subdomain_the_operator_set_is_never_released(spec, store):
   store.set_config("subdomain", False, "mine")
-  _hold_subdomain(spec, store)
+  _hold_subdomain(spec, store, published=False)
   assert resolve_value(spec, store, "subdomain").source is ConfigSource.SET
 
 

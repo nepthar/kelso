@@ -29,7 +29,6 @@ from kelso.lib.run_layout import (
   AssignedRoute,
   load_run_data,
   network_mode,
-  resolved_subdomain,
   write_compose,
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
@@ -106,13 +105,14 @@ def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
       logger.error(f"{config_name}: {e}")
 
 
-def _hold_subdomain(spec: AppSpec, store: AppStore) -> None:
-  published = any(store.get_route_assignment(name) for name in spec.routes)
+def _hold_subdomain(spec: AppSpec, store: AppStore, published: bool) -> str | None:
   current = resolve_value(spec, store, "subdomain")
   if published and current.source is ConfigSource.DEFAULT and current.value:
     store.set_config("subdomain", False, current.value, ConfigSource.PUBLISHED)
   elif not published and current.source is ConfigSource.PUBLISHED:
     store.unset_config("subdomain")
+    return resolve_value(spec, store, "subdomain").value
+  return current.value
 
 
 def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
@@ -123,8 +123,15 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
     return
 
   store = ctx.app_store(spec.app)
-  _hold_subdomain(spec, store)
-  app_subdomain = resolved_subdomain(spec, ctx)
+  free = hdb.free_ports(
+    item.host_port
+    for item in (*spec.routes.values(), *spec.ports.values())
+    if not item.needs_allocation
+  )
+  assignments = store.list_route_assignments() if spec.routes else {}
+  app_subdomain = _hold_subdomain(
+    spec, store, any(assignments.get(name) for name in spec.routes)
+  )
   for route_name, route in spec.routes.items():
     if not app_subdomain:
       raise ValueError(
@@ -135,10 +142,10 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
       name=route_name,
       subdomain=route.subdomain(app_subdomain),
       run_unit_name=route.run_unit_name,
-      host_port=hdb.next_free_port() if route.needs_allocation else route.host_port,
+      host_port=next(free) if route.needs_allocation else route.host_port,
       container_port=route.container_port,
       scheme=route.scheme,
-      providers=tuple(store.get_route_assignment(route_name) or ()),
+      providers=tuple(assignments.get(route_name, ())),
     )
     hdb.set_route(spec.app, route_name, assigned.record())
 
@@ -146,24 +153,12 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
     assigned_port = AssignedPort(
       name=port_name,
       run_unit_name=port.run_unit_name,
-      host_port=hdb.next_free_port() if port.needs_allocation else port.host_port,
+      host_port=next(free) if port.needs_allocation else port.host_port,
       container_port=port.container_port,
       proto=port.proto,
       type=port.type,
     )
     hdb.set_port(spec.app, port_name, assigned_port.record())
-
-
-def _apply_default_route_assignments(spec: AppSpec, ctx: KelsoCtx) -> None:
-  store = ctx.app_store(spec.app)
-  default = ctx.config.default_gateway_provider
-  for route_name, route in spec.routes.items():
-    if store.has_route_assignment(route_name):
-      continue
-    if not route.admin:
-      store.set_route_assignment(
-        route_name, [] if default == NONE_GATEWAY_PROVIDER_TAG else [default]
-      )
 
 
 def _existing_volume_kinds(volumes_root: Path) -> dict[str, str]:
@@ -282,9 +277,11 @@ class LoadResult:
 
 
 def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
-  store = ctx.app_store(run_data.app)
+  if not run_data.routes:
+    return False
+  assignments = ctx.app_store(run_data.app).list_route_assignments()
   return any(
-    route.providers != tuple(store.get_route_assignment(name) or ())
+    route.providers != tuple(assignments.get(name, ()))
     for name, route in run_data.routes.items()
   )
 
@@ -599,9 +596,13 @@ def load(
       if was_loaded:
         take_down_routes(app, ctx)
 
-      generate_missing_config(spec, ctx.app_store(spec.app))
-      if not dev:
-        _apply_default_route_assignments(spec, ctx)
+      generate_missing_config(spec, store)
+      if not dev and spec.routes:
+        default = ctx.config.default_gateway_provider
+        store.default_routes(
+          (name for name, route in spec.routes.items() if not route.admin),
+          [] if default == NONE_GATEWAY_PROVIDER_TAG else [default],
+        )
 
       try:
         run_data = materialize(spec, ctx)

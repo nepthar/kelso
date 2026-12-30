@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from kelso.lib import kproxy
+from kelso.lib.app_config import ConfigSource, ResolvedValue
 from kelso.lib.apps import AppID
 from kelso.lib.config import PLACEHOLDER_DOMAIN
 from kelso.lib.manifest import ConfigError, parse_manifest
@@ -14,7 +15,6 @@ from kelso.lib.run_layout import (
   AssignedPort,
   AssignedRoute,
   ConfigIssue,
-  ConfigValue,
   Restricted,
   _host_mounts,
   _route_urls,
@@ -41,7 +41,7 @@ def run_data(
   app_domain: str | None = None,
   domain: str = "home.example",
   host_ports: dict[str, int] | None = None,
-  config_values: dict[str, ConfigValue] | None = None,
+  config_values: dict[str, ResolvedValue] | None = None,
   host_mounts: tuple[dict, ...] = (),
   issues: tuple[ConfigIssue, ...] = (),
   assignments: dict[str, list[str]] | None = None,
@@ -708,8 +708,12 @@ def test_config_env_names_every_value_including_the_unset_ones():
     app_domain=None,
     volume_links={},
     config_values={
-      "admin_user": ConfigValue(AppConfig("admin_user", False, None), "alice"),
-      "api_key": ConfigValue(AppConfig("api_key", True, None), None),
+      "admin_user": ResolvedValue(
+        AppConfig("admin_user", False, None), "alice", ConfigSource.SET
+      ),
+      "api_key": ResolvedValue(
+        AppConfig("api_key", True, None), None, ConfigSource.MISSING
+      ),
     },
     routes={},
     route_urls={},

@@ -32,7 +32,6 @@ from kelso.lib.repo import LOCAL_REPO, bound_apps
 from kelso.lib.run_layout import (
   AppRunData,
   load_run_data,
-  resolved_subdomain,
   shown_environment,
 )
 from kelso.lib.spec import AppSpec
@@ -52,9 +51,9 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
   try:
     spec = ctx.loaded_spec(observation.app_id)
   except ValueError:
-    return _summary(app_facts(observation, ctx, None), None, broken=True)
+    return app_summary(app_facts(observation, ctx, None), None, broken=True)
   facts = app_facts(observation, ctx, spec)
-  view = _summary(facts, spec)
+  view = app_summary(facts, spec)
   if spec is None:
     return view
   run_data = facts.run_data or load_run_data(spec, ctx)
@@ -448,11 +447,11 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
     spec = ctx.loaded_spec(app_id)
   except ValueError as e:
     return {
-      **_summary(app_facts(observation, ctx, None), None, broken=True),
+      **app_summary(app_facts(observation, ctx, None), None, broken=True),
       "issues": [{"problem": str(e)}],
     }
   facts = app_facts(observation, ctx, spec)
-  view = _summary(facts, spec)
+  view = app_summary(facts, spec)
 
   if spec is None:
     return view
@@ -467,7 +466,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       "author": spec.author,
       "url": spec.url,
       "access": access_view(spec, ctx),
-      "subdomain": resolved_subdomain(spec, ctx),
+      "subdomain": run_data.config_values["subdomain"].value,
       "network_mode": run_data.network_mode,
       "run_path": str(ctx.loaded_paths(app_id).run_path),
       "manifest_text": ctx.loaded_paths(app_id).manifest_path.read_text(),
@@ -505,7 +504,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   return view
 
 
-def _summary(
+def app_summary(
   facts: AppFacts, spec: AppSpec | None, *, broken: bool = False
 ) -> dict[str, Any]:
   observation = facts.observation

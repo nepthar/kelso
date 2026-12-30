@@ -375,7 +375,7 @@ def test_run_group_is_a_choice_and_its_default_stays_unset(kelso_env):
 def test_a_stored_secret_is_not_shown_when_the_manifest_stops_calling_it_one(
   tmp_path, kelso_env
 ):
-  from kelso.lib.configflow.app import config_fields
+  from kelso.lib.configflow.app import app_config_request
   from tests.conftest import spec_of
   from tests.test_api import ctx
 
@@ -388,7 +388,7 @@ def test_a_stored_secret_is_not_shown_when_the_manifest_stops_calling_it_one(
   store = ctx().app_store("demo")
   store.set_config("token", True, "hunter2")
 
-  (field,) = [f for f in config_fields(spec, store) if f.name == "token"]
+  field = app_config_request(spec, ctx()).field("token")
 
   assert field.value is None
   assert not field.is_set

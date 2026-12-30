@@ -17,9 +17,9 @@ from kelso.lib import views
 from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID, read_app_status
-from kelso.lib.backup import backup_health
+from kelso.lib.backup import BackupHealth, backup_health
 from kelso.lib.bundle import is_pathlike, load_bundle
-from kelso.lib.doctor import diagnose, run_problem
+from kelso.lib.doctor import InspectedApp, diagnose_host, inspect_apps, run_problem
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
@@ -76,14 +76,15 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.json or args.all:
     raise ValueError(f"{'--json' if args.json else '--all'} needs an APP")
   with ctx.kelso_lock("status"):
+    apps = inspect_apps(ctx)
+    health = backup_health(ctx)
     sections = [
       _host(),
-      _apps(ctx),
-      _routes(ctx),
+      *_apps_and_routes(apps, ctx),
       _locations(ctx),
       _volumes(ctx),
-      _backups(ctx),
-      _doctor(ctx),
+      _backups(health),
+      _doctor(ctx, apps, health),
     ]
   print("\n\n".join(sections))
 
@@ -103,43 +104,38 @@ def _host() -> str:
   )
 
 
-def _apps(ctx: KelsoCtx) -> str:
+def _apps_and_routes(apps: list[InspectedApp], ctx: KelsoCtx) -> tuple[str, str]:
   rows = []
-  for app in views.apps_view(ctx):
+  lines = []
+  for inspected in apps:
+    observation, spec = inspected.observation, inspected.spec
+    if not observation.loaded:
+      continue
+    facts = app_facts(observation, ctx, spec)
+    app = views.app_summary(facts, spec, broken=inspected.manifest_error is not None)
     running, total = app["containers"]["running"], app["containers"]["total"]
     config = app["configured"] or "-"
-    if "needs_restart" in app["lists"]:
+    if facts.needs_restart:
       config += ", restart to apply"
-    spec = ctx.readable_spec(app["app_id"])
-    note = waiting_note(spec, ctx) if spec is not None else ""
-    if note:
-      config += f", {note}"
+    if spec and facts.run_data:
+      if note := waiting_note(facts, ctx):
+        config += f", {note}"
+      for url in published_urls(spec, facts.run_data, ctx):
+        lines.append(f"{spec.app}: {url}")
     rows.append(
       (
-        app["app_id"],
-        f"{app['status']} {running}/{total}" if total else app["status"],
+        observation.app_id,
+        f"{facts.status} {running}/{total}" if total else facts.status,
         config,
-        app["last_action"] or "-",
+        observation.last_action or "-",
       )
     )
-  if not rows:
-    return "Apps\nNone loaded."
-  table = tabulate(rows, headers=["APP", "STATUS", "CONFIG", "LAST ACTION"])
-  return f"Apps\n{table}"
-
-
-def _routes(ctx: KelsoCtx) -> str:
-  lines = []
-  for observation in ctx.observations():
-    try:
-      spec = ctx.loaded_spec(observation.app_id) if observation.loaded else None
-    except ValueError:
-      continue
-    if spec is None:
-      continue
-    for url in published_urls(spec, load_run_data(spec, ctx), ctx):
-      lines.append(f"{observation.app_id}: {url}")
-  return "Routes\n" + ("\n".join(lines) or "None published.")
+  table = (
+    tabulate(rows, headers=["APP", "STATUS", "CONFIG", "LAST ACTION"])
+    if rows
+    else "None loaded."
+  )
+  return f"Apps\n{table}", "Routes\n" + ("\n".join(lines) or "None published.")
 
 
 def _locations(ctx: KelsoCtx) -> str:
@@ -202,8 +198,7 @@ def _volumes(ctx: KelsoCtx) -> str:
   return table
 
 
-def _backups(ctx: KelsoCtx) -> str:
-  health = backup_health(ctx)
+def _backups(health: BackupHealth) -> str:
   if health.paused:
     return "Backups    schedule paused by dev_mode; `kelso backup run` skips dev apps"
   last = health.last_run
@@ -216,8 +211,8 @@ def _backups(ctx: KelsoCtx) -> str:
   return line
 
 
-def _doctor(ctx: KelsoCtx) -> str:
-  prognosis = diagnose(ctx)
+def _doctor(ctx: KelsoCtx, apps: list[InspectedApp], health: BackupHealth) -> str:
+  prognosis = diagnose_host(ctx, apps, health)
   found = f"{len(prognosis.problems)} problems, {len(prognosis.warnings)} warnings"
   if prognosis.problems or prognosis.warnings:
     found += "; see `kelso doctor`"
@@ -261,12 +256,13 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
   with ctx.locked(f"status {app}", app):
     loaded = ctx.loaded_spec(app)
     spec = loaded or ctx.bundle_spec(app)
-    dev = ctx.dev_source(app) if loaded is not None else None
+    dev = None
 
     notes: tuple[str, ...] = ()
     if loaded is not None:
       facts = app_facts(observe(app, ctx), ctx, loaded)
-      if problem := run_problem(facts):
+      dev = facts.run_data.dev_source if facts.run_data else None
+      if problem := run_problem(facts.observation, facts.status):
         notes += (problem,)
       if facts.needs_reload:
         again = f"--dev {dev}" if dev else str(app)

@@ -223,14 +223,8 @@ def collect_observations(
 ) -> dict[str, AppObservation]:
   inventory = ctx.inventory
   docker = load_kelso_run_unit_status()
-  db_ids = set(ctx.kelso_db.app_ids())
-  app_ids = (
-    {e.app_id for e in inventory.catalog}
-    | inventory.loaded
-    | set(inventory.origins)
-    | set(docker)
-    | db_ids
-  )
+  db_ids = ctx.kelso_db.app_ids()
+  app_ids = inventory.known | set(docker) | db_ids
   if only is not None:
     app_ids &= {str(only)}
 
@@ -243,10 +237,16 @@ def collect_observations(
     action = actions.get(raw_id)
     loaded = app_id in inventory.loaded
     kept = app_id in inventory.origins
-    store = ctx.app_store(app_id) if loaded and kept else None
+    meta = (
+      ctx.app_store(app_id).metadata(
+        "loaded_version", NEWER_IMAGES, STOPPED_BY_OPERATOR, FAILURE
+      )
+      if loaded and kept
+      else {}
+    )
     pending = (
       changes_since_start(ctx.config.app_config_path(app_id))
-      if store is not None
+      if loaded and kept
       else PendingChanges()
     )
     observations[app_id] = AppObservation(
@@ -261,13 +261,13 @@ def collect_observations(
       db_present=raw_id in db_ids,
       last_action=action[1] if action else None,
       changes_pending=pending.any,
-      loaded_version=store.get_meta("loaded_version") if store is not None else None,
+      loaded_version=meta.get("loaded_version"),
       source_version=(
-        _source_version(inventory.origins[app_id]) if store is not None else None
+        _source_version(inventory.origins[app_id]) if loaded and kept else None
       ),
-      newer_images=tuple(store.get_meta(NEWER_IMAGES) or ()) if store else (),
-      stopped=bool(store.get_meta(STOPPED_BY_OPERATOR)) if store else False,
-      failure=store.get_meta(FAILURE) or None if store else None,
+      newer_images=tuple(meta.get(NEWER_IMAGES) or ()),
+      stopped=bool(meta.get(STOPPED_BY_OPERATOR)),
+      failure=meta.get(FAILURE) or None,
     )
   return observations
 

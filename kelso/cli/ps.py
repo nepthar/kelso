@@ -52,7 +52,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       if spec is not None and facts is not None:
         kind = "service" if facts.service else "app"
         dev = "dev" if facts.dev else None
-        status = ", ".join(filter(None, (status, dev, waiting_note(spec, ctx))))
+        status = ", ".join(filter(None, (status, dev, waiting_note(facts, ctx))))
       rows.append(
         (
           observation.app_id,
