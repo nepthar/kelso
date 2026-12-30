@@ -10,7 +10,7 @@ from kelso.lib.image_pins import (
   ImageChange,
   diff_image_pins,
   load_valid_pins,
-  prepare_update_pins,
+  resolve_pins_for_load,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import NEWER_IMAGES
@@ -18,7 +18,7 @@ from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
 from kelso.operations.backup import backup_app
 from kelso.operations.load import load
-from kelso.operations.run import capture_running_pins, start, stop
+from kelso.operations.run import start, stop
 from kelso.operations.updown import DEFAULT_WAIT, ensure_ready, go_back
 
 
@@ -98,23 +98,22 @@ def update(
   if start_after or ctx.run_state(app).running_count:
     _check_settings(spec, source, ctx)
 
-  candidate_pins = prepare_update_pins(spec)
+  candidate_pins = resolve_pins_for_load(spec, refresh=True)
 
   by = f"update {app}"
   with ctx.app_lock(app, by):
     store = ctx.app_store(app)
     previous = store.get_meta("loaded_version")
     old_spec = ctx.readable_spec(app)
+    old_pins = (
+      load_valid_pins(store.list_image_pins(), old_spec) if old_spec is not None else {}
+    )
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
       if running or start_after:
         _check_settings(spec, source, ctx)
       if running:
-        capture_running_pins(app, ctx, allow_unverified=True)
         stop(app, ctx)
-    old_pins = (
-      load_valid_pins(store.list_image_pins(), old_spec) if old_spec is not None else {}
-    )
     name = None
     if backup:
       try:

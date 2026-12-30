@@ -64,10 +64,22 @@ def test_cleanup_keeps_the_images_kelso_runs_itself(kelso_env):
 
 
 def test_cleanup_removes_only_images_nothing_uses(kelso_env):
+  from kelso.lib.config import load_config_file
+  from kelso.lib.image_pins import pin_digest
+  from kelso.lib.kelso import KelsoCtx
+
   assert kelso_env.run("load", BASIC).returncode == 0
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  pinned = pin_digest(ctx.app_store(BASIC).list_image_pins()["main"])
   kelso_env.set_images(
     [
-      {"ID": "aaa", "Repository": "alpine", "Tag": "latest", "Size": "8MB"},
+      {
+        "ID": "aaa",
+        "Repository": "alpine",
+        "Tag": "latest",
+        "Digest": pinned,
+        "Size": "8MB",
+      },
       {"ID": "bbb", "Repository": "alpine", "Tag": "3.0", "Size": "5MB"},
       {"ID": "ccc", "Repository": "<none>", "Tag": "<none>", "Size": "1kB"},
       {"ID": "ddd", "Repository": "someone/else", "Tag": "1", "Size": "2GB"},

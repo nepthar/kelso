@@ -16,7 +16,7 @@ from kelso.lib.config import (
 )
 from kelso.lib.icon import drop_icon
 from kelso.lib.image_pins import (
-  ensure_pins_for_spec,
+  resolve_pins_for_load,
   validate_pins_for_spec,
   with_explicit_pins,
 )
@@ -572,7 +572,7 @@ def load(
       if image_pins is not None:
         next_pins = with_explicit_pins(validate_pins_for_spec(image_pins, spec), spec)
       else:
-        next_pins = ensure_pins_for_spec(spec, existing_pins, allow_pull=False)
+        next_pins = resolve_pins_for_load(spec, existing_pins)
     except Exception:
       _discard_incoming(run_path)
       raise

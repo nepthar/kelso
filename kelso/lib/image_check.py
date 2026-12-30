@@ -7,12 +7,7 @@ import subprocess
 
 from kelso.lib.apps import AppID
 from kelso.lib.docker import DockerError, has_buildx, registry_digest
-from kelso.lib.image_pins import (
-  load_valid_pins,
-  local_matching_digests,
-  pin_digest,
-  unit_never_pulls,
-)
+from kelso.lib.image_pins import load_valid_pins, pin_digest, unit_never_pulls
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
@@ -43,20 +38,12 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
     pins = load_valid_pins(store.list_image_pins(), spec)
     loaded.append((app, spec, store, pins))
 
-  local_cache: dict[str, set[str]] = {}
-  to_query: set[str] = set()
-  for _, spec, _, pins in loaded:
-    for unit_name, unit in spec.run_units.items():
-      if "@" in unit.image or unit_never_pulls(unit):
-        continue
-      if unit_name in pins:
-        to_query.add(unit.image)
-      else:
-        if unit.image not in local_cache:
-          local_cache[unit.image] = set(local_matching_digests(unit.image))
-        if local_cache[unit.image]:
-          to_query.add(unit.image)
-
+  to_query: set[str] = {
+    unit.image
+    for _, spec, _, pins in loaded
+    for unit_name, unit in spec.run_units.items()
+    if unit_name in pins and "@" not in unit.image and not unit_never_pulls(unit)
+  }
   remote_by_image = {image: _remote_digest(image) for image in sorted(to_query)}
 
   found: dict[AppID, list[str]] = {}
@@ -67,17 +54,12 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
       if "@" in unit.image or unit_never_pulls(unit):
         continue
       pin = pins.get(unit_name)
+      if pin is None:
+        continue
       remote = remote_by_image.get(unit.image)
-      if pin is not None:
-        is_newer = (
-          remote != pin_digest(pin) if remote is not None else unit.image in before
-        )
-      else:
-        local = local_cache.get(unit.image, set())
-        if not local:
-          is_newer = False
-        else:
-          is_newer = remote not in local if remote is not None else unit.image in before
+      is_newer = (
+        remote != pin_digest(pin) if remote is not None else unit.image in before
+      )
       if is_newer:
         now_set.add(unit.image)
     now = sorted(now_set)

@@ -2,17 +2,14 @@
 
 import json
 import re
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
 from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
 
 from kelso.lib.docker import (
   DockerError,
-  container_image_id,
-  image_exists,
   image_id,
-  local_repo_digests,
   pull_image,
   registry_digest,
 )
@@ -215,35 +212,6 @@ def with_explicit_pins(pins: Mapping[str, str], spec: AppSpec) -> dict[str, str]
   return complete
 
 
-def local_matching_digests(declared: str, target: str | None = None) -> list[str]:
-  decl_repo, _, _ = split_image_ref(declared)
-  want = canonical_repo(decl_repo)
-  found: list[str] = []
-  for ref in local_repo_digests(target or declared):
-    key = canonical_ref_key(ref)
-    if key is not None and key[0] == want and key[1] not in found:
-      found.append(key[1])
-  return found
-
-
-def _pin_from_local(declared: str, target: str) -> str | None:
-  if explicit := explicit_pin_for(declared):
-    return explicit
-  digests = local_matching_digests(declared, target)
-  if len(digests) != 1:
-    return None
-  return f"{declared}@{digests[0]}"
-
-
-def cached_pin_for(image: str) -> str | None:
-  return _pin_from_local(image, image)
-
-
-def container_pin_for(container_id: str, image: str) -> str | None:
-  cid_image = container_image_id(container_id)
-  return _pin_from_local(image, cid_image) if cid_image else None
-
-
 def _verify_local_pin(pin: str) -> None:
   if image_id(pin) is None:
     raise ValueError(f"Pulled {pin}, but Docker could not verify it locally")
@@ -267,75 +235,30 @@ def resolve_and_pull_pin(image: str, *, force_pull: bool = False) -> str:
   return pin
 
 
-def prepare_update_pins(spec: AppSpec) -> dict[str, str]:
-  cache: dict[tuple[str, bool], str | None] = {}
-  pins: dict[str, str] = {}
-  for unit_name, unit in spec.run_units.items():
-    never = unit_never_pulls(unit)
-    key = (unit.image, never)
-    if key not in cache:
-      cache[key] = (
-        cached_pin_for(unit.image) if never else resolve_and_pull_pin(unit.image)
-      )
-    if (pin := cache[key]) is not None:
-      pins[unit_name] = pin
-  return pins
-
-
-def ensure_pins_for_spec(
+def resolve_pins_for_load(
   spec: AppSpec,
-  existing_raw: object,
+  existing_raw: Mapping[str, str] | None = None,
   *,
-  running_containers: Mapping[str, str] | None = None,
-  allow_pull: bool = True,
-  only_units: Set[str] | None = None,
+  refresh: bool = False,
 ) -> dict[str, str]:
-  existing = load_valid_pins(existing_raw, spec)
-  running = running_containers or {}
+  existing = {} if refresh else load_valid_pins(existing_raw, spec)
   pins: dict[str, str] = {}
   pulled: dict[str, str] = {}
 
-  def pull_once(image: str) -> str:
-    if image not in pulled:
-      pulled[image] = resolve_and_pull_pin(image)
-    return pulled[image]
-
   for unit_name, unit in spec.run_units.items():
-    if only_units is not None and unit_name not in only_units:
-      if unit_name in existing:
-        pins[unit_name] = existing[unit_name]
-      continue
-    if unit_name in existing:
-      pins[unit_name] = existing[unit_name]
-      continue
-
-    if explicit := explicit_pin_for(unit.image):
-      pins[unit_name] = explicit
-      continue
-
-    policy = unit_pull_policy(unit)
     if unit_never_pulls(unit):
-      if pin := cached_pin_for(unit.image):
-        pins[unit_name] = pin
       continue
-
-    if policy == "always":
-      if allow_pull:
-        pins[unit_name] = pull_once(unit.image)
+    if (
+      not refresh
+      and unit_pull_policy(unit) != "always"
+      and (kept := existing.get(unit_name)) is not None
+      and image_id(kept) is not None
+    ):
+      pins[unit_name] = kept
       continue
-
-    # Existing running container with no stored pin: only trust its verified image.
-    if cid := running.get(unit_name):
-      if pin := container_pin_for(cid, unit.image):
-        pins[unit_name] = pin
-      continue
-
-    if pin := cached_pin_for(unit.image):
-      pins[unit_name] = pin
-      continue
-    if not allow_pull or image_exists(unit.image):
-      continue
-    pins[unit_name] = pull_once(unit.image)
+    if unit.image not in pulled:
+      pulled[unit.image] = resolve_and_pull_pin(unit.image)
+    pins[unit_name] = pulled[unit.image]
   return pins
 
 

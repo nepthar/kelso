@@ -25,7 +25,6 @@ from kelso.lib.image_pins import (
   ImageChange,
   diff_image_pins,
   ensure_restored_pins,
-  explicit_pin_for,
   load_valid_pins,
   parse_pins,
   read_pins_from_logtab,
@@ -84,9 +83,7 @@ class RestorePreview:
   safety: SafetyBackupPlan
   manifest_diff: dict[str, Any] | None
   manifest_diff_note: str | None
-  mutable_images: tuple[str, ...] = ()
   image_changes: tuple[ImageChange, ...] = ()
-  pinned_images: bool = False
   backup_errors: tuple[str, ...] = ()
   preview_warnings: tuple[str, ...] = ()
 
@@ -134,16 +131,6 @@ class RestorePreview:
       ),
       ("Safety backup", self.safety.note),
     ]
-    if self.mutable_images:
-      rows.append(
-        (
-          "Images",
-          f"unpinned ({', '.join(self.mutable_images)}); "
-          "may pull or run a different build than when backed up",
-        )
-      )
-    elif self.pinned_images:
-      rows.append(("Images", "pinned by digest"))
     lines = [
       f"Restore {self.app_id} from {self.backup.id} ({self.backup.time}{reason})",
       "",
@@ -188,7 +175,6 @@ class RestorePreview:
       "safety_backup_note": self.safety.note,
       "manifest_diff": self.manifest_diff,
       "manifest_diff_note": self.manifest_diff_note,
-      "mutable_images": list(self.mutable_images),
       "image_changes": [
         {
           "unit": c.unit,
@@ -209,7 +195,6 @@ class RestoreResult:
   backup: Backup
   safety_backup_id: str | None
   loaded: bool
-  mutable_images: tuple[str, ...] = ()
   safety_backup_unloaded: bool = False
 
   def summary(self) -> str:
@@ -232,13 +217,6 @@ class RestoreResult:
         f"config are restored, and it remains unloaded. Load it with "
         f"`kelso load {self.app_id}`."
       )
-    if self.mutable_images:
-      listed = ", ".join(self.mutable_images)
-      verb = "is" if len(self.mutable_images) == 1 else "are"
-      lines.append(
-        f"Note: {listed} {verb} not digest-pinned, so starting may run a "
-        f"different image build than when this backup was taken."
-      )
     if self.safety_backup_id:
       if self.safety_backup_unloaded:
         lines.append(
@@ -259,19 +237,6 @@ def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
       f"App {app} has {running_count} running Kelso-labeled container(s); "
       f"run `kelso stop {app}` first"
     )
-
-
-def _mutable_images(
-  spec: AppSpec, pins: dict[str, str] | None = None
-) -> tuple[str, ...]:
-  pinned = pins or {}
-  return tuple(
-    dict.fromkeys(
-      unit.image
-      for name, unit in spec.run_units.items()
-      if name not in pinned and explicit_pin_for(unit.image) is None
-    )
-  )
 
 
 def _volume_dir_names(path: Path) -> tuple[str, ...]:
@@ -451,11 +416,6 @@ def restore_preview(
       except ValueError as e:
         backup_errors.append(f"Saved image pins in backup {backup.id} are invalid: {e}")
 
-  mutable_images = (
-    _mutable_images(backup_spec, saved_pins)
-    if backup_spec is not None and saved_pins is not None
-    else ()
-  )
   current_store = ctx.existing_app_store(app)
   current_pins = (
     load_valid_pins(current_store.list_image_pins(), current_spec)
@@ -468,12 +428,6 @@ def restore_preview(
     and saved_pins is not None
     and (current_pins or saved_pins)
     else ()
-  )
-  pinned_images = bool(
-    backup_spec is not None
-    and backup_spec.run_units
-    and saved_pins is not None
-    and not mutable_images
   )
 
   manifest_diff: dict[str, Any] | None = None
@@ -510,9 +464,7 @@ def restore_preview(
     safety=safety,
     manifest_diff=manifest_diff,
     manifest_diff_note=manifest_diff_note,
-    mutable_images=mutable_images,
     image_changes=image_changes,
-    pinned_images=pinned_images,
     backup_errors=tuple(backup_errors),
     preview_warnings=tuple(preview_warnings),
   )
@@ -695,6 +647,5 @@ def _restore_from(
       backup=plan.backup,
       safety_backup_id=pre,
       loaded=True,
-      mutable_images=_mutable_images(spec, saved_pins),
       safety_backup_unloaded=safety_unloaded,
     )

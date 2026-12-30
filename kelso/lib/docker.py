@@ -171,26 +171,8 @@ def pull_image(image: str) -> None:
   docker_run_command(["pull", image], json_output=False)
 
 
-def local_repo_digests(image: str) -> list[str]:
-  cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
-  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
-  if result.returncode != 0:
-    return []
-  refs = json.loads(result.stdout or "null") or []
-  return [str(ref) for ref in refs if isinstance(ref, str) and "@" in ref]
-
-
 def image_id(image: str) -> str | None:
   cmd = ["image", "inspect", "--format", "{{.Id}}", image]
-  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
-  if result.returncode != 0:
-    return None
-  found = result.stdout.strip()
-  return found or None
-
-
-def container_image_id(container_id: str) -> str | None:
-  cmd = ["inspect", "--format", "{{.Image}}", container_id]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
     return None

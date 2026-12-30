@@ -1078,7 +1078,6 @@ volumes = { db = "/db", attachments = "/attachments" }
   assert "Host folders" in out and "unchanged" in out
   assert "Configuration" in out and "replaced" in out
   assert "Safety backup" in out and "taken before restore" in out
-  assert "alpine:latest" in out
   assert '~ app.version = "1.3" → "1.1"' in out
   assert "- config.enable_sharing" in out
   assert "2.0" not in out
@@ -1089,7 +1088,6 @@ volumes = { db = "/db", attachments = "/attachments" }
   assert accepted.returncode == 0, accepted.stderr
   assert f"Restored notes from backup {backup_v1}" in accepted.stdout
   assert "kelso start notes" in accepted.stdout
-  assert "alpine:latest" in accepted.stdout
   match = re.search(r"Safety backup: (\S+)", accepted.stdout)
   assert match is not None
   safety_id = match.group(1)

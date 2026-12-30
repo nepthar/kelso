@@ -102,13 +102,6 @@ def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
         f"backups/ was left as it is, so new backups do not go to {path}. Link it "
         f"there if they should."
       )
-    if result.unpinned:
-      print(
-        "\nWarning: these restored apps have unpinned image tags and may pull or "
-        "run different builds than when backed up:"
-      )
-      for app_id, images in sorted(result.unpinned.items()):
-        print(f"  {app_id}: {', '.join(images)}")
     print(
       "\nApps are stopped. Check config.toml's host volumes and route_address for "
       "this machine (`kelso doctor` reports paths that are not there), "
