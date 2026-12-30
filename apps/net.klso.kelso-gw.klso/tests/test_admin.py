@@ -2221,6 +2221,13 @@ def test_domain_accounts_count_grants(gateway, admin):
     return re.findall(r"\d+ grants?\b", page)
 
   assert counts() == ["1 grant", "1 grant"]
+  people, groups = check_page(admin, "/admin/domain-accounts").text.split("Groups</h2>")
+  assert f'data-href="/admin/domain-accounts/{uid}"' in people
+  assert "/admin/domain-accounts/anyone" not in people
+  assert groups.count("<tr data-href=") == 1
+  assert '<a href="/admin/domain-accounts/anyone">Anyone</a>' in groups
+  assert "Everyone who connects, signed in or not" in groups
+  assert '<span class="mono">1</span> grant</td>' in groups
   apps = check_page(admin, "/admin/apps").text
   assert "By person" not in apps and "App sharing" not in apps
   assert 'href="/admin/routes"' not in apps
