@@ -1,4 +1,5 @@
 import re
+import shutil
 import socket
 import time
 from dataclasses import dataclass
@@ -43,15 +44,18 @@ class DoctorPrognosis:
 
 
 def diagnose(ctx: KelsoCtx) -> DoctorPrognosis:
-  return diagnose_host(ctx, ctx.observations(), backup_health(ctx))
+  tools, info = check_tools()
+  apps = ctx.observations() if info else ()
+  host = diagnose_host(ctx, apps, backup_health(ctx))
+  return DoctorPrognosis(
+    (*tools, *host.problems), (*host.warnings, *_docker_warnings(info))
+  )
 
 
 def diagnose_host(
   ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
 ) -> DoctorPrognosis:
-  tools, info = _check_tools()
   problems = [
-    *tools,
     *kelsod_problems(ctx),
     *_volume_problems(ctx),
     *_catalog_problems(ctx),
@@ -62,7 +66,6 @@ def diagnose_host(
   warnings = [
     *_repo_warnings(ctx),
     *_backup_warnings(ctx, health),
-    *_docker_warnings(info),
   ]
   for observation in apps:
     subject = observation.app_id
@@ -101,13 +104,12 @@ def _secret_problems(ctx: KelsoCtx) -> list[Finding]:
 MIN_GIT = (2, 25)
 
 
-def tool_problems() -> list[Finding]:
-  problems, _ = _check_tools()
-  return problems
-
-
-def _check_tools() -> tuple[list[Finding], dict]:
+def check_tools() -> tuple[list[Finding], dict]:
   findings = []
+  if shutil.which("uv") is None:
+    findings.append(
+      Finding("uv", "Install uv and put it on PATH so kelso can update itself.")
+    )
   try:
     version = git("--version")
   except RuntimeError as e:

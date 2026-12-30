@@ -18,7 +18,7 @@ from kelso.lib.config import (
   VOLUME_KINDS,
   load_config_file,
 )
-from kelso.lib.doctor import tool_problems
+from kelso.lib.doctor import check_tools
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.receipt import volume_root_lines
 from kelso.lib.repo import LOCAL_REPO
@@ -195,14 +195,12 @@ def _read_phrase() -> bytes:
 
 
 def run(args: argparse.Namespace, _ctx) -> None:
-  missing = tool_problems()
+  missing, _ = check_tools()
   if missing:
     raise RuntimeError(
       "kelso needs these working before it can be set up:\n"
       + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
     )
-  if shutil.which("uv") is None:
-    raise RuntimeError("Install uv and put it on PATH so kelso can update itself.")
   if args.human_yes and not args.web:
     raise ValueError("--human-yes answers for the web UI that --web starts")
   if args.web and args.with_phrase:

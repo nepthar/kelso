@@ -308,8 +308,7 @@ What running behind kproxy costs the app:
   put behind kproxy.
 - **Docker Engine 28 or newer is required.** Older engines can reject or
   ignore the `isolated` gateway mode that keeps the app from reaching host
-  services. Kelso checks the engine during setup, at daemon startup and
-  when you run `kelso doctor`.
+  services. Kelso checks the engine during setup and when you run `kelso doctor`.
 
 kproxy's source ships inside kelso; docker builds it the first time an app
 starts behind it (about a minute), and later starts reuse the image. See

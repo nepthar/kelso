@@ -17,7 +17,6 @@ from kelso.daemon.jobs import JobRunner
 from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
-from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import refuse_root
 
@@ -201,12 +200,6 @@ def main() -> None:
     config = load_config()
     if config is None:
       raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
-    missing = tool_problems()
-    if missing:
-      raise RuntimeError(
-        "kelsod cannot run without these:\n"
-        + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
-      )
     serve(config, socket_path=Path(args.socket).expanduser() if args.socket else None)
   except KeyboardInterrupt:
     pass

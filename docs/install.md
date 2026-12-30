@@ -35,6 +35,9 @@ your PATH, access to a rootful Docker Engine 28+ and working `docker compose
 version` and `docker buildx version` commands. Use `--web` on a systemd
 host with OpenSSL installed. Rootless Docker and Podman are unsupported.
 
+After setup, Kelso assumes these tools are available. Run `kelso doctor`
+to check them again after changing Docker contexts or updating the host.
+
 ## Prerequisites on a fresh Ubuntu Server
 ```bash
 sudo apt-get update && sudo apt-get install -y git curl openssl

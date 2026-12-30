@@ -84,7 +84,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       _locations(ctx),
       _volumes(ctx),
       _backups(health),
-      _doctor(ctx, apps, health),
+      _health_summary(ctx, apps, health),
     ]
   print("\n\n".join(sections))
 
@@ -212,14 +212,14 @@ def _backups(health: BackupHealth) -> str:
   return line
 
 
-def _doctor(
+def _health_summary(
   ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
 ) -> str:
   prognosis = diagnose_host(ctx, apps, health)
   found = f"{len(prognosis.problems)} problems, {len(prognosis.warnings)} warnings"
   if prognosis.problems or prognosis.warnings:
     found += "; see `kelso doctor`"
-  return f"Doctor     {found}"
+  return f"Health     {found}"
 
 
 @dataclass(frozen=True)

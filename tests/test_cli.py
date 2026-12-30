@@ -1891,19 +1891,6 @@ def test_kelsod_takes_how_it_runs_from_config_not_flags(monkeypatch, capsys):
   assert "unrecognized arguments: --port" in capsys.readouterr().err
 
 
-def test_kelsod_refuses_to_start_without_docker(kelso_env, monkeypatch, capsys):
-  monkeypatch.setattr(
-    kelso.daemon.server,
-    "tool_problems",
-    lambda: [Finding("the docker daemon", "this user cannot reach it")],
-  )
-  monkeypatch.setattr("sys.argv", ["kelsod"])
-  with pytest.raises(SystemExit) as exited:
-    kelso.daemon.server.main()
-  assert exited.value.code == 1
-  assert "kelsod cannot run without these" in capsys.readouterr().err
-
-
 def test_a_service_that_does_not_stay_up_is_reported(kelso_env, monkeypatch):
   monkeypatch.setattr(kelso.lib.service, "has_systemd", lambda: True)
   monkeypatch.setattr(kelso.lib.service, "write_unit", lambda root: root / "unit")
@@ -2465,15 +2452,15 @@ def test_status_app_says_each_volumes_kind_and_when_nothing_runs(kelso_env):
   )
 
 
-def test_status_shows_each_section(kelso_env):
+def test_status_shows_each_section(kelso_env, git_stub):
   assert kelso_env.start(BASIC, "admin_user=root").returncode == 0
 
   before = len(_docker_calls(kelso_env))
   shown = kelso_env.run("status")
   assert shown.returncode == 0, shown.stderr
   calls = _docker_calls(kelso_env)[before:]
-  assert sum(call[0] == "ps" for call in calls) == 1
-  assert calls.count(["info", "--format", "json"]) == 1
+  assert [call[0] for call in calls] == ["ps"]
+  assert "--version" not in git_stub.calls
   sections = [block.splitlines()[0] for block in shown.stdout.split("\n\n")]
   assert sections[1:] == [
     "Apps",
@@ -2481,7 +2468,7 @@ def test_status_shows_each_section(kelso_env):
     "Locations",
     "Volumes",
     "Backups    none yet; `kelso backup run` takes one",
-    "Doctor     0 problems, 0 warnings",
+    "Health     0 problems, 0 warnings",
   ]
   apps = shown.stdout.split("\n\n")[1]
   assert any(line.split()[:3] == [BASIC, "ok", "1/1"] for line in apps.splitlines())
@@ -2523,7 +2510,6 @@ def installed(monkeypatch):
   monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
   monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
   monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: "b" * 40)
-  monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
 
 
 def test_system_update_refuses_a_kelso_that_follows_nothing(kelso_env, monkeypatch):
