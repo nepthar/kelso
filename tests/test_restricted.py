@@ -315,35 +315,6 @@ def test_the_card_says_what_a_restricted_app_may_reach(kelso_env):
   assert "api.weather.com" not in shown.stdout
 
 
-def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch):
-  monkeypatch.setattr(
-    "kelso.operations.run.docker_info", lambda: {"ServerVersion": "27.5.1"}
-  )
-  _write(kelso_env, RESTRICTED)
-  refused = kelso_env.run("start", "restricted-demo")
-  assert refused.returncode == 1
-  assert (
-    "restricted-demo needs host isolation behind kproxy (restrict), and docker 27 is older than 28"
-    in refused.stderr
-  )
-
-  _write(
-    kelso_env, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
-  )
-  assert kelso_env.run("load", "restricted-demo").returncode == 0
-  assert kelso_env.run("start", "restricted-demo").returncode == 0
-
-
-def test_a_restricted_app_refuses_to_start_when_dockers_version_is_unknown(
-  kelso_env, monkeypatch
-):
-  monkeypatch.setattr("kelso.operations.run.docker_info", lambda: {})
-  _write(kelso_env, RESTRICTED)
-  refused = kelso_env.run("start", "restricted-demo")
-  assert refused.returncode == 1
-  assert "cannot determine the Docker server version" in refused.stderr
-
-
 def test_an_address_the_operator_sets_is_not_a_danger(tmp_path):
   network = _network_of(spec_of(tmp_path, FORWARD))
   assert network.level == "info"

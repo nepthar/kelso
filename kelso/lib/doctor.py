@@ -13,10 +13,10 @@ from kelso.lib.backup import (
 )
 from kelso.lib.docker import (
   DOCKER,
+  MIN_DOCKER,
   DockerError,
   docker_info,
   docker_output,
-  docker_version_problem,
 )
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
@@ -134,8 +134,22 @@ def _check_tools() -> tuple[list[Finding], dict]:
   except OSError:
     return [*findings, Finding("the docker daemon", "docker is not installed.")], {}
 
-  if problem := docker_version_problem(info):
-    findings.append(Finding("the docker daemon", problem))
+  version = info.get("ServerVersion") or ""
+  major = version.partition(".")[0]
+  if not major.isdecimal():
+    findings.append(
+      Finding(
+        "the docker daemon",
+        f"cannot determine the Docker server version from {version!r}",
+      )
+    )
+  elif int(major) < MIN_DOCKER:
+    findings.append(
+      Finding(
+        "the docker daemon",
+        f"docker {major} is older than {MIN_DOCKER}. Upgrade Docker Engine.",
+      )
+    )
   if any("name=rootless" in option for option in info.get("SecurityOptions") or []):
     findings.append(
       Finding(

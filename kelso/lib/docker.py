@@ -329,13 +329,3 @@ def docker_output(
 def docker_info() -> dict:
   data = docker_run_command(["info"]).data
   return data[0] if data else {}
-
-
-def docker_version_problem(info: dict) -> str | None:
-  version = info.get("ServerVersion") or ""
-  major = version.partition(".")[0]
-  if not major.isdecimal():
-    return f"cannot determine the Docker server version from {version!r}"
-  if int(major) < MIN_DOCKER:
-    return f"docker {major} is older than {MIN_DOCKER}. Upgrade Docker Engine."
-  return None

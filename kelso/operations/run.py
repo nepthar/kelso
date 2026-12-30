@@ -9,9 +9,7 @@ from kelso.lib.compose import blank_env
 from kelso.lib.docker import (
   DockerError,
   DockerTimeout,
-  docker_info,
   docker_run_command,
-  docker_version_problem,
   image_exists,
 )
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
@@ -91,11 +89,6 @@ def start_loaded(
   if run_data.start_blockers:
     raise ValueError("\n".join(recovery_lines(app, run_data.start_blockers)))
   refuse_taken_subdomains(run_data, ctx)
-  if run_data.restricted and (problem := docker_version_problem(docker_info())):
-    raise RuntimeError(
-      f"{app} needs host isolation behind kproxy ({run_data.network_mode}), and {problem}"
-    )
-
   if refresh_files and not ctx.loaded_paths(app).compose_path.is_file():
     raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
 
