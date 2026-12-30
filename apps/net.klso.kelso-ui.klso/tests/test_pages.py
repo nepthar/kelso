@@ -190,9 +190,10 @@ def test_no_badge_when_nothing_needs_attention(client, fake, monkeypatch):
   assert '<span class="mono">1</span> running' in side
 
 
-def test_apps_offers_start_and_stop_for_every_app(client, fake):
+def test_apps_can_start_everything_without_offering_to_stop_itself(client, fake):
   verbs = {b["verb"] for b in _job_buttons(client.get("/apps").text)}
-  assert {"up", "down"} <= verbs
+  assert "up" in verbs
+  assert "down" not in verbs
   assert not _job_buttons(client.get("/host").text)
 
 
@@ -982,8 +983,8 @@ def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
   "show, apps",
   [
     ("", ["immich", "jellyfin", "kelso-ui", "mealie"]),
-    ("apps", ["immich", "jellyfin", "mealie"]),
-    ("services", ["kelso-ui"]),
+    ("apps", ["immich", "jellyfin", "kelso-ui"]),
+    ("services", ["mealie"]),
     ("running", ["immich", "kelso-ui"]),
     # Stopped with `kelso stop`; jellyfin is merely down.
     ("stopped", ["mealie"]),
@@ -1218,7 +1219,7 @@ def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
 
 def test_list_pages_put_their_verbs_in_a_ribbon(client, fake):
   for path, labels in (
-    ("/apps", ["Start all", "Stop all", "Load app…"]),
+    ("/apps", ["Start all", "Load app…"]),
     ("/catalog", ["Add repo"]),
     ("/routes", ["New gateway provider"]),
     ("/host/cleanup", ["Clean unused", "Clean temp &amp; logs"]),

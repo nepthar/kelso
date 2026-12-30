@@ -19,9 +19,8 @@ def register(subparsers) -> None:
     description="Installs the newest commit of the branch this kelso was "
     "installed from: `latest` for releases, `main` for every change. A kelso "
     "installed from a release tag stays on it. The `staples` repo's folder is replaced with the new "
-    "kelso's own apps. Then kelsod restarts: apps keep running, except those "
-    "in run_group always. Loaded apps stay as they are until "
-    "`kelso update <app>`.",
+    "kelso's own apps. Apps keep running when kelsod restarts. "
+    "Loaded apps stay as they are until `kelso update <app>`.",
   )
   parser.add_argument(FLAG, action="store_true", help="Do not ask first")
   parser.add_argument("--post", action="store_true", help=argparse.SUPPRESS)

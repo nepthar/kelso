@@ -29,7 +29,7 @@ The only required section.
 | `url` | string | `""` | Must start with `https://` or `http://`; the web UI links to it. |
 | `main` | identifier | `"main"` | Which `[run]` unit is the app itself. Must exist. |
 | `network_mode` | `open` \| `restrict` \| `ask` \| `watch` \| `host` | **required** | What the app can reach. See [Network modes](#network-modes). |
-| `run_group` | `always` \| `service` \| `network` \| `early_app` \| `app` \| `late_app` | `"app"` | When the app starts among the others. See [Run groups](#run-groups). |
+| `run_group` | `service` \| `network` \| `app` | `"app"` | When the app starts among the others. See [Run groups](#run-groups). |
 
 ```toml
 [app]
@@ -52,7 +52,7 @@ reach each other by unit name as hostname, on a private network kelso creates.
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see [Substitution in `env`](#substitution-in-env). |
 | `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | Advertise HTTP or HTTPS services for publication through a gateway. |
 | `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Open TCP or UDP ports directly on the host without gateway publication. |
-| `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a crashed container up to five times since the app was last started, then it stays down and the app shows as failed. `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot (kelsod starts apps then, by `run_group`), except `"yes"` in run_group `always`, written as `unless-stopped` so docker starts it as soon as docker is up. |
+| `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a crashed container up to five times since the app was last started, then it stays down and the app shows as failed. `"no"` leaves it stopped, for one-shot commands. At boot kelsod starts apps in run group order. |
 | `startup_await` | boolean | `false` | Runs this unit by itself, to completion, each time the app starts, before any other unit. Its output goes to the console and the activity log. If it exits non-zero, nothing else starts. It never restarts, so it needs no `restart`. One unit at most, and not `main`. See [Compiling the app's own source](#compiling-the-apps-own-source). |
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. Must exist in the image, or they fail with docker's "not found". |
 | `connections` | list of strings | `[]` | [Connections](#connectionsname) to give this unit even though its `env` references none of their properties. |
@@ -390,7 +390,7 @@ always have a default.
 | Name | Default | Accepts |
 | --- | --- | --- |
 | `subdomain` | the app id's last part | A DNS label: letters, digits, `_` and `-`. Routes are published under it. |
-| `run_group` | the manifest's `[app] run_group` | One of the six [run groups](#run-groups). |
+| `run_group` | the manifest's `[app] run_group` | One of the three [run groups](#run-groups). |
 
 A manifest may declare `subdomain` in `[config]` or `[adv_config]` to change its
 default and description, or leave the default out so the operator must set it.
@@ -414,29 +414,22 @@ subdomain = { default = "recipes" }
 move one app with `kelso config <app> run_group=<group>`; until then, a reload
 takes the manifest's current value.
 
-| Group | For | |
-| --- | --- | --- |
-| `always` | kelso-ui | Starts and stops with kelsod; docker brings it back by itself (`unless-stopped`). `kelso up` and `kelso down` leave it alone. |
-| `service` | Support services that apps or networking depend on | |
-| `network` | Gateways, proxies, tunnels | |
-| `early_app` | Apps that must be up before the others | |
-| `app` | Everything else. The default | |
-| `late_app` | Apps that start after everything else | |
+| Group | For |
+| --- | --- |
+| `service` | Support services that apps or networking depend on |
+| `network` | Gateways, proxies, tunnels |
+| `app` | Everything else, including kelso-ui. The default |
 
-`kelso up` starts them in this order, waiting for each group to be ready;
+`kelso up` starts groups in this order and waits for each group to be ready.
+If a group times out, Kelso reports the problem and continues.
 `kelso down` stops them in reverse. Commands that take several apps use the
 same order.
 
-`always`, `service` and `network` are *services*; `early_app`, `app` and
-`late_app` are *apps*. Every command means this by the two words:
-
-- `kelso up services` starts only the services, `kelso down apps` stops only
-  the apps. With no word, each does everything.
-- `kelso ps` leaves services out unless asked (`kelso ps -a`).
-- `kelso list services` and `kelso list apps` print each.
-
-`always` is the exception: a service that `kelso up` and `kelso down` leave
-alone.
+- `kelso up services` starts the `service` and `network` groups.
+- `kelso down apps` stops the `app` group, including kelso-ui.
+- `kelso ps` shows both kinds in the KIND column. Add `-a` to include
+  unloaded apps with saved configuration or data.
+- `kelso list services` and `kelso list apps` print the IDs of each kind.
 
 kelsod runs `kelso up` when it starts; `[kelsod] up_at_boot` says how much:
 `apps` (everything; the default), `services`, or `none`. An app stopped with

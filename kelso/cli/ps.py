@@ -7,7 +7,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts
 from kelso.lib.net import waiting_note
-from kelso.lib.observations import HEALTHY, OK, UNLOADED, AppObservation
+from kelso.lib.observations import OK, UNLOADED, AppObservation
 from kelso.lib.spec import AppSpec
 from kelso.lib.views import config_status
 
@@ -18,16 +18,13 @@ logger = logging.getLogger("kelso.cli")
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
-    "ps", help="List loaded Kelso apps and their state, leaving out services"
+    "ps", help="Show the state of loaded apps and services"
   )
   parser.add_argument(
     "-a",
     "--all",
     action="store_true",
-    help=(
-      "List services too (run_group always, service, network), and apps that "
-      "are not loaded but whose config or data kelso kept"
-    ),
+    help="Also list unloaded apps with saved configuration or data",
   )
   parser.set_defaults(func=run)
 
@@ -35,7 +32,6 @@ def register(subparsers) -> None:
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("ps"):
     rows = []
-    hidden: list[AppFacts] = []
     for observation in ctx.observations():
       if not (observation.loaded or (args.all and observation.known)):
         continue
@@ -50,12 +46,11 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         logger.warning("%s", e)
         spec, broken = None, True
       facts = app_facts(observation, ctx, spec) if observation.loaded else None
-      if facts is not None and facts.service and not args.all:
-        hidden.append(facts)
-        continue
       config = "broken manifest" if broken else _config(spec, facts, observation, ctx)
       status = status_word(facts) if facts else observation.state
+      kind = EMPTY
       if spec is not None and facts is not None:
+        kind = "service" if facts.service else "app"
         dev = "dev" if facts.dev else None
         status = ", ".join(filter(None, (status, dev, waiting_note(spec, ctx))))
       rows.append(
@@ -65,34 +60,26 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
           config,
           _volumes(observation, spec),
           observation.last_action or EMPTY,
+          kind,
           _version(observation, spec),
         )
       )
     print(
       tabulate(
         rows,
-        headers=["APP_ID", "STATUS", "CONFIG", "VOLUMES", "LAST_ACTION", "VERSION"],
+        headers=[
+          "APP_ID",
+          "STATUS",
+          "CONFIG",
+          "VOLUMES",
+          "LAST_ACTION",
+          "KIND",
+          "VERSION",
+        ],
         tablefmt="simple",
         disable_numparse=True,
       )
     )
-    if hidden:
-      _hidden_services(hidden)
-
-
-def _hidden_services(hidden: list[AppFacts]) -> None:
-  count = f"{len(hidden)} service{'s' if len(hidden) != 1 else ''}"
-  wrong = [
-    f"{facts.observation.app_id} is {facts.status}"
-    for facts in hidden
-    if facts.status not in (OK, HEALTHY)
-  ]
-  if wrong:
-    logger.warning(
-      "%s not listed, and %s. `kelso ps -a` lists them.", count, ", ".join(wrong)
-    )
-  else:
-    logger.info("%s not listed, all running. `kelso ps -a` lists them.", count)
 
 
 def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:

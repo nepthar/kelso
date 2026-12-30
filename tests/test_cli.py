@@ -128,6 +128,7 @@ def test_start_ps_stop_tracks_docker_reality(kelso_env):
     "CONFIG",
     "VOLUMES",
     "LAST_ACTION",
+    "KIND",
     "VERSION",
   ]
   assert _ps_row(concise.stdout, "ports-demo") == [
@@ -136,6 +137,7 @@ def test_start_ps_stop_tracks_docker_reality(kelso_env):
     "ready",
     "0",
     "started",
+    "app",
     "0.1.0",
   ]
 
@@ -148,6 +150,7 @@ def test_start_ps_stop_tracks_docker_reality(kelso_env):
     "ready",
     "0",
     "stopped",
+    "app",
     "0.1.0",
   ]
 
@@ -824,7 +827,7 @@ def test_config_set_subdomain_rejects_a_dotted_name(kelso_env):
 def test_config_set_refuses_a_run_group_that_does_not_exist(kelso_env, value):
   result = kelso_env.run("config", "ports-demo", f"run_group={value}")
   assert result.returncode == 1
-  assert "run_group must be one of: always, service" in result.stderr
+  assert "run_group must be one of: service, network, app" in result.stderr
   assert kelso_env.run("config", "ports-demo", "run_group").stdout == "app\n"
 
 
@@ -1351,6 +1354,7 @@ def test_a_loaded_manifest_that_no_longer_parses_is_named_until_reloaded(kelso_e
   listed = kelso_env.run("ps")
   assert listed.returncode == 0, listed.stderr
   assert "broken manifest" in listed.stdout
+  assert _ps_row(listed.stdout, "ports-demo")[-2] == "-"
   assert "`kelso load ports-demo`" in listed.stderr
   for command in (["status", "ports-demo"], ["config", "ports-demo"]):
     refused = kelso_env.run(*command)

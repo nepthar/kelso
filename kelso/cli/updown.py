@@ -5,10 +5,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.options import APPS, SERVICES
 from kelso.operations import updown
 
-_NOTE = (
-  "Apps in run_group always are left alone, and so is an app stopped with "
-  "`kelso stop`, until it is started with `kelso start`."
-)
+_NOTE = "An app stopped with `kelso stop` stays stopped until you run `kelso start`."
 
 
 def register(subparsers) -> None:

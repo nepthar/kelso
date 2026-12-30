@@ -679,31 +679,6 @@ restart = "no"
   assert services["db"]["hostname"] == "db"
 
 
-def test_run_group_always_is_brought_back_by_docker(tmp_path):
-  spec = spec_of(
-    tmp_path,
-    """\
-[app]
-version = "2"
-main = "web"
-network_mode = "open"
-
-[run.web]
-image = "nginx:1.27"
-
-[run.once]
-image = "alpine"
-restart = "no"
-""",
-  )
-
-  data = replace(run_data(spec), run_group="always")
-  services = make_compose_dict(spec, data)["services"]
-
-  assert services["web"]["restart"] == "unless-stopped"
-  assert services["once"]["restart"] == "no"
-
-
 def test_start_blockers_leave_out_what_loading_repairs_itself():
   operator = ConfigIssue("config api_key is unset", "Set with `kelso config`")
   allocation = ConfigIssue("route web: not allocated", "…", self_healing=True)

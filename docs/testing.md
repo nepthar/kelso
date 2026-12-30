@@ -171,15 +171,11 @@ reaching the container, restart policies, `depends_on` ordering, drift between
 compose versions.
 
 **`kelso up` at boot.** `test_updown.py` drives the ordering against the fake,
-with settle time zero. Untested, after a reboot: Docker leaves
-`restart = "yes"` (`on-failure:5`) containers down; kelsod starts run_group
-`always` before it listens and queues an `up` that starts, by `run_group`,
-every app not stopped with `kelso stop`; a real healthcheck's `(healthy)` ends
-a group's wait; an app with no healthcheck is held 10 seconds before the next
-group; `sudo systemctl stop kelsod` takes run_group `always` down with it.
-Also what docker leaves of an app's containers across a reboot, which decides
-whether `kelso ps` says `down`, `finished` or `failed` for an app `up_at_boot`
-did not start.
+with settle time zero. On a live host, reboot and check that kelsod starts
+the gateway before kelso-ui and that the UI route is published. An app
+stopped with `kelso stop` should stay stopped. Restart kelsod and verify
+that running containers keep their IDs. Check `kelso ps` for any apps that
+Docker only partly restarted.
 
 **A multi-container app.** `net.klso.unifi-network-application.klso`: two
 units, a generated secret shared between them, a real health dependency.

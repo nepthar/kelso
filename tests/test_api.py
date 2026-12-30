@@ -600,8 +600,8 @@ def _job(verb: str, **args: str) -> dict:
       "Invalid identifier",
     ),
     (_job("up", timeout="nan"), "finite"),
-    (_job("down", which="bogus"), "not one of"),
-    (_job("explode", app="basic-features"), "Unknown verb"),
+    (_job("up", which="bogus"), "not one of"),
+    (_job("down"), "Unknown verb"),
     (_job("stop"), "requires argument"),
     (_job("cmd", app=APP), "command"),
     (

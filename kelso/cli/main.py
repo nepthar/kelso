@@ -86,7 +86,7 @@ Develop
   deploy PATH HOST  Copy an app bundle to a host, and start or update it there
 
 Apps
-  ps                List loaded apps and their state (-a: services too)
+  ps                List loaded apps and services (-a: unloaded too)
   status [APP...]   The host at a glance; with APP, what each resolves to, in full
   start APP...      Start apps by name, loading each first if needed
   stop APP...       Stop apps by name; each stays stopped until you start it
@@ -110,8 +110,8 @@ Host
   backup            Back up now, or list backups: run | list | delete
   restore           Put an app back from a backup, or a whole host
 
-APP... is one or more apps. `up` and `down` leave alone an app stopped with
-`stop`, and run_group always; `kelso start APP` brings either back.
+APP... is one or more apps. `up` skips apps stopped with `stop` until you
+run `kelso start APP`.
 
 A new machine starts with `kelso system init`.
 

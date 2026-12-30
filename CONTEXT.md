@@ -75,15 +75,14 @@ Which app a name typed on the command line stands for: a loaded app, an app in
 a repo, or none because several match.
 
 **Run group**:
-Which of six named groups an app starts in, in this order: `always`,
-`service`, `network`, `early_app`, `app`, `late_app`. They stop in reverse. `always`
-(kelso-ui) comes up with kelsod and stays up when every other app is stopped.
+Apps start in three groups in order, `service`, `network`, then `app`.
+They stop in reverse order.
 _Avoid_: start group, run level, tier
 
 **Service**:
-A loaded app in run group `always`, `service` or `network`: what other apps or
+A loaded app in run group `service` or `network`: what other apps or
 the network lean on. Every other loaded app is, in this sense, an *app*.
-`kelso ps` leaves services out unless asked.
+`kelso ps` shows both kinds.
 
 **Reload**:
 Load a loaded app again from where it was loaded, restarting it if it runs.
@@ -92,7 +91,7 @@ Load a loaded app again from where it was loaded, restarting it if it runs.
 Start or stop many apps in run group order, one direction only: `up` starts
 and never stops anything, `down` stops and never starts anything. `up
 services` starts only the services and `down apps` stops only the apps.
-Neither touches run group `always`. kelsod runs `up` at boot.
+kelsod runs `up` at boot.
 
 **Stopped**:
 An app the operator stopped with `kelso stop`. It stays stopped, through `up`

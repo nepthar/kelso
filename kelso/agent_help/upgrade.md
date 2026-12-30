@@ -22,9 +22,8 @@ uv tool install --force "git+https://github.com/nepthar/kelso@<branch or tag>"
 kelso system update --post   # restarts kelsod on the new install
 ```
 
-Apps keep running throughout, except those in run_group `always`, which restart
-with kelsod. Loaded apps stay at the version they were loaded at;
-`kelso update <app>` moves one to what its repo holds now.
+Apps keep running when kelsod restarts. Loaded apps keep their versions
+until you run `kelso update <app>`.
 
 ## If `kelso ps` refuses the config
 
