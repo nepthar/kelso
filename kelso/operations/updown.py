@@ -80,7 +80,9 @@ def _loaded(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> RunGroups:
   return [(n, m) for n, m in by_run_group(ctx, loaded) if n in run_groups]
 
 
-def up(ctx: KelsoCtx, which: str = APPS, *, wait: float = DEFAULT_WAIT) -> list[str]:
+def up(
+  ctx: KelsoCtx, which: str = APPS, *, wait: float | None = DEFAULT_WAIT
+) -> list[str]:
   check_which(which)
   run_groups = RUN_GROUPS if which == APPS else SERVICE_RUN_GROUPS
   stopped: list[AppID] = []

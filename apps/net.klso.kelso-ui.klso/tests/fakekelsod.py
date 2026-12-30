@@ -39,7 +39,6 @@ APPS = [
     "configured": "ready",
     "volume_count": 4,
     "last_action": "started",
-    "run_group": "app",
     "lists": ["all", "apps", "running"],
   },
   {
@@ -64,7 +63,6 @@ APPS = [
     "configured": "ready",
     "volume_count": 1,
     "last_action": "stopped",
-    "run_group": "service",
     "lists": ["all", "services", "stopped"],
   },
   {

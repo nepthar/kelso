@@ -17,7 +17,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plan
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.options import APPS, SERVICES
+from kelso.lib.options import APPS
 from kelso.lib.receipt import published_urls
 from kelso.lib.util import fmt_size
 from kelso.operations import maintenance, run, updown
@@ -96,7 +96,7 @@ def validate(verb: str, args: dict[str, str]) -> Verb:
     repo.parse_github_url(url)
   if verb == "rm" and (tier := args.get("tier", "")) not in _TIERS:
     raise ValueError(f"tier {tier!r} is not one of: reset, purge")
-  if verb in ("up", "down") and (which := args.get("which")):
+  if verb == "up" and (which := args.get("which")):
     updown.check_which(which)
   if verb == "up" and (raw := args.get("timeout")):
     try:
@@ -182,13 +182,6 @@ def up(ctx: KelsoCtx, job: Job) -> None:
   wait = float(job.args.get("timeout") or updown.DEFAULT_WAIT)
   with job.action(ctx):
     if problems := updown.up(ctx, job.args.get("which") or APPS, wait=wait):
-      raise RuntimeError("; ".join(problems))
-
-
-@job("down", optional=("which",))
-def down(ctx: KelsoCtx, job: Job) -> None:
-  with job.action(ctx):
-    if problems := updown.down(ctx, job.args.get("which") or SERVICES):
       raise RuntimeError("; ".join(problems))
 
 

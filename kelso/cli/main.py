@@ -110,8 +110,8 @@ Host
   backup            Back up now, or list backups: run | list | delete
   restore           Put an app back from a backup, or a whole host
 
-APP... is one or more apps. `up` and `down` leave alone an app stopped with
-`stop` until you run `kelso start APP`.
+APP... is one or more apps. `up` skips apps stopped with `stop` until you
+run `kelso start APP`.
 
 A new machine starts with `kelso system init`.
 

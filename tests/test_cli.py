@@ -1354,6 +1354,7 @@ def test_a_loaded_manifest_that_no_longer_parses_is_named_until_reloaded(kelso_e
   listed = kelso_env.run("ps")
   assert listed.returncode == 0, listed.stderr
   assert "broken manifest" in listed.stdout
+  assert _ps_row(listed.stdout, "ports-demo")[-2] == "-"
   assert "`kelso load ports-demo`" in listed.stderr
   for command in (["status", "ports-demo"], ["config", "ports-demo"]):
     refused = kelso_env.run(*command)

@@ -48,7 +48,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       facts = app_facts(observation, ctx, spec) if observation.loaded else None
       config = "broken manifest" if broken else _config(spec, facts, observation, ctx)
       status = status_word(facts) if facts else observation.state
+      kind = EMPTY
       if spec is not None and facts is not None:
+        kind = "service" if facts.service else "app"
         dev = "dev" if facts.dev else None
         status = ", ".join(filter(None, (status, dev, waiting_note(spec, ctx))))
       rows.append(
@@ -58,7 +60,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
           config,
           _volumes(observation, spec),
           observation.last_action or EMPTY,
-          ("service" if facts.service else "app") if facts else EMPTY,
+          kind,
           _version(observation, spec),
         )
       )
