@@ -39,11 +39,13 @@ def assigned_routes(
 
 
 def preflight_app_routes(routes: list[tuple[str, RouteSpec]], ctx: KelsoCtx) -> None:
+  owners: dict[str, dict[str, str | None]] = {}
   for tag, route in routes:
-    owners = get_gateway_provider(ctx, tag).route_owners()
-    if route.subdomain in owners and owners[route.subdomain] != route.app:
+    if tag not in owners:
+      owners[tag] = get_gateway_provider(ctx, tag).route_owners()
+    if route.subdomain in owners[tag] and owners[tag][route.subdomain] != route.app:
       raise refuse_foreign_route(
-        f"{route.subdomain}.{route.domain}", owners[route.subdomain]
+        f"{route.subdomain}.{route.domain}", owners[tag][route.subdomain]
       )
 
 

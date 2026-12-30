@@ -428,18 +428,18 @@ def _allocations(
     for name, entry in ctx.kelso_db.list_ports(spec.app).items()
   }
   stale = routes.keys() != spec.routes.keys() or ports.keys() != spec.ports.keys()
-  for name in routes.keys() - spec.routes.keys():
-    del routes[name]
-  for name, route in routes.items():
-    declared = spec.routes[name]
+  for name, route in list(routes.items()):
+    declared = spec.routes.get(name)
     if (
-      route.name != name
+      declared is None
+      or route.name != name
       or route.run_unit_name != declared.run_unit_name
       or route.container_port != declared.container_port
       or route.scheme != declared.scheme
-      or route.host_port < 0
+      or route.host_port <= 0
       or (not declared.needs_allocation and route.host_port != declared.host_port)
     ):
+      del routes[name]
       stale = True
   for name, port in list(ports.items()):
     expected = spec.ports.get(name)
@@ -450,7 +450,7 @@ def _allocations(
       or port.container_port != expected.container_port
       or port.proto != expected.proto
       or port.type != expected.type
-      or port.host_port < 0
+      or port.host_port <= 0
       or (not expected.needs_allocation and port.host_port != expected.host_port)
     ):
       del ports[name]
