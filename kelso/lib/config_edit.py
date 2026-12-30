@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import tomlkit
@@ -22,12 +21,8 @@ def edit_config(ctx: KelsoCtx) -> Generator[TOMLDocument]:
   path = ctx.config.config_path
   document = tomlkit.parse(path.read_text())
   yield document
-  _commit(path, tomlkit.dumps(document).rstrip("\n") + "\n")
-
-
-def _commit(path: Path, text: str) -> None:
   incoming = path.with_name(f".{path.name}.incoming")
-  incoming.write_text(text)
+  incoming.write_text(tomlkit.dumps(document).rstrip("\n") + "\n")
   try:
     load_config_file(incoming)
   except (ValueError, RuntimeError) as e:
@@ -44,16 +39,8 @@ def entry_table(**items):
   return table
 
 
-def host_volumes(document: TOMLDocument):
-  if "host_volume" not in document:
-    document["host_volume"] = tomlkit.table(is_super_table=True)
-  return document["host_volume"]
-
-
-def _repos(document: TOMLDocument):
-  if "repo" not in document:
-    document["repo"] = tomlkit.table(is_super_table=True)
-  return document["repo"]
+def section(document: TOMLDocument, name: str):
+  return document.setdefault(name, tomlkit.table(is_super_table=True))
 
 
 def add_repo(ctx: KelsoCtx, name: str, *, path: str = "", url: str = "") -> None:
@@ -66,7 +53,7 @@ def add_repo(ctx: KelsoCtx, name: str, *, path: str = "", url: str = "") -> None
       f"give this one another name."
     )
   with edit_config(ctx) as document:
-    repos = _repos(document)
+    repos = section(document, "repo")
     if name in repos:
       raise ValueError(
         f"Repo {name!r} already exists in {ctx.config.config_path}. Add this one "
@@ -84,18 +71,12 @@ def remove_repo(ctx: KelsoCtx, name: str) -> None:
     del repos[name]
 
 
-def _gateway_providers(document: TOMLDocument):
-  if "gateway_provider" not in document:
-    document["gateway_provider"] = tomlkit.table(is_super_table=True)
-  return document["gateway_provider"]
-
-
 def set_gateway_provider(
   ctx: KelsoCtx, tag: str, *, kind: str, domain: str, args: dict[str, str]
 ) -> None:
   validate_identifier(tag)
   with edit_config(ctx) as document:
-    providers = _gateway_providers(document)
+    providers = section(document, "gateway_provider")
     if args:
       table = tomlkit.table()
       table["kind"] = kind

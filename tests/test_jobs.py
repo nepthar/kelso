@@ -1,46 +1,40 @@
+from unittest.mock import Mock
+
 import pytest
 
+from kelso.daemon import load_context
 from kelso.daemon.jobs import JobRunner
 from kelso.daemon.verbs import VERBS
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
 from kelso.operations.maintenance import BUILTINS, COMMANDS
+from tests.jobs import run_pending
 
 
-def test_queued_arguments_are_snapshots_and_host_state_is_read_later(kelso_env):
-  contexts = []
-
-  def fresh():
-    ctx = KelsoCtx(load_config_file(kelso_env.config))
-    contexts.append(ctx)
-    return ctx
-
-  jobs = JobRunner(fresh)
+def test_queued_arguments_are_snapshots_and_host_state_is_read_later(
+  kelso_env, monkeypatch
+):
+  fresh = Mock(wraps=load_context)
+  monkeypatch.setattr("kelso.daemon.jobs.load_context", fresh)
+  jobs = JobRunner()
   args = {"app": "ports-demo"}
   queued = jobs.submit("stop", args, started_by="test")
-  assert queued["state"] == "queued" and not contexts
+  assert queued["state"] == "queued"
+  fresh.assert_not_called()
   args["app"] = queued["args"]["app"] = "other"
   assert kelso_env.run("start", "ports-demo").returncode == 0
-  assert jobs.run_pending() == 1
+  run_pending(jobs)
   done = jobs.get(queued["id"])
   assert done["state"] == "done", done["error"]
   assert done["args"] == {"app": "ports-demo"}
-  assert len(contexts) == 1
+  fresh.assert_called_once_with()
 
 
-def test_a_context_failure_does_not_strand_the_queue(kelso_env):
-  attempts = iter([None, KelsoCtx(load_config_file(kelso_env.config))])
-
-  def fresh():
-    ctx = next(attempts)
-    if ctx is None:
-      raise ValueError("config missing")
-    return ctx
-
-  jobs = JobRunner(fresh)
+def test_a_context_failure_does_not_strand_the_queue(kelso_env, monkeypatch):
+  fresh = Mock(side_effect=[ValueError("config missing"), load_context()])
+  monkeypatch.setattr("kelso.daemon.jobs.load_context", fresh)
+  jobs = JobRunner()
   for _ in range(2):
     jobs.submit("load", {"app": "ports-demo"}, started_by="test")
-  assert jobs.run_pending() == 2
+  run_pending(jobs)
   second, first = jobs.list()
   assert first["state"] == "failed" and first["error"] == "config missing"
   assert first["finished_at"] and first["log"] is None
@@ -49,7 +43,7 @@ def test_a_context_failure_does_not_strand_the_queue(kelso_env):
 
 @pytest.mark.parametrize("verb", ["cron-tick", "image-check"])
 def test_independent_jobs_cannot_overlap(verb):
-  jobs = JobRunner(lambda: pytest.fail("submission needs no context"))
+  jobs = JobRunner()
   first = jobs.submit(verb, {}, started_by="test")
   with pytest.raises(ValueError, match="already running"):
     jobs.submit(verb, {}, started_by="test")

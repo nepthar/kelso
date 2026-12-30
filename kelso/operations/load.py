@@ -12,14 +12,10 @@ from kelso.lib.app_config import ConfigSource, resolve_value, resolved_network_m
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_status
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
-from kelso.lib.config import (
-  NONE_GATEWAY_PROVIDER_TAG,
-  parse_gateway_providers,
-)
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.icon import drop_icon
-from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
-from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
-from kelso.lib.options import validate_option
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.resolved_images import (
   resolve_images_for_load,
   validate_resolved_images,
@@ -36,14 +32,15 @@ from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED, AppStore
 from kelso.lib.util import now_ts, same_path
-from kelso.operations._common import logger, managed_volume_dirs
+from kelso.operations._common import logger, require_stopped
 from kelso.operations.routes import take_down_routes
 
 INCOMING = ".app_bundle.incoming"
 
 
 def _has_volume_data(app_id: AppID, ctx: KelsoCtx) -> bool:
-  for app_dir in managed_volume_dirs(app_id, ctx):
+  for root in ctx.config.volume_roots.values():
+    app_dir = root / app_id
     if not app_dir.is_dir():
       continue
     if any(not entry.is_dir() for entry in app_dir.rglob("*")):
@@ -77,14 +74,6 @@ def refuse_dev_load(bundle: Path, ctx: KelsoCtx) -> None:
       f"add `dev_mode = true` to {ctx.config.config_path}. "
       "That pauses scheduled backups for the whole host."
     )
-
-
-def _commit_incoming(paths: LoadedAppPaths, incoming: Path) -> None:
-  loaded = paths.bundle_path_in_run
-  if loaded.exists():
-    shutil.rmtree(loaded)
-  os.replace(incoming, loaded)
-  drop_icon(paths.run_path)
 
 
 def _discard_incoming(run_path: Path) -> None:
@@ -358,32 +347,27 @@ class LoadTarget:
       raise ValueError(no_bundle_message(self.app_id))
     return self.bundle
 
-
-def load_source(target: LoadTarget, bundle: Path, ctx: KelsoCtx) -> str:
-  repo = ctx.config.repos.get(target.repo) if target.repo else None
-  if repo is None:
-    return str(bundle)
-  where = f"repo {repo.name}"
-  if repo.mirrored:
-    state = ctx.kelso_db.get_repo_state(repo.name)
-    at = f" at {state['sha'][:8]}" if state else ""
-    where += f" ({repo.describe()}{at})"
-  return f"{where}: {bundle}"
+  def source(self, ctx: KelsoCtx) -> str:
+    bundle = self.require_bundle()
+    repo = ctx.config.repos.get(self.repo) if self.repo else None
+    if repo is None:
+      return str(bundle)
+    where = f"repo {repo.name}"
+    if repo.mirrored:
+      state = ctx.kelso_db.get_repo_state(repo.name)
+      at = f" at {state['sha'][:8]}" if state else ""
+      where += f" ({repo.describe()}{at})"
+    return f"{where}: {bundle}"
 
 
 def resolve_target(ctx: KelsoCtx, target: str) -> LoadTarget:
   if is_pathlike(target):
     bundle = Path(target).expanduser().resolve()
-    resolved = LoadTarget(app_id_from_path(bundle), bundle, None)
-  else:
-    name, _, repo = target.partition("@")
-    app = ctx.inventory.app_id(name, repo=repo)
-    entry = ctx.inventory.bundle(app, repo)
-    resolved = LoadTarget(
-      app, entry.path if entry else None, entry.repo if entry else None
-    )
-
-  return resolved
+    return LoadTarget(app_id_from_path(bundle), bundle, None)
+  name, _, repo = target.partition("@")
+  app = ctx.inventory.app_id(name, repo=repo)
+  entry = ctx.inventory.bundle(app, repo)
+  return LoadTarget(app, entry.path if entry else None, entry.repo if entry else None)
 
 
 def load_target(ctx: KelsoCtx, target: str, *, force: bool = False) -> LoadTarget:
@@ -398,102 +382,6 @@ def load_target(ctx: KelsoCtx, target: str, *, force: bool = False) -> LoadTarge
     f"Pass --force if you know that is fine. Otherwise remove it completely "
     f"with `kelso rm --purge {resolved.app_id}` and load again."
   )
-
-
-def apply_config_sets(
-  spec: AppSpec, sets: list[tuple[str, str]], store: AppStore
-) -> None:
-  for name, value in sets:
-    config = spec.config.get(name)
-    if not config:
-      raise ValueError(
-        f"No config {name} in {spec.app}'s manifest; "
-        f"`kelso config {spec.app}` lists them"
-      )
-    if not value:
-      raise ValueError(f"Empty value for config {name!r}")
-    validate_option(name, value)
-    store.set_config(name, config.secret, value)
-
-
-def assign_route(spec: AppSpec, route_name: str, raw: str, ctx: KelsoCtx) -> list[str]:
-  app = spec.app
-  if route_name not in spec.routes:
-    known = ", ".join(sorted(spec.routes)) or "(none)"
-    raise ValueError(
-      f"route {route_name!r} is not declared in {app}'s manifest; known routes: {known}"
-    )
-  tags = parse_gateway_providers(route_name, raw)
-  for tag in tags:
-    if tag not in ctx.config.gateway_providers:
-      known = ", ".join(sorted(ctx.config.gateway_providers))
-      raise ValueError(
-        f"gateway provider {tag!r} is not configured; known tags: {known}. "
-        f"Add [gateway_provider.{tag}] to config.toml"
-      )
-
-  ctx.app_store(app).set_route_assignment(route_name, tags)
-  # Start writes Compose after allocating routes for the version it will run.
-  return tags
-
-
-def set_network(spec: AppSpec, mode: str, store: AppStore) -> None:
-  if mode not in NETWORK_MODES:
-    choices = ", ".join(m for m in NETWORK_MODES if m != "host")
-    raise ValueError(f"network mode {mode!r} is not one of {choices}, or default")
-  if "host" in (mode, spec.network_mode) and mode != spec.network_mode:
-    raise ValueError(
-      f"{spec.app}: host networking can't be switched to or from; "
-      f"it is the manifest's to choose"
-    )
-  store.set_network_mode(None if mode == spec.network_mode else mode)
-
-
-def bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> None:
-  app = spec.app
-
-  if volname not in spec.volumes:
-    raise ValueError(
-      f"App {app} - no such volume {volname}; "
-      f"`kelso config {app}` lists its host volumes"
-    )
-
-  vol = spec.volumes[volname]
-  if vol.kind != "host":
-    raise ValueError(
-      f"App {app} - volume {volname}, kind={vol.kind}, only host volumes can be bound"
-    )
-
-  host_vol = ctx.config.host_volumes.get(host_volume_tag)
-  if host_vol is None:
-    known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
-    raise ValueError(
-      f"App {app} - host volume {host_volume_tag!r} is not configured; "
-      f"known tags: {known}. Add [host_volume.{host_volume_tag}] to config.toml"
-    )
-
-  if host_vol.readonly and not vol.readonly:
-    raise ValueError(
-      f"App {app} - host volume {host_volume_tag!r} is readonly, but volume "
-      f"{volname} is writable; declare it with readonly = true, or bind to a "
-      f"writable host volume"
-    )
-
-  if not host_vol.path.exists():
-    raise ValueError(
-      f"App {app} - host volume {host_volume_tag!r} path does not exist: "
-      f"{host_vol.path}. Create it, or point the host volume elsewhere with "
-      f"`kelso system host-volume --set {host_volume_tag}=<path>`"
-    )
-
-  if host_vol.require_mount and not host_vol.path.is_mount():
-    raise ValueError(
-      f"App {app} - host volume {host_volume_tag!r} is not mounted at "
-      f"{host_vol.path}; mount the share, or clear require_mount on "
-      f"[host_volume.{host_volume_tag}]"
-    )
-
-  ctx.app_store(app).set_bind(volname, host_volume_tag)
 
 
 def _refuse_version_change(loaded: AppSpec | None, spec: AppSpec) -> None:
@@ -528,12 +416,7 @@ def load(
     was_loaded = paths.exists()
     previous = ctx.readable_spec(app) if was_loaded else None
 
-    running_count = ctx.run_state(app).running_count
-    if running_count:
-      raise ValueError(
-        f"App {app} has {running_count} running Kelso-labeled container(s); "
-        f"run `kelso stop {app}` first"
-      )
+    require_stopped(app, ctx)
 
     # Config gone while the data it belongs to is still here means someone
     # deleted the logtab by hand. Loading would generate fresh `auto` secrets
@@ -568,7 +451,11 @@ def load(
 
     with ctx.kelso_lock(by):
       try:
-        _commit_incoming(paths, incoming)
+        loaded = paths.bundle_path_in_run
+        if loaded.exists():
+          shutil.rmtree(loaded)
+        os.replace(incoming, loaded)
+        drop_icon(run_path)
       except Exception:
         _discard_incoming(run_path)
         raise

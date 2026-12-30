@@ -126,9 +126,7 @@ def register(subparsers) -> None:
     metavar="HOST",
     help="Run this on HOST, a host you can `ssh` to, instead of here",
   )
-  parser.set_defaults(
-    func=run,
-  )
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -175,7 +173,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     elif args.unset or any("=" in item for item in args.items):
       response = _settings(spec, args.items, args.unset, typed, ctx, command)
     elif not args.items:
-      _list(app, spec, ctx)
+      _list(spec, ctx)
       return
     elif len(args.items) == 1:
       request = app_config_request(spec, ctx)
@@ -309,7 +307,8 @@ def _network_display(spec: AppSpec, store: AppStore | None) -> str:
   return f"{mode} (set by you; the manifest says {spec.network_mode})"
 
 
-def _list(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
+def _list(spec: AppSpec, ctx: KelsoCtx) -> None:
+  app = spec.app
   store = ctx.existing_app_store(app)
   print(f"Configuration parameters for: {app}")
   print(f"Network: {_network_display(spec, store)}")

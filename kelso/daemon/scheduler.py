@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from kelso.daemon import load_context
 from kelso.daemon.verbs import VERBS
 from kelso.lib.backup import next_backup_at
 from kelso.lib.cronexpr import CronSchedule, describe
@@ -14,13 +15,7 @@ logger = logging.getLogger("kelso.scheduler")
 
 
 class Scheduler:
-  def __init__(
-    self,
-    ctx_factory: Callable[[], KelsoCtx],
-    submit: Callable[[str], None],
-    startup_jobs: bool,
-  ):
-    self._ctx_factory = ctx_factory
+  def __init__(self, submit: Callable[[str], None], startup_jobs: bool):
     self._submit = submit
     self._started = datetime.now()
     # When kelsod last submitted each of EVERY; none yet means due at once.
@@ -31,7 +26,7 @@ class Scheduler:
   def run(self) -> None:
     while True:
       try:
-        self.submit_due(self._ctx_factory())
+        self.submit_due(load_context())
       except Exception:  # noqa: BLE001 - a bad check must not kill the scheduler
         logger.exception("could not check kelso's schedule")
       time.sleep(60 - datetime.now().second)
@@ -76,14 +71,10 @@ class Scheduler:
           "every": describe(schedule) if schedule else None,
           "enabled": enabled,
           "can_disable": verb in EVERY,
-          "next_at": _utc(due[verb]) if schedule and enabled else None,
+          "next_at": due[verb].astimezone(UTC).isoformat(timespec="seconds")
+          if schedule and enabled
+          else None,
           "last": last.get(verb),
         }
       )
     return rows
-
-
-def _utc(local: datetime | None) -> str | None:
-  if local is None:
-    return None
-  return local.astimezone(UTC).isoformat(timespec="seconds")

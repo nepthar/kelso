@@ -1,6 +1,6 @@
 import asyncio
 import socket
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated
 
@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
-from kelso.daemon import shell
+from kelso.daemon import load_context, shell
 from kelso.daemon.app_api import icon_response
 from kelso.daemon.jobs import JobRunner
 from kelso.lib import backup as backup_lib
@@ -37,7 +37,7 @@ from kelso.operations.config import (
   decide_network,
 )
 from kelso.operations.maintenance import set_builtin_enabled, set_cron_enabled
-from kelso.operations.restore import restore_preview
+from kelso.operations.restore import restore_plan, restore_preview
 from kelso.operations.routes import remove_published_route
 from kelso.operations.update import update_bundle
 from kelso.operations.volumes import (
@@ -50,8 +50,6 @@ from kelso.operations.volumes import (
 # Bumped when a response shape changes in a way a client would notice: the web
 # UI ships separately from the daemon, and checks it.
 API_VERSION = 8
-
-CtxFactory = Callable[[], KelsoCtx]
 
 # The logs page polls, so an uncapped `tail` would ask docker for an app's
 # whole history every couple of seconds.
@@ -110,16 +108,7 @@ def _http_errors(status: int) -> Generator[None]:
     raise HTTPException(status, str(e)) from e
 
 
-def _ctx(request: Request) -> KelsoCtx:
-  return request.app.state.ctx_factory()
-
-
-def _runner(request: Request) -> JobRunner:
-  return request.app.state.jobs
-
-
-Ctx = Annotated[KelsoCtx, Depends(_ctx)]
-Jobs = Annotated[JobRunner, Depends(_runner)]
+Ctx = Annotated[KelsoCtx, Depends(load_context)]
 
 
 def _started_by_refusal(started_by: str) -> str | None:
@@ -136,14 +125,12 @@ def _ctx_again(ctx: KelsoCtx) -> KelsoCtx:
   return KelsoCtx(load_config_file(ctx.config.config_path))
 
 
-def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
+def create_app(jobs: JobRunner) -> FastAPI:
   app = FastAPI(
     title="Kelso admin API",
     version=f"{VERSION} (api {API_VERSION})",
     description="Read kelso state, and run kelso verbs as jobs.",
   )
-  app.state.ctx_factory = ctx_factory
-  app.state.jobs = jobs
 
   @app.exception_handler(StarletteHTTPException)
   def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -242,7 +229,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       await shell.refuse(websocket, refusal)
       return
     try:
-      ctx = await asyncio.to_thread(ctx_factory)
+      ctx = await asyncio.to_thread(load_context)
       cmd = await asyncio.to_thread(
         lambda: shell_command(app_id, unit, ctx, announce_pid=True)
       )
@@ -257,7 +244,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     if refusal:
       await shell.refuse(websocket, refusal)
       return
-    ctx = await asyncio.to_thread(ctx_factory)
+    ctx = await asyncio.to_thread(load_context)
     await shell.serve_host(websocket, ctx, started_by=started_by)
 
   @app.get("/apps/{app_id}/config-request", tags=["config"])
@@ -272,7 +259,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     with _http_errors(400):
       app = ctx.resolve_app_id(app_id)
       apply_app_config(app, ConfigResponse(body.values, tuple(body.unset)), ctx)
-    return get_app_config_request(str(app), _ctx_again(ctx))
+    return get_app_config_request(str(app), ctx)
 
   @app.get("/gateway-providers", tags=["config"])
   def list_gateway_providers(ctx: Ctx) -> dict:
@@ -353,9 +340,8 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     with _http_errors(400):
       restic = backup_lib.repository(ctx)
       resolved, available = backup_lib.resolve_app_backups(app_id, ctx, restic)
-      return restore_preview(
-        resolved, backup_id, ctx, restic, available=available
-      ).to_dict()
+      plan = restore_plan(resolved, backup_id, available)
+      return restore_preview(plan, ctx, restic).to_dict()
 
   @app.post("/host-volumes", status_code=201, tags=["host volumes"])
   def create_host_volume(body: NewHostVolume, ctx: Ctx) -> dict:
@@ -403,7 +389,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     return {}
 
   @app.get("/builtins", tags=["cron"])
-  def list_builtins(ctx: Ctx, jobs: Jobs) -> dict:
+  def list_builtins(ctx: Ctx) -> dict:
     return {"builtins": jobs.builtins(ctx)}
 
   @app.post("/builtins/{verb}", tags=["cron"])
@@ -442,18 +428,18 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       raise HTTPException(400, str(e)) from e
 
   @app.get("/jobs", tags=["jobs"])
-  def list_jobs(jobs: Jobs) -> dict:
+  def list_jobs() -> dict:
     return {"jobs": jobs.list()}
 
   @app.post("/jobs", status_code=202, tags=["jobs"])
-  def submit_job(submission: JobSubmission, jobs: Jobs) -> dict:
+  def submit_job(submission: JobSubmission) -> dict:
     with _http_errors(400):
       return jobs.submit(
         submission.verb, submission.args, started_by=submission.started_by
       )
 
   @app.get("/jobs/{job_id}", tags=["jobs"])
-  def get_job(job_id: str, jobs: Jobs) -> dict:
+  def get_job(job_id: str) -> dict:
     job = jobs.get(job_id)
     if job is None:
       raise HTTPException(404, f"No job {job_id!r}")

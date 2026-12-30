@@ -2,6 +2,7 @@ from collections.abc import Mapping
 
 from kelso.lib.app_config import unset_config, unset_refusal
 from kelso.lib.apps import AppID
+from kelso.lib.config import parse_gateway_providers
 from kelso.lib.config_edit import set_gateway_provider, set_route_address
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import (
@@ -19,8 +20,8 @@ from kelso.lib.configflow.gateway_provider import (
 from kelso.lib.gateways import GatewayProvider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.net import decide_many
+from kelso.lib.options import validate_option
 from kelso.lib.spec import AppSpec
-from kelso.operations.load import apply_config_sets, assign_route, bind, set_network
 
 
 def config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
@@ -45,19 +46,59 @@ def apply_app_config(
       for name, value in changed_values(app_config_request(spec, ctx), response, pin)
       if name not in response.unset
     ]
-    apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
-    unset = [name for name in response.unset if unset_config(spec, store, name)]
+    routes = {}
     for name, value in changed:
-      if name.startswith(VOLUME_PREFIX):
-        bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
+      if name in spec.config:
+        validate_option(name, value)
+      elif name.startswith(VOLUME_PREFIX):
+        _check_bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
       elif name.startswith(ROUTE_PREFIX):
-        assign_route(spec, name.removeprefix(ROUTE_PREFIX), value, ctx)
+        route = name.removeprefix(ROUTE_PREFIX)
+        routes[route] = parse_gateway_providers(route, value)
+
+    for name, value in changed:
+      if name in spec.config:
+        store.set_config(name, spec.config[name].secret, value)
+      elif name.startswith(VOLUME_PREFIX):
+        store.set_bind(name.removeprefix(VOLUME_PREFIX), value)
+      elif name.startswith(ROUTE_PREFIX):
+        route = name.removeprefix(ROUTE_PREFIX)
+        store.set_route_assignment(route, routes[route])
       elif name.startswith(BACKUP_PREFIX):
         volume = name.removeprefix(BACKUP_PREFIX)
         store.set_backup_bulk(volume, value == "on")
       elif name == NETWORK_FIELD:
-        set_network(spec, value, store)
+        store.set_network_mode(None if value == spec.network_mode else value)
+    unset = [name for name in response.unset if unset_config(spec, store, name)]
     return [name for name, _ in changed] + unset
+
+
+def _check_bind(
+  spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx
+) -> None:
+  app = spec.app
+  vol = spec.volumes[volname]
+  host_vol = ctx.config.host_volumes[host_volume_tag]
+  if host_vol.readonly and not vol.readonly:
+    raise ValueError(
+      f"App {app} - host volume {host_volume_tag!r} is readonly, but volume "
+      f"{volname} is writable; declare it with readonly = true, or bind to a "
+      f"writable host volume"
+    )
+
+  if not host_vol.path.exists():
+    raise ValueError(
+      f"App {app} - host volume {host_volume_tag!r} path does not exist: "
+      f"{host_vol.path}. Create it, or point the host volume elsewhere with "
+      f"`kelso system host-volume --set {host_volume_tag}=<path>`"
+    )
+
+  if host_vol.require_mount and not host_vol.path.is_mount():
+    raise ValueError(
+      f"App {app} - host volume {host_volume_tag!r} is not mounted at "
+      f"{host_vol.path}; mount the share, or clear require_mount on "
+      f"[host_volume.{host_volume_tag}]"
+    )
 
 
 def apply_gateway_provider_config(

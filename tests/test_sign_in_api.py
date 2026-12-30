@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-from kelso.daemon.sign_in_api import create_sign_in_app
+from kelso.daemon.sign_in_api import sign_in_api
 from kelso.lib import activity
 from kelso.lib import sign_in as sign_in_lib
 from kelso.lib.apps import AppID
@@ -34,13 +34,11 @@ def host(kelso_env, monkeypatch):
   return kelso_env
 
 
-def _client(kelso_env) -> TestClient:
-  return TestClient(
-    create_sign_in_app(lambda: KelsoCtx(load_config_file(kelso_env.config)))
-  )
+def _client() -> TestClient:
+  return TestClient(sign_in_api)
 
 
-def _start(host, app, **more):
+def _start(app, **more):
   request = {
     "do": "start",
     "app": str(app),
@@ -48,7 +46,7 @@ def _start(host, app, **more):
     "accepts": ["headers"],
     **more,
   }
-  return _client(host).post("/sign-in", json=request)
+  return _client().post("/sign-in", json=request)
 
 
 def test_start_gives_an_accounts_headers_and_entry_path(host):
@@ -58,7 +56,7 @@ def test_start_gives_an_accounts_headers_and_entry_path(host):
 
   ctx = KelsoCtx(load_config_file(host.config))
   before = activity.list_runs(ctx)
-  response = _start(host, RECIPES, app_account="family", app_session_id="k3Jx0pQ9vTz1")
+  response = _start(RECIPES, app_account="family", app_session_id="k3Jx0pQ9vTz1")
 
   assert response.status_code == 200
   assert response.json() == {
@@ -69,14 +67,14 @@ def test_start_gives_an_accounts_headers_and_entry_path(host):
     "entry_path": "/login?redirect=${return_path}",
   }
   assert activity.list_runs(KelsoCtx(load_config_file(host.config))) == before
-  assert _start(host, RECIPES).json() == {}
+  assert _start(RECIPES).json() == {}
   ended = {
     "do": "end",
     "app": str(RECIPES),
     "route": "main",
     "app_session_id": "k3Jx0pQ9vTz1",
   }
-  assert _client(host).post("/sign-in", json=ended).json() == {}
+  assert _client().post("/sign-in", json=ended).json() == {}
 
 
 def test_start_fails_when_the_gateway_cannot_apply_headers(host):
@@ -90,14 +88,14 @@ def test_start_fails_when_the_gateway_cannot_apply_headers(host):
     "accepts": [],
   }
 
-  response = _client(host).post("/sign-in", json=request)
+  response = _client().post("/sign-in", json=request)
 
   assert response.status_code == 400
   assert "headers" in response.json()["error"]
 
 
 def test_an_app_off_the_gateway_is_refused(host):
-  response = _start(host, RECIPES, app_account="family")
+  response = _start(RECIPES, app_account="family")
 
   assert response.status_code == 200
   assert "refused" in response.json()
@@ -116,9 +114,9 @@ def test_a_start_is_for_one_route_on_the_gateway(host):
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
 
-  main = _start(host, RECIPES, app_account="family").json()
-  admin = _start(host, RECIPES, route="admin", app_account="family").json()
-  unnamed = _client(host).post("/sign-in", json={"do": "start", "app": RECIPES})
+  main = _start(RECIPES, app_account="family").json()
+  admin = _start(RECIPES, route="admin", app_account="family").json()
+  unnamed = _client().post("/sign-in", json={"do": "start", "app": RECIPES})
 
   assert main["headers"]["X-Forwarded-User"] == "family"
   assert "route admin is not on a gateway provider" in admin["refused"]
@@ -128,30 +126,30 @@ def test_a_start_is_for_one_route_on_the_gateway(host):
 def test_an_account_on_an_app_without_sign_in_is_refused(host):
   _ok(host, "config", GATEWAY_APP, "subdomain=gw")
 
-  assert "refused" in _start(host, GATEWAY_APP, app_account="admin").json()
+  assert "refused" in _start(GATEWAY_APP, app_account="admin").json()
 
 
 def test_an_unknown_app_is_an_error(host):
-  assert _start(host, "net.test.nope", app_account="family").status_code == 400
+  assert _start("net.test.nope", app_account="family").status_code == 400
 
 
 def test_a_bad_session_id_is_an_error(host):
-  response = _start(host, RECIPES, app_account="family", app_session_id="a b; c")
+  response = _start(RECIPES, app_account="family", app_session_id="a b; c")
   assert response.status_code == 400
 
 
 def test_apps_lists_the_apps_on_a_sign_in_gateway(host):
-  assert _client(host).post("/sign-in", json={"do": "apps"}).json() == {"apps": []}
+  assert _client().post("/sign-in", json={"do": "apps"}).json() == {"apps": []}
 
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
 
-  response = _client(host).post("/sign-in", json={"do": "apps"})
+  response = _client().post("/sign-in", json={"do": "apps"})
   assert response.json() == {"apps": [str(RECIPES)]}
 
 
 def test_an_unknown_request_is_an_error_that_names_it(host):
-  response = _client(host).post("/sign-in", json={"do": "frobnicate"})
+  response = _client().post("/sign-in", json={"do": "frobnicate"})
 
   assert response.status_code == 400
   assert "frobnicate" in response.json()["error"]
@@ -171,7 +169,7 @@ def _fake_ssh(monkeypatch, returncode=0, stdout="", stderr=""):
 def test_a_request_naming_a_host_is_sent_on_over_ssh(host, monkeypatch):
   calls = _fake_ssh(monkeypatch, stdout='{"apps": ["net.test.far"]}')
 
-  response = _client(host).post(
+  response = _client().post(
     "/sign-in", json={"do": "apps", "host": "harbor.local", "user": "kelso"}
   )
 
@@ -195,7 +193,7 @@ def test_a_request_naming_a_host_is_sent_on_over_ssh(host, monkeypatch):
 def test_a_bad_address_never_reaches_ssh(host, monkeypatch, address):
   calls = _fake_ssh(monkeypatch)
 
-  response = _client(host).post("/sign-in", json={"do": "apps", **address})
+  response = _client().post("/sign-in", json={"do": "apps", **address})
 
   assert response.status_code == 400
   assert calls == []
@@ -217,7 +215,7 @@ def test_a_host_that_does_not_answer_says_why(
 ):
   _fake_ssh(monkeypatch, returncode, stdout, stderr)
 
-  response = _client(host).post(
+  response = _client().post(
     "/sign-in", json={"do": "apps", "host": "harbor.local", "user": "kelso"}
   )
 
@@ -236,7 +234,7 @@ def test_the_answer_command_answers_a_request_on_stdin(host):
 
 
 def test_the_sign_in_api_serves_nothing_of_the_admin_api(host):
-  client = _client(host)
+  client = _client()
 
   assert client.get("/apps").status_code == 404
   assert client.get("/version").status_code == 404
@@ -295,7 +293,7 @@ def _fake_command(monkeypatch, returncode=0, stdout="{}", stderr=""):
   return calls
 
 
-def _session(host, **more):
+def _session(**more):
   request = {
     "do": "start",
     "app": STORAGE,
@@ -303,14 +301,14 @@ def _session(host, **more):
     "app_session_id": "s1",
     "accepts": ACCEPTS,
   }
-  return _client(host).post("/sign-in", json=request | more)
+  return _client().post("/sign-in", json=request | more)
 
 
 def test_a_session_kind_start_runs_the_command_with_the_request(storage, monkeypatch):
   printed = {"local_storage": {"k": "v"}, "session": True}
   calls = _fake_command(monkeypatch, stdout=json.dumps(printed))
 
-  response = _session(storage, app_account="alice", origin="https://s.home.example")
+  response = _session(app_account="alice", origin="https://s.home.example")
 
   assert response.json() == printed
   [(command, sent)] = calls
@@ -330,14 +328,14 @@ def test_a_session_kind_end_runs_the_command(storage, monkeypatch):
   calls = _fake_command(monkeypatch)
 
   ended = {"do": "end", "app": STORAGE, "route": "main", "app_session_id": "s1"}
-  assert _client(storage).post("/sign-in", json=ended).json() == {}
+  assert _client().post("/sign-in", json=ended).json() == {}
   assert calls[0][1] == ended
 
 
 def test_a_session_kind_start_without_an_account_runs_nothing(storage, monkeypatch):
   calls = _fake_command(monkeypatch)
 
-  assert _session(storage).json() == {}
+  assert _session().json() == {}
   assert calls == []
 
 
@@ -345,7 +343,7 @@ def test_a_session_kind_start_without_an_account_runs_nothing(storage, monkeypat
 def test_a_session_kind_start_checks_the_account(storage, monkeypatch, account):
   calls = _fake_command(monkeypatch)
 
-  assert "refused" in _session(storage, app_account=account).json()
+  assert "refused" in _session(app_account=account).json()
   assert calls == []
 
 
@@ -363,7 +361,7 @@ def test_a_failing_sign_in_command_is_an_error(
 ):
   _fake_command(monkeypatch, returncode, stdout, stderr)
 
-  response = _session(storage, app_account="alice")
+  response = _session(app_account="alice")
 
   assert response.status_code == 502
   assert said in response.json()["error"]
@@ -372,7 +370,7 @@ def test_a_failing_sign_in_command_is_an_error(
 def test_a_result_with_a_part_not_accepted_is_an_error(storage, monkeypatch):
   _fake_command(monkeypatch, stdout='{"local_storage": {"k": "v"}}')
 
-  response = _session(storage, app_account="alice", accepts=["headers"])
+  response = _session(app_account="alice", accepts=["headers"])
 
   assert response.status_code == 502
   assert "local_storage" in response.json()["error"]
@@ -382,7 +380,7 @@ def test_a_session_kind_app_that_is_not_running_is_an_error(storage, monkeypatch
   calls = _fake_command(monkeypatch)
   _ok(storage, "stop", STORAGE)
 
-  response = _session(storage, app_account="alice")
+  response = _session(app_account="alice")
 
   assert response.status_code == 400
   assert "not running" in response.json()["error"]
@@ -439,8 +437,8 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
     "login_paths": ["/auth/login"],
     "check": None,
   }
-  assert _start(host, PHOTOS).json() == {}
-  refused = _start(host, PHOTOS, app_account="alice").json()
+  assert _start(PHOTOS).json() == {}
+  refused = _start(PHOTOS, app_account="alice").json()
   assert refused == {"refused": f"{PHOTOS}'s [sign_in.main] has no kind"}
   assert "with a kind" in host.run("sign-in", "test", PHOTOS, "alice").stderr
 
@@ -465,7 +463,7 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
 def test_a_result_the_adr_does_not_allow_is_an_error(storage, monkeypatch, printed):
   _fake_command(monkeypatch, stdout=json.dumps(printed))
 
-  response = _session(storage, app_account="alice")
+  response = _session(app_account="alice")
 
   assert response.status_code == 502
 
@@ -483,7 +481,7 @@ def test_a_session_start_for_another_host_is_sent_on_whole(host, monkeypatch):
     "accepts": ACCEPTS,
   }
 
-  response = _client(host).post("/sign-in", json=request | {"host": "harbor.local"})
+  response = _client().post("/sign-in", json=request | {"host": "harbor.local"})
 
   assert response.json() == printed
   [(_, sent)] = calls
@@ -502,7 +500,7 @@ def test_a_session_start_for_another_host_is_sent_on_whole(host, monkeypatch):
 def test_bad_accepts_or_origin_is_refused(storage, monkeypatch, bad):
   calls = _fake_command(monkeypatch)
 
-  response = _session(storage, app_account="alice", **bad)
+  response = _session(app_account="alice", **bad)
 
   assert response.status_code == 400
   assert calls == []
@@ -511,7 +509,7 @@ def test_bad_accepts_or_origin_is_refused(storage, monkeypatch, bad):
 def test_extra_keys_are_not_forwarded_to_sign_in_command(storage, monkeypatch):
   calls = _fake_command(monkeypatch, stdout='{"session": true}')
 
-  response = _session(storage, app_account="alice", extra="smuggled", user="root")
+  response = _session(app_account="alice", extra="smuggled", user="root")
 
   assert response.status_code == 200
   [(_, sent)] = calls
@@ -555,7 +553,7 @@ def dynamic(host):
 def test_accounts_returns_empty_or_runs_accounts_command(host, monkeypatch):
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
-  client = _client(host)
+  client = _client()
 
   # Route without commands.accounts: returns empty list.
   unlisted = client.post(
@@ -583,7 +581,7 @@ def test_accounts_returns_empty_or_runs_accounts_command(host, monkeypatch):
 def test_accounts_validates_output_and_handles_stopped_or_failing_command(
   dynamic, monkeypatch
 ):
-  client = _client(dynamic)
+  client = _client()
 
   _fake_command(monkeypatch, returncode=1, stderr="db locked")
   failed = client.post(

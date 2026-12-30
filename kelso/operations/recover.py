@@ -1,4 +1,3 @@
-import shlex
 import shutil
 import tomllib
 from dataclasses import dataclass, field
@@ -20,8 +19,8 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO
 from kelso.lib.restic import WRONG_PASSWORD, Restic, ResticError
-from kelso.lib.rootfs import run_as_root
-from kelso.operations.restore import restore, restore_plan
+from kelso.operations._common import remove_as_root
+from kelso.operations.restore import RestorePlan, restore
 from kelso.operations.rm import PURGE, removal_plan, rm
 from kelso.operations.run import stop
 
@@ -45,13 +44,7 @@ def purge(ctx: KelsoCtx) -> list[AppID]:
         stop(app, ctx)
       rm(removal_plan(app, ctx, mode=PURGE), ctx)
     purged.append(app)
-  scratch = ctx.config.temp_root / "restore"
-  if scratch.exists():
-    run_as_root(
-      "remove what earlier restores left",
-      f"rm -rf -- {shlex.quote(str(scratch.resolve()))}",
-      [scratch.parent],
-    )
+  remove_as_root(ctx.config.temp_root / "restore")
   return purged
 
 
@@ -187,13 +180,13 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
 
   scratch = ctx.config.temp_root / "restore-state"
   try:
-    _remove_as_root(scratch)
+    remove_as_root(scratch)
     restic.restore(states[-1].id, scratch, what="read kelso's state from its backup")
     with ctx.kelso_lock("restore kelso"):
       ctx = _copy_state(scratch / STATE_ROOT.lstrip("/"), ctx)
       mark_restored_run(ctx, states[-1].tags.get("run", ""))
   finally:
-    _remove_as_root(scratch)
+    remove_as_root(scratch)
 
   result = RecoverResult(kelso_id=ctx.kelso_id())
   result.linked = _link_backups(ctx, path)
@@ -204,7 +197,7 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
     newest[backup.app] = backup
   for app, backup in sorted(newest.items()):
     try:
-      plan = restore_plan(app, backup.id, ctx, restic)
+      plan = RestorePlan(backup)
       restore(plan, ctx, restic, backup_first=False)
       result.restored.append(str(app))
     except Exception as e:
@@ -226,10 +219,3 @@ def _mirror_repos(ctx: KelsoCtx, result: RecoverResult) -> None:
     except Exception as e:
       logger.warning("could not fetch repo %s: %s", repo.name, e)
       result.unmirrored.append(f"{repo.name}: {e}")
-
-
-def _remove_as_root(path: Path) -> None:
-  if path.exists():
-    run_as_root(
-      f"remove {path}", f"rm -rf -- {shlex.quote(str(path.resolve()))}", [path.parent]
-    )

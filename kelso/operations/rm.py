@@ -66,7 +66,7 @@ class RemovalPlan:
 def removal_plan(app_id: AppID, ctx: KelsoCtx, *, mode: RemovalMode) -> RemovalPlan:
   state = ctx.run_state(app_id)
   if state.containers and not state.compose_exists:
-    raise ValueError(container_recovery_message(app_id, ctx))
+    raise ValueError(container_recovery_message(state))
   if mode != UNLOAD and state.running_count:
     raise ValueError(f"App {app_id} is running; run `kelso stop {app_id}` first")
 

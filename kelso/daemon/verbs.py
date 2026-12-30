@@ -6,6 +6,7 @@ import logging
 import math
 import shlex
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,7 @@ from kelso.operations import maintenance, run, updown
 from kelso.operations import repo as repos
 from kelso.operations.backup import report_backup, run_backups
 from kelso.operations.cleanup import cleanup
-from kelso.operations.load import LoadResult, load_source, load_target
+from kelso.operations.load import LoadResult, load_target
 from kelso.operations.restore import restore, restore_plan
 from kelso.operations.rm import PURGE, RESET, RM, UNLOAD, RemovalMode, removal_plan, rm
 from kelso.operations.update import update
@@ -154,7 +155,7 @@ def load(ctx: KelsoCtx, job: Job) -> None:
       "Loaded %s at %s\n  from %s",
       app,
       ctx.run_path(app),
-      load_source(target, bundle, ctx),
+      target.source(ctx),
     )
     if result.was_running:
       logger.info("Restarted %s", app)
@@ -219,7 +220,7 @@ def restore_app(ctx: KelsoCtx, job: Job) -> None:
   with job.action(ctx, _known_app_id(job.args["app"], ctx)):
     restic = backups.repository(ctx)
     app, available = backups.resolve_app_backups(job.args["app"], ctx, restic)
-    plan = restore_plan(app, job.args["backup"], ctx, restic, available=available)
+    plan = restore_plan(app, job.args["backup"], available)
     result = restore(plan, ctx, restic, backup_first=not job.flag("no_backup"))
     logger.info("%s", result.summary())
 
@@ -285,40 +286,25 @@ def cron_tick(ctx: KelsoCtx, job: Job) -> None:
 
 
 @job("volume-metrics", description="Record volume and kelso directory sizes")
-def volume_metrics(ctx: KelsoCtx, job: Job) -> None:
-  with job.action(ctx, quiet_on_schedule=True):
-    maintenance.volume_metrics(ctx)
-
-
 @job("host-metrics", description="Record host and running-app resource gauges")
-def host_metrics(ctx: KelsoCtx, job: Job) -> None:
-  with job.action(ctx, quiet_on_schedule=True):
-    maintenance.host_metrics(ctx)
-
-
 @job(
   "image-check",
   description="Check the loaded apps' images for newer builds",
   own_thread=True,
 )
-def image_check(ctx: KelsoCtx, job: Job) -> None:
-  with job.action(ctx, quiet_on_schedule=True):
-    maintenance.image_check(ctx)
+def quiet_maintenance(ctx: KelsoCtx, job: Job) -> None:
+  with nullcontext() if job.scheduled else job.action(ctx):
+    maintenance.COMMANDS[job.verb](ctx)
 
 
 @job(
   "metrics-rollup",
   description="Roll old metrics up to hourly and daily, and drop what is past keeping",
 )
-def rollup(ctx: KelsoCtx, job: Job) -> None:
-  with job.action(ctx):
-    maintenance.rollup(ctx)
-
-
 @job(
   "scheduled-backup",
   description="Back up every app and kelso itself, on the [backup] schedule",
 )
-def scheduled_backup(ctx: KelsoCtx, job: Job) -> None:
+def logged_maintenance(ctx: KelsoCtx, job: Job) -> None:
   with job.action(ctx):
-    maintenance.scheduled_backup(ctx)
+    maintenance.COMMANDS[job.verb](ctx)

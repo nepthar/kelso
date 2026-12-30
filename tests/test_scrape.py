@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from kelso.daemon.app_api import create_app_api
+from kelso.daemon.app_api import app_api
 from kelso.lib import scrape
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -126,7 +126,7 @@ def test_an_app_that_does_not_answer_does_not_fail_the_job(ctx, monkeypatch, cap
   monkeypatch.setattr("kelso.lib.metric.kelso_disks", lambda _ctx: [])
 
   with caplog.at_level(logging.WARNING, "kelso.scrape"):
-    job = run_job(ctx, "host-metrics", {}, scheduled=True)
+    job = run_job("host-metrics", {}, scheduled=True)
 
   assert job["state"] == "done"
   assert "could not read metrics from net.test.shop" in caplog.text
@@ -136,7 +136,7 @@ def test_an_app_that_does_not_answer_does_not_fail_the_job(ctx, monkeypatch, cap
 def test_the_app_socket_serves_only_metrics(ctx):
   ctx.record_gauge(f"app/{APP}/temp", 21)
   ctx.record_gauge("host_cpu_used_ratio", 0.4)
-  client = TestClient(create_app_api(lambda: ctx))
+  client = TestClient(app_api)
 
   body = client.get("/metrics", params={"prefix": "app/", "hours": 2}).json()
   assert set(body["latest"]) == {f"app/{APP}/temp"}

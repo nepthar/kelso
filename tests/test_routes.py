@@ -7,12 +7,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 import requests
+import tomlkit
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import (
-  NONE_GATEWAY_PROVIDER_TAG,
   PLACEHOLDER_DOMAIN,
-  Config,
   GatewayProviderEntry,
   GatewayProviderKind,
   format_gateway_providers,
@@ -32,8 +31,6 @@ from kelso.lib.gateways import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import Manifest, Scheme, _validate_routes
-from kelso.lib.recovery import master_key_from
-from kelso.lib.route_address import RouteAddress
 from kelso.lib.run_layout import (
   AssignedRoute,
   _route_urls,
@@ -44,7 +41,7 @@ from kelso.operations.routes import (
   assigned_routes,
   preflight_app_routes,
 )
-from tests.conftest import TEST_SEED
+from tests.conftest import write_test_seed
 
 
 def _model(body: str) -> Manifest:
@@ -337,30 +334,26 @@ def test_env_may_reference(env, rest):
   assert spec.run_units["main"].environment.items() >= env.items()
 
 
-def _config(tmp_path: Path, gateway_providers: dict) -> Config:
-  return Config(
-    config_path=tmp_path / "config.toml",
-    kelso_root=tmp_path,
-    master_key=master_key_from(TEST_SEED),
-    port_base=41000,
-    route_address=RouteAddress(ip="192.168.1.10"),
-    default_gateway_provider="web",
-    gateway_providers={
-      NONE_GATEWAY_PROVIDER_TAG: GatewayProviderEntry(
-        kind="noop", domain=PLACEHOLDER_DOMAIN
-      ),
-      **gateway_providers,
-    },
-  )
-
-
 def _ctx(
   tmp_path: Path,
   gateway_providers: dict,
   *,
   secrets: dict[str, str] | None = None,
 ) -> KelsoCtx:
-  ctx = KelsoCtx(_config(tmp_path, gateway_providers))
+  config_path = tmp_path / "config.toml"
+  config_path.write_text(
+    tomlkit.dumps(
+      {
+        "route_address": "192.168.1.10",
+        "gateway_provider": {
+          tag: entry.model_dump() for tag, entry in gateway_providers.items()
+        },
+      }
+    )
+  )
+  (tmp_path / "conf").mkdir(exist_ok=True)
+  write_test_seed(tmp_path / "conf" / "master.key")
+  ctx = KelsoCtx(load_config_file(config_path))
   for name, value in (secrets or {}).items():
     ctx.kelso_db.set_secret(name, value)
   return ctx

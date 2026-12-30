@@ -320,7 +320,7 @@ def test_picking_no_provider_in_the_form_publishes_a_route_nowhere(kelso_env):
   assert ctx.app_store(spec.app).get_route_assignment("main") == []
 
 
-def test_applying_binds_and_routes_goes_through_bind_and_assign_route(kelso_env):
+def test_applying_config_stores_host_binds_and_route_assignments(kelso_env):
   from kelso.operations.config import apply_app_config
 
   (kelso_env.root / "external-data").mkdir()
@@ -336,12 +336,26 @@ def test_applying_binds_and_routes_goes_through_bind_and_assign_route(kelso_env)
   assert ctx.app_store(spec.app).get_route_assignment("admin") == ["web"]
 
 
-def test_a_bind_to_an_undeclared_host_volume_is_refused(kelso_env):
+@pytest.mark.parametrize(
+  ("app", "field", "value", "error"),
+  [
+    ("host-volumes", "volume.hostvol1", "nope", "must be one of: media, other"),
+    ("host-volumes", "volume.hostvol1", "media", "path does not exist"),
+    ("routes-demo", "route.main", "web,web", "listed more than once"),
+  ],
+)
+def test_invalid_config_leaves_earlier_edits_unwritten(
+  kelso_env, app, field, value, error
+):
   from kelso.operations.config import apply_app_config
 
-  spec, ctx, _ = _app_request(kelso_env, "host-volumes")
-  with pytest.raises(ValueError, match="must be one of: media, other"):
-    apply_app_config(spec, ConfigResponse(values={"volume.hostvol1": "nope"}), ctx)
+  spec, ctx, _ = _app_request(kelso_env, app)
+  store = ctx.app_store(spec.app)
+  with pytest.raises(ValueError, match=error):
+    apply_app_config(
+      spec, ConfigResponse(values={"run_group": "network", field: value}), ctx
+    )
+  assert store.stored_config("run_group") is None
 
 
 def test_the_line_form_lists_a_fields_choices(monkeypatch, capsys):

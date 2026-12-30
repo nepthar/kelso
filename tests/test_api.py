@@ -15,6 +15,7 @@ from kelso.lib.config import load_config
 from kelso.lib.gateways import NoopGatewayProvider, RouteSpec
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import record_volume_sizes
+from tests.jobs import run_pending
 
 APP = "net.klso.basic-features"
 # Who these tests' jobs say started them; POST /jobs requires one.
@@ -29,12 +30,12 @@ def ctx() -> KelsoCtx:
 
 @pytest.fixture
 def jobs() -> JobRunner:
-  return JobRunner(ctx)
+  return JobRunner()
 
 
 @pytest.fixture
 def client(jobs: JobRunner) -> TestClient:
-  return TestClient(create_app(ctx, jobs))
+  return TestClient(create_app(jobs))
 
 
 def read_log(job) -> str:
@@ -47,7 +48,7 @@ def read_log(job) -> str:
 def submit(client: TestClient, jobs: JobRunner, verb: str, args: dict[str, str]):
   response = client.post("/jobs", json={"verb": verb, "args": args, "started_by": BY})
   assert response.status_code == 202, response.text
-  jobs.run_pending()
+  run_pending(jobs)
   return jobs.get(response.json()["id"])
 
 
@@ -92,7 +93,7 @@ def test_a_job_records_who_started_it(kelso_env, client, jobs):
       json={"verb": "load", "args": {"app": APP}, "started_by": started_by},
     )
     assert response.json()["started_by"] == started_by
-  jobs.run_pending()
+  run_pending(jobs)
 
   runs = client.get("/activity").json()["activity"]
   assert [run["started_by"] for run in runs] == ["kelso_ui", "a-script"]
@@ -480,7 +481,7 @@ def test_a_running_job_tees_output_to_its_log(kelso_env, jobs, monkeypatch):
 
   monkeypatch.setattr(run, "reload_app", live)
   job = jobs.submit("load", {"app": "basic-features"}, started_by="api")
-  jobs.run_pending()
+  run_pending(jobs)
   finished = jobs.get(job["id"])
   assert finished is not None
   assert finished["state"] == "done"

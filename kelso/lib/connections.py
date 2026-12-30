@@ -16,7 +16,7 @@ class MountKind:
   name: str
   desc: str
   host_path: Callable[["Config"], Path]
-  properties: Callable[["Config", str], dict[str, str]]
+  properties: Callable[[str], dict[str, str]]
   property_names: tuple[str, ...]
 
 
@@ -27,28 +27,28 @@ MOUNT_KINDS = {
       "kelso.admin",
       "kelsod's admin API: full control of kelso",
       lambda config: config.admin_socket_path.parent,
-      lambda config, mounted: {"socket": f"{mounted}/admin.sock"},
+      lambda mounted: {"socket": f"{mounted}/admin.sock"},
       ("socket",),
     ),
     MountKind(
       "kelso.sign_in",
       "kelsod's sign-in API: starts sign-ins for apps with [sign_in.<route>]",
       lambda config: config.sign_in_socket_path.parent,
-      lambda config, mounted: {"socket": f"{mounted}/sign_in.sock"},
+      lambda mounted: {"socket": f"{mounted}/sign_in.sock"},
       ("socket",),
     ),
     MountKind(
       "kelso.app",
       "kelsod's app API: reads every recorded metric and every app's icon",
       lambda config: config.app_socket_path.parent,
-      lambda config, mounted: {"socket": f"{mounted}/app.sock"},
+      lambda mounted: {"socket": f"{mounted}/app.sock"},
       ("socket",),
     ),
     MountKind(
       "docker.admin",
       "the docker daemon: full control of the host",
       lambda config: Path("/var/run/docker.sock"),
-      lambda config, mounted: {"socket": mounted, "host": f"unix://{mounted}"},
+      lambda mounted: {"socket": mounted, "host": f"unix://{mounted}"},
       ("socket", "host"),
     ),
   )

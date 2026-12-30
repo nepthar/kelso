@@ -43,7 +43,7 @@ def test_restricted_compose_puts_units_behind_kproxy(tmp_path):
   spec = spec_of(tmp_path, RESTRICTED)
   data = dataclasses.replace(
     run_data(spec, host_ports={"main": 41000, "dns": 41001}),
-    restricted=Restricted("10.250.3.0/24", kproxy.source_dir(), "", {}),
+    restricted=Restricted("10.250.3.0/24", kproxy.source_dir(), ""),
   )
   compose = make_compose_dict(spec, data)
   main, db, proxy = (compose["services"][n] for n in ("main", "db", "kproxy"))

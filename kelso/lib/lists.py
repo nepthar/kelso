@@ -95,7 +95,7 @@ def app_facts(observation: AppObservation, ctx: KelsoCtx) -> AppFacts:
     manifest_error=error,
     run_group=(run_data.config_values["run_group"].value or DEFAULT_RUN_GROUP)
     if run_data
-    else run_group(app, ctx, spec),
+    else run_group(ctx, spec),
     status=observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
     needs_config=spec is None or bool(run_data and run_data.start_blockers),
     needs_reload=ctx.manifest_stale(app),

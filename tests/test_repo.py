@@ -391,9 +391,9 @@ def test_contested_lines_name_every_repo_carrying_an_id(github, ctx, kelso_env):
   assert "hello-world@<repo>" in line
 
 
-def test_repo_add_job_mirrors_the_folder(github, ctx, kelso_env):
+def test_repo_add_job_mirrors_the_folder(github, kelso_env):
   github.hello_world()
-  run_job(ctx, "repo-add", {"url": URL})
+  run_job("repo-add", {"url": URL})
 
   fresh = KelsoCtx(load_config_file(kelso_env.config))
   assert fresh.inventory.bundle("hello-world")
@@ -402,55 +402,53 @@ def test_repo_add_job_mirrors_the_folder(github, ctx, kelso_env):
 @pytest.mark.parametrize(
   "url", ["/etc", "~/bundles", "./apps", "apps", "https://github.com/a/b"]
 )
-def test_repo_add_job_takes_a_url_and_never_a_path(ctx, url):
+def test_repo_add_job_takes_a_url_and_never_a_path(url):
   with pytest.raises(ValueError, match="takes a github:// url"):
-    run_job(ctx, "repo-add", {"url": url})
+    run_job("repo-add", {"url": url})
 
 
-def test_repo_add_job_refuses_a_malformed_url_before_writing(ctx, kelso_env):
+def test_repo_add_job_refuses_a_malformed_url_before_writing(kelso_env):
   before = kelso_env.config.read_text()
   with pytest.raises(ValueError, match="Malformed repo url"):
-    run_job(ctx, "repo-add", {"url": "github://nepthar"})
+    run_job("repo-add", {"url": "github://nepthar"})
   assert kelso_env.config.read_text() == before
 
 
-def test_repo_update_job_brings_the_mirror_forward(github, ctx, kelso_env):
+def test_repo_update_job_brings_the_mirror_forward(github, kelso_env):
   github.hello_world()
-  run_job(ctx, "repo-add", {"url": URL})
+  run_job("repo-add", {"url": URL})
 
   github.add("second.klso.md", MD_BUNDLE)
   sha = github.commit()
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
-  run_job(fresh, "repo-update", {"name": "kelso"})
+  run_job("repo-update", {"name": "kelso"})
 
   fresh = KelsoCtx(load_config_file(kelso_env.config))
   assert fresh.inventory.bundle("hello-world") and fresh.inventory.bundle("second")
   assert fresh.kelso_db.get_repo_state("kelso")["sha"] == sha
 
 
-def test_repo_update_job_refuses_an_unknown_repo(ctx):
-  job = run_job(ctx, "repo-update", {"name": "nope"})
+def test_repo_update_job_refuses_an_unknown_repo(kelso_env):
+  job = run_job("repo-update", {"name": "nope"})
   assert job["state"] == "failed" and "No repo 'nope'" in job["error"]
 
 
-def test_repo_remove_job_drops_it(github, ctx, kelso_env):
+def test_repo_remove_job_drops_it(github, kelso_env):
   github.hello_world()
-  run_job(ctx, "repo-add", {"url": URL})
+  run_job("repo-add", {"url": URL})
 
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
-  run_job(fresh, "repo-remove", {"name": "kelso"})
+  run_job("repo-remove", {"name": "kelso"})
 
   assert "kelso" not in load_config_file(kelso_env.config).repos
 
 
-def test_repo_remove_job_refuses_local(ctx):
-  job = run_job(ctx, "repo-remove", {"name": "local"})
+def test_repo_remove_job_refuses_local(kelso_env):
+  job = run_job("repo-remove", {"name": "local"})
   assert job["state"] == "failed" and "built in" in job["error"]
 
 
 def test_repo_jobs_are_recorded_as_activity(github, ctx):
   github.hello_world()
-  job = run_job(ctx, "repo-add", {"url": URL})
+  job = run_job("repo-add", {"url": URL})
 
   assert job["state"] == "done"
   assert job["log"]

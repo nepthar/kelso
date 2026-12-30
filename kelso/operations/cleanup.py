@@ -1,4 +1,3 @@
-import shlex
 from pathlib import Path
 
 from kelso.lib.apps import AppID
@@ -11,8 +10,7 @@ from kelso.lib.docker import (
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import record_app_volume_sizes
 from kelso.lib.observations import observe
-from kelso.lib.rootfs import run_as_root
-from kelso.operations._common import logger
+from kelso.operations._common import logger, remove_as_root
 from kelso.operations.rm import TEMP, removal_plan, rm
 
 
@@ -31,7 +29,8 @@ def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
       kind="incomplete restore", app=AppID() as app, target=Path() as folder
     ):
       with ctx.app_lock(app, by):
-        _remove_incomplete(folder)
+        if remove_as_root(folder):
+          logger.info("Removed what an interrupted restore left at %s", folder)
     case Reclaim(kind="temp and logs", app=AppID() as app):
       with ctx.locked(by, app):
         rm(removal_plan(app, ctx, mode=TEMP), ctx)
@@ -46,14 +45,3 @@ def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
       with ctx.kelso_lock(by):
         remove_image(image)
         logger.info("Removed image %s", item.detail)
-
-
-def _remove_incomplete(folder: Path) -> None:
-  if folder.exists():
-    # Restic restored it as root.
-    run_as_root(
-      f"remove {folder}",
-      f"rm -rf -- {shlex.quote(str(folder.resolve()))}",
-      [folder.parent],
-    )
-    logger.info("Removed what an interrupted restore left at %s", folder)

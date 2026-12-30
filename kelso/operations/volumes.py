@@ -1,13 +1,10 @@
-import shlex
-
 from kelso.lib import config_edit
 from kelso.lib.apps import AppID
 from kelso.lib.config import expand_path
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.rootfs import run_as_root
 from kelso.lib.util import validate_identifier
 from kelso.lib.volumes import ORPHANED, volumes_on_disk
-from kelso.operations._common import logger
+from kelso.operations._common import logger, remove_as_root
 
 
 def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
@@ -23,16 +20,12 @@ def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
         f"no longer names can be removed this way"
       )
     for volume in orphans:
-      run_as_root(
-        f"remove the orphaned volume {volume.path}",
-        f"rm -rf -- {shlex.quote(str(volume.path.resolve()))}",
-        [volume.path.parent],
-      )
-      logger.info("Removed orphaned %s volume %s of %s", volume.kind, name, app_id)
+      if remove_as_root(volume.path):
+        logger.info("Removed orphaned %s volume %s of %s", volume.kind, name, app_id)
 
 
 def _check_path(ctx: KelsoCtx, raw: str, *, require_mount: bool) -> None:
-  resolved = expand_path(raw, ctx.config.config_path.parent, ctx.config.kelso_root)
+  resolved = expand_path(raw, ctx.config.kelso_root)
   if not resolved.exists():
     raise ValueError(
       f"No such directory: {resolved}\n"
@@ -92,7 +85,7 @@ def remove_host_volume(ctx: KelsoCtx, tag: str) -> None:
       known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
       raise ValueError(f"No host volume {tag!r}; known tags: {known}")
     with config_edit.edit_config(ctx) as document:
-      del config_edit.host_volumes(document)[tag]
+      del document["host_volume"][tag]
 
 
 def _write_volume(
@@ -101,6 +94,6 @@ def _write_volume(
   _check_path(ctx, path, require_mount=require_mount)
   flags = {"readonly": readonly, "require_mount": require_mount}
   with config_edit.edit_config(ctx) as document:
-    config_edit.host_volumes(document)[tag] = config_edit.entry_table(
+    config_edit.section(document, "host_volume")[tag] = config_edit.entry_table(
       path=path, **{name: True for name, on in flags.items() if on}
     )

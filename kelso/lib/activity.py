@@ -63,31 +63,6 @@ def _run_file(
   return path
 
 
-def _run_header(
-  verb: str,
-  app_id: AppID | None,
-  started: datetime,
-  args: dict[str, str],
-) -> str:
-  who = f" {app_id}" if app_id else ""
-  lines = [
-    f"# kelso {verb}{who}",
-    f"# started {started.isoformat(timespec='seconds')}",
-    f"# pid {os.getpid()}",
-  ]
-  arg_text = " ".join(f"{k}={v}" for k, v in sorted(args.items()))
-  if arg_text:
-    lines.append(f"# args: {arg_text}")
-  return "\n".join(lines) + "\n\n"
-
-
-def _run_trailer(status: str, finished: datetime, duration_ms: int) -> str:
-  return (
-    f"# — {status} · finished {finished.isoformat(timespec='seconds')}"
-    f" · {duration_ms / 1000:.1f}s\n"
-  )
-
-
 def begin_run(
   ctx: KelsoCtx,
   verb: str,
@@ -99,7 +74,16 @@ def begin_run(
   directory = ctx.config.activity_root
   directory.mkdir(parents=True, exist_ok=True)
   path = _run_file(directory, started, verb, app_id)
-  path.write_text(_run_header(verb, app_id, started, args))
+  who = f" {app_id}" if app_id else ""
+  lines = [
+    f"# kelso {verb}{who}",
+    f"# started {started.isoformat(timespec='seconds')}",
+    f"# pid {os.getpid()}",
+  ]
+  arg_text = " ".join(f"{k}={v}" for k, v in sorted(args.items()))
+  if arg_text:
+    lines.append(f"# args: {arg_text}")
+  path.write_text("\n".join(lines) + "\n\n")
   return path.name
 
 
@@ -119,7 +103,10 @@ def finish_run(
   path.parent.mkdir(parents=True, exist_ok=True)
   duration_ms = max(0, int((finished - started).total_seconds() * 1000))
   with open(path, "a", encoding="utf-8") as f:
-    f.write(_run_trailer(status, finished, duration_ms))
+    f.write(
+      f"# — {status} · finished {finished.isoformat(timespec='seconds')}"
+      f" · {duration_ms / 1000:.1f}s\n"
+    )
   ctx.activity_log.write(
     _index_key(app_id),
     json.dumps(

@@ -295,7 +295,7 @@ def stoppable(app_id: AppID, ctx: KelsoCtx) -> RunState:
   state = ctx.run_state(app_id)
   if not state.compose_exists:
     if state.containers:
-      raise ValueError(container_recovery_message(app_id, ctx))
+      raise ValueError(container_recovery_message(state))
     raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
   return state
 

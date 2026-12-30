@@ -7,7 +7,6 @@ from pathlib import Path
 from kelso.lib.apps import AppID
 from kelso.lib.compose import compose_env
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import unit_commands
 from kelso.lib.spec import AppCommand
 
 # docker cannot end an exec: killing the client leaves its shell running.
@@ -61,7 +60,7 @@ def shell_command(
     ],
     cwd=state.run_path,
     env=compose_env(app_id, ctx),
-    commands=tuple(unit_commands(spec, unit)),
+    commands=tuple(c for _, c in sorted(spec.commands.items()) if c.run_unit == unit),
   )
 
 
