@@ -320,7 +320,7 @@ def test_picking_no_provider_in_the_form_publishes_a_route_nowhere(kelso_env):
   assert ctx.app_store(spec.app).get_route_assignment("main") == []
 
 
-def test_applying_binds_and_routes_goes_through_bind_and_assign_route(kelso_env):
+def test_applying_config_stores_host_binds_and_route_assignments(kelso_env):
   from kelso.operations.config import apply_app_config
 
   (kelso_env.root / "external-data").mkdir()

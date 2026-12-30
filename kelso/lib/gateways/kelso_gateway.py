@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import warnings
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -77,9 +78,17 @@ def _sign_in_payload(spec: SignInSpec) -> dict[str, Any]:
   }
 
 
+@dataclass(kw_only=True, repr=False, eq=False)
 class KelsoGatewayProvider(GatewayProvider):
   KIND = "kelso_gw"
   SUPPORTS_SIGN_IN = True
+  tag: str
+  domain: str
+  app: AppID
+  loaded: bool
+  endpoint: str
+  token: str
+  route_address: str
 
   @classmethod
   def from_config(
@@ -103,27 +112,6 @@ class KelsoGatewayProvider(GatewayProvider):
       token=token or "",
       route_address=address,
     )
-
-  def __init__(
-    self,
-    *,
-    tag: str,
-    domain: str,
-    app: AppID,
-    loaded: bool,
-    endpoint: str,
-    token: str,
-    route_address: str,
-    timeout: float = 5.0,
-  ):
-    self.tag = tag
-    self.domain = domain
-    self.app = app
-    self.loaded = loaded
-    self.endpoint = endpoint.rstrip("/")
-    self.token = token
-    self.route_address = route_address
-    self.timeout = timeout
 
   def _require_ready(self) -> None:
     if not self.loaded:
@@ -149,7 +137,7 @@ class KelsoGatewayProvider(GatewayProvider):
           method,
           f"{self.endpoint}{path}",
           headers=headers,
-          timeout=self.timeout,
+          timeout=5.0,
           verify=False,
           **kwargs,
         )
@@ -275,7 +263,7 @@ class KelsoGatewayRemoteProvider(KelsoGatewayProvider):
       domain=conf.domain,
       app=AppID(GATEWAY_APP),
       loaded=True,
-      endpoint=args["endpoint"],
+      endpoint=args["endpoint"].rstrip("/"),
       token=cls._secret(ctx.kelso_db, args["token_secret"]),
       route_address=route_ip(ctx),
     )

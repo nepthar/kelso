@@ -34,9 +34,9 @@ def register(subparsers) -> None:
   sub = parser.add_subparsers(dest="cron_command")
   tick_parser = sub.add_parser("tick", help="Run every cron job that is due now")
   tick_parser.set_defaults(func=run_tick)
-  for name, func, help_text in (
-    ("disable", run_disable, "Stop a job running on its schedule until enabled"),
-    ("enable", run_enable, "Put a disabled job back on its schedule"),
+  for name, help_text in (
+    ("disable", "Stop a job running on its schedule until enabled"),
+    ("enable", "Put a disabled job back on its schedule"),
   ):
     target = sub.add_parser(
       name,
@@ -46,7 +46,7 @@ def register(subparsers) -> None:
     )
     target.add_argument("name", metavar="APP|NAME")
     target.add_argument("job", nargs="?", metavar="JOB")
-    target.set_defaults(func=func)
+    target.set_defaults(func=run_set_enabled)
 
 
 def run_list(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -77,29 +77,18 @@ def run_list(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
   print(tabulate(builtins, tablefmt="plain"))
 
 
-def run_disable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  _set_enabled(args, ctx, False)
-
-
-def run_enable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  _set_enabled(args, ctx, True)
-
-
-def _set_enabled(args: argparse.Namespace, ctx: KelsoCtx, enabled: bool) -> None:
+def run_set_enabled(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  enabled = args.cron_command == "enable"
   if args.job is None:
-    _builtin(args.name)
+    if args.name not in BUILTINS:
+      raise ValueError(
+        f"{args.name!r} is not one of kelso's own jobs ({', '.join(BUILTINS)}); "
+        f"for an app's cron job give the app and the job: `kelso cron disable APP JOB`"
+      )
     set_builtin_enabled(ctx, args.name, enabled)
     return
   app = ctx.resolve_app_id(args.name, prefer_loaded=True)
   set_cron_enabled(ctx, app, args.job, enabled)
-
-
-def _builtin(name: str) -> None:
-  if name not in BUILTINS:
-    raise ValueError(
-      f"{name!r} is not one of kelso's own jobs ({', '.join(BUILTINS)}); "
-      f"for an app's cron job give the app and the job: `kelso cron disable APP JOB`"
-    )
 
 
 def run_tick(_args: argparse.Namespace, ctx: KelsoCtx) -> None:

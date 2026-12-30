@@ -341,7 +341,7 @@ def test_a_bound_app_answers_to_its_bare_id(kelso_env):
   assert kelso_env.run("start", "ports-demo").returncode == 0
   loaded = kelso_env.run_root / "ports-demo" / "app_bundle" / "manifest.toml"
   assert "From dev" in loaded.read_text()
-  assert diagnose(ctx_for(kelso_env)).healthy
+  assert not diagnose(ctx_for(kelso_env)).problems
 
   assert kelso_env.run("load", "ports-demo@local", "--force").returncode == 0
   assert kelso_env.run("load", "ports-demo").returncode == 0

@@ -239,9 +239,8 @@ def _client():
 
   from kelso.daemon.api import create_app
   from kelso.daemon.jobs import JobRunner
-  from tests.test_api import ctx
 
-  return TestClient(create_app(ctx, JobRunner(ctx)))
+  return TestClient(create_app(JobRunner()))
 
 
 def test_traffic_uses_the_most_specific_rule_in_either_order(tmp_path):

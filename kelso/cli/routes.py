@@ -90,7 +90,7 @@ def run_add_provider(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     )
 
 
-def _resolve_tag(ctx: KelsoCtx, tag: str | None) -> str:
+def _provider(ctx: KelsoCtx, tag: str | None):
   resolved = tag or ctx.config.default_gateway_provider
   if resolved == NONE_GATEWAY_PROVIDER_TAG:
     raise ValueError(
@@ -100,11 +100,6 @@ def _resolve_tag(ctx: KelsoCtx, tag: str | None) -> str:
   if resolved not in ctx.config.gateway_providers:
     known = ", ".join(sorted(ctx.config.gateway_providers))
     raise ValueError(f"No gateway provider tagged {resolved!r}; known tags: {known}")
-  return resolved
-
-
-def _provider(ctx: KelsoCtx, tag: str | None):
-  resolved = _resolve_tag(ctx, tag)
   provider = get_gateway_provider(ctx, resolved)
   if isinstance(provider, NoopGatewayProvider):
     raise ValueError(f"Gateway provider {resolved!r} is a noop provider")

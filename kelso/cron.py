@@ -9,6 +9,7 @@ from filelock import FileLock, Timeout
 from kelso.action import Action
 from kelso.lib.cron import CronRun, cron_runs
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
+from kelso.lib.util import now_ts
 from kelso.operations.run import run_command
 
 logger = logging.getLogger("kelso.cron")
@@ -50,7 +51,7 @@ def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> N
     # Recorded before it runs, so a job that crashes waits for its next time
     # rather than running again every tick.
     with ctx.kelso_lock(by):
-      ctx.activity_log.write(f"apps/{run.app_id}/cron/{run.name}", _stamp())
+      ctx.activity_log.write(f"apps/{run.app_id}/cron/{run.name}", now_ts())
     args = {"job": run.name, "command": run.command}
     with Action(
       ctx,
@@ -64,7 +65,3 @@ def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> N
       code = run_command(run.app_id, run.command, shlex.split(run.args), ctx)
       if code != 0:
         raise RuntimeError(f"{run.command!r} exited with status {code}")
-
-
-def _stamp() -> str:
-  return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")

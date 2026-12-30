@@ -15,6 +15,7 @@ from kelso.lib.config import load_config
 from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.docker import DockerTimeout
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
+from tests.jobs import run_pending
 
 APP = "cron-demo"
 
@@ -166,12 +167,12 @@ def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command, actor, monkeyp
     assert ticked.stderr.count("Starting due command") == 1
     assert ticked.stdout == f"Ran {APP} every-minute\n"
   else:
-    jobs = JobRunner(ctx)
+    jobs = JobRunner()
     scheduled = actor == "cron"
     jobs.submit(
       "cron-tick", {}, started_by="kelsod" if scheduled else actor, scheduled=scheduled
     )
-    jobs.run_pending()
+    run_pending(jobs)
     [job] = jobs.list()
     assert job["state"] == "done" and job["log"] is None
   assert not activity.list_runs(ctx(), verb="cron-tick")
@@ -218,7 +219,7 @@ def test_a_tick_refuses_and_names_whoever_holds_the_cron_lock(kelso_env):
 def test_cron_over_the_api(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
-  client = TestClient(create_app(ctx, JobRunner(ctx)))
+  client = TestClient(create_app(JobRunner()))
 
   [job] = client.get("/cron").json()["cron"]
   assert job["app_id"] == APP
@@ -273,7 +274,7 @@ def test_an_apps_commands_say_when_cron_runs_them(kelso_env):
   a_cron_app(kelso_env, 'nightly = { schedule = "0 3 * * *", command = "hello" }')
   assert kelso_env.run("load", APP).returncode == 0
   assert kelso_env.run("cron", "disable", APP, "nightly").returncode == 0
-  client = TestClient(create_app(ctx, JobRunner(ctx)))
+  client = TestClient(create_app(JobRunner()))
   [command] = client.get(f"/apps/{APP}").json()["commands"]
   assert command["cron"] == [
     {
@@ -318,7 +319,7 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   assert ["host-metrics", "disabled"] in [line.split() for line in shown]
   assert ["cron-tick", "every", "5", "min"] in [line.split() for line in shown]
 
-  jobs = JobRunner(ctx)
+  jobs = JobRunner()
   jobs.scheduler.submit_due(ctx())
   submitted = {j["verb"] for j in jobs.list()}
   assert submitted == {
@@ -337,7 +338,7 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
 
 
 def test_kelsod_can_start_with_its_own_jobs_counted_as_just_run(kelso_env):
-  jobs = JobRunner(ctx, startup_jobs=False)
+  jobs = JobRunner(startup_jobs=False)
   jobs.scheduler.submit_due(ctx())
   assert jobs.list() == []
   assert all(b["next_at"] for b in jobs.builtins(ctx()) if b["schedule"])
@@ -352,8 +353,8 @@ def test_scheduled_backups_have_one_switch(kelso_env):
 def test_enabling_and_disabling_over_the_api(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
-  jobs = JobRunner(ctx)
-  client = TestClient(create_app(ctx, jobs))
+  jobs = JobRunner()
+  client = TestClient(create_app(jobs))
 
   off = client.post(f"/cron/{APP}/every-minute", json={"enabled": False})
   assert off.status_code == 200, off.text

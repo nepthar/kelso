@@ -12,8 +12,6 @@ from starlette.websockets import WebSocketDisconnect
 from kelso.daemon import shell
 from kelso.daemon.api import create_app
 from kelso.daemon.jobs import JobRunner
-from kelso.lib.config import load_config
-from kelso.lib.kelso import KelsoCtx
 
 APP = "net.klso.basic-features"
 # Absolute: TestClient opens a relative websocket URL on `testserver`, which is
@@ -22,15 +20,9 @@ LOOPBACK = "ws://127.0.0.1"
 URL = f"{LOOPBACK}/apps/{APP}/shell?started_by=test"
 
 
-def ctx() -> KelsoCtx:
-  config = load_config()
-  assert config is not None
-  return KelsoCtx(config)
-
-
 @pytest.fixture
 def client() -> TestClient:
-  return TestClient(create_app(ctx, JobRunner(ctx)))
+  return TestClient(create_app(JobRunner()))
 
 
 @pytest.fixture

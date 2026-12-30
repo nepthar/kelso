@@ -2,13 +2,12 @@
 admin API.
 """
 
-from collections.abc import Callable
-
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
+from kelso.daemon import load_context
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.icon import app_icon
@@ -32,30 +31,30 @@ def icon_response(app_id: str, ctx: KelsoCtx) -> Response:
   return Response(body, media_type=kind, headers=ICON_HEADERS)
 
 
-def create_app_api(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
-  app = FastAPI(
-    title="Kelso app API",
-    version=VERSION,
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
-  )
+app_api = FastAPI(
+  title="Kelso app API",
+  version=VERSION,
+  docs_url=None,
+  redoc_url=None,
+  openapi_url=None,
+)
 
-  @app.exception_handler(StarletteHTTPException)
-  def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
-  @app.get("/metrics")
-  def get_metrics(prefix: str = "", hours: int = 1) -> dict:
-    if hours < 1:
-      raise HTTPException(400, "hours must be >= 1")
-    try:
-      return views.metrics_view(ctx_factory(), prefix, hours)
-    except ValueError as e:
-      raise HTTPException(400, str(e)) from e
+@app_api.exception_handler(StarletteHTTPException)
+def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+  return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
-  @app.get("/apps/{app_id}/icon")
-  def get_icon(app_id: str) -> Response:
-    return icon_response(app_id, ctx_factory())
 
-  return app
+@app_api.get("/metrics")
+def get_metrics(prefix: str = "", hours: int = 1) -> dict:
+  if hours < 1:
+    raise HTTPException(400, "hours must be >= 1")
+  try:
+    return views.metrics_view(load_context(), prefix, hours)
+  except ValueError as e:
+    raise HTTPException(400, str(e)) from e
+
+
+@app_api.get("/apps/{app_id}/icon")
+def get_icon(app_id: str) -> Response:
+  return icon_response(app_id, load_context())

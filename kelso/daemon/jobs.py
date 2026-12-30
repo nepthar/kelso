@@ -2,13 +2,14 @@ import logging
 import queue
 import threading
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from kelso.action import Action
+from kelso.daemon import load_context
 from kelso.daemon.scheduler import Scheduler
 from kelso.daemon.verbs import VERBS, validate
 from kelso.lib.activity import BY_KELSOD
@@ -48,12 +49,7 @@ class Job:
     return self.args.get(key) in ("1", "true", "yes")
 
   @contextmanager
-  def action(
-    self, ctx: KelsoCtx, app: AppID | None = None, *, quiet_on_schedule: bool = False
-  ) -> Generator[None]:
-    if quiet_on_schedule and self.scheduled:
-      yield
-      return
+  def action(self, ctx: KelsoCtx, app: AppID | None = None) -> Generator[None]:
     with Action(
       ctx, self.verb, app=app, args=self.args, started_by=self.started_by
     ) as action:
@@ -77,16 +73,13 @@ class Job:
 
 
 class JobRunner:
-  def __init__(
-    self, ctx_factory: Callable[[], KelsoCtx], *, startup_jobs: bool = True
-  ) -> None:
-    self._ctx_factory = ctx_factory
+  def __init__(self, *, startup_jobs: bool = True) -> None:
     self._jobs: dict[str, Job] = {}
     self._queue: queue.Queue[str] = queue.Queue()
     self._lock = threading.Lock()
     self._thread: threading.Thread | None = None
     self._last: dict[str, Job] = {}
-    self.scheduler = Scheduler(ctx_factory, self._scheduled, startup_jobs)
+    self.scheduler = Scheduler(self._scheduled, startup_jobs)
 
   def start(self) -> None:
     if self._thread is not None:
@@ -144,18 +137,6 @@ class JobRunner:
     with self._lock:
       return [job.as_dict() for job in reversed(list(self._jobs.values()))]
 
-  def run_pending(self) -> int:
-    if self._thread is not None:
-      raise RuntimeError("JobRunner has a worker thread; it drains the queue")
-    count = 0
-    while True:
-      try:
-        job_id = self._queue.get_nowait()
-      except queue.Empty:
-        return count
-      self._run(job_id)
-      count += 1
-
   def _work(self) -> None:
     while True:
       self._run(self._queue.get())
@@ -167,7 +148,7 @@ class JobRunner:
       job.state = RUNNING
     error = None
     try:
-      VERBS[job.verb].run(self._ctx_factory(), job)
+      VERBS[job.verb].run(load_context(), job)
     except (ValueError, RuntimeError) as e:
       error = str(e)
       if not job.log:

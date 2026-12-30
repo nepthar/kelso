@@ -21,15 +21,16 @@ from kelso.lib import activity, recovery
 from kelso.lib.apps import AppID, read_app_status, read_app_statuses
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
+from kelso.lib.diagnostics import Finding
 from kelso.lib.docker import DockerError
-from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
+from kelso.lib.doctor import STALE_METRICS_SECONDS, diagnose, kelsod_problems
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
 from kelso.operations import load, rm, run
-from kelso.operations.load import LoadTarget, load_source
+from kelso.operations.load import LoadTarget
 
 BASIC = "net.klso.basic-features"
 
@@ -483,7 +484,7 @@ def test_doctor_accepts_an_app_loaded_from_outside_every_repo(kelso_env):
   bundle = _move_out_of_the_repo(kelso_env)
   assert kelso_env.run("load", str(bundle)).returncode == 0
 
-  assert _diagnose(kelso_env).healthy
+  assert not _diagnose(kelso_env).problems
 
   shutil.rmtree(bundle)
   assert _diagnose(kelso_env).problems == (
@@ -576,8 +577,8 @@ def test_a_load_from_a_mirrored_repo_names_the_remote_and_commit(tmp_path):
     kelso_db=SimpleNamespace(get_repo_state=lambda name: {"sha": "0123456789abcdef"}),
   )
   bundle = tmp_path / "apps" / "x.klso"
-  target = LoadTarget(AppID("x"), None, "staples")
-  assert load_source(target, bundle, ctx) == (
+  target = LoadTarget(AppID("x"), bundle, "staples")
+  assert target.source(ctx) == (
     f"repo staples (github://nepthar/kelso/apps@main at 01234567): {bundle}"
   )
 
@@ -1337,7 +1338,7 @@ def test_doctor_reports_orphaned_routes(kelso_env):
   assert _ps_row(ps.stdout, "io.example.abandoned")[1:4] == ["available", "-", "-"]
 
   prognosis = _diagnose(kelso_env)
-  assert prognosis.healthy
+  assert not prognosis.problems
   assert prognosis.warnings == (
     Finding(
       "io.example.abandoned", "orphaned route allocation; `kelso cleanup` releases it"
@@ -1679,8 +1680,7 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   run.start(app, ctx)
   assert [r[2] for r in providers["web"].registered] == ["photos", "api-photos"]
 
-  spec = ctx.loaded_spec(app)
-  load.assign_route(spec, "main", "other", ctx)
+  assert kelso_env.run("config", app, "route.main=other").returncode == 0
   run.reload_app(app, ctx.inventory.bundle(app).path, ctx)
   assert ("photos", "kelso.localhost") in providers["web"].unregistered
   assert providers["other"].unregistered == []

@@ -75,18 +75,18 @@ def _parse_docker_label_string(raw: str) -> dict[str, str]:
   return labels
 
 
-def load_unit_status(
-  app_label: str, *, check: bool = False
+def load_kelso_run_unit_status(
+  *, check: bool = False
 ) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
   result = docker_run_command(
-    ["ps", "-a", "--filter", f"label={app_label}"],
+    ["ps", "-a", "--filter", f"label={KELSO_APP_ID_LABEL}"],
     check=check,
   )
 
   statuses: dict[str, list[KelsoRunUnitStatus]] = {}
   for container in result.data:
     labels = _parse_docker_label_string(container.get("Labels") or "")
-    app_id = labels.get(app_label)
+    app_id = labels.get(KELSO_APP_ID_LABEL)
     if not app_id:
       continue
     run_unit = labels.get(KELSO_RUN_UNIT_LABEL, "")
@@ -103,12 +103,6 @@ def load_unit_status(
       )
     )
   return {app_id: tuple(app_units) for app_id, app_units in statuses.items()}
-
-
-def load_kelso_run_unit_status(
-  *, check: bool = False
-) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
-  return load_unit_status(KELSO_APP_ID_LABEL, check=check)
 
 
 def running_apps() -> set[str]:
@@ -183,9 +177,9 @@ def is_valid_digest(raw: str) -> bool:
   return re.fullmatch(r"sha256:[0-9a-f]{64}", raw) is not None
 
 
-def registry_digest(image: str, timeout: float = 60) -> str:
+def registry_digest(image: str) -> str:
   cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
-  digest = json.loads(docker_output([*cmd, image], timeout=timeout))
+  digest = json.loads(docker_output([*cmd, image], timeout=60))
   if not isinstance(digest, str) or not is_valid_digest(digest):
     raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
   return digest

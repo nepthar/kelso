@@ -32,7 +32,7 @@ def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
 
 
 def _check_path(ctx: KelsoCtx, raw: str, *, require_mount: bool) -> None:
-  resolved = expand_path(raw, ctx.config.config_path.parent, ctx.config.kelso_root)
+  resolved = expand_path(raw, ctx.config.kelso_root)
   if not resolved.exists():
     raise ValueError(
       f"No such directory: {resolved}\n"
@@ -92,7 +92,7 @@ def remove_host_volume(ctx: KelsoCtx, tag: str) -> None:
       known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
       raise ValueError(f"No host volume {tag!r}; known tags: {known}")
     with config_edit.edit_config(ctx) as document:
-      del config_edit.host_volumes(document)[tag]
+      del document["host_volume"][tag]
 
 
 def _write_volume(
@@ -101,6 +101,6 @@ def _write_volume(
   _check_path(ctx, path, require_mount=require_mount)
   flags = {"readonly": readonly, "require_mount": require_mount}
   with config_edit.edit_config(ctx) as document:
-    config_edit.host_volumes(document)[tag] = config_edit.entry_table(
+    config_edit.section(document, "host_volume")[tag] = config_edit.entry_table(
       path=path, **{name: True for name, on in flags.items() if on}
     )

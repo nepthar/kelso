@@ -167,7 +167,9 @@ class FakeDocker:
     containers = self._containers()
     out: list[str] = []
     if args[:3] == ["compose", "up", "-d"]:
-      app_id, project, services = _compose_app(cwd)
+      app_id = cwd.name
+      compose = yaml.load((cwd / "compose.yml").read_text(), Loader=_YAML)
+      services = compose["services"]
       containers = [c for c in containers if c["app_id"] != app_id]
       img_ref = services.get("main", {}).get("image", "")
       found_img = self._find_image(img_ref) if img_ref else None
@@ -177,7 +179,6 @@ class FakeDocker:
           "run_unit": "main",
           "id": "fake-container",
           "state": "running",
-          "project": project,
           "image": img_ref,
           "image_id": found_img["ID"] if found_img else "",
         }
@@ -188,30 +189,24 @@ class FakeDocker:
       exits = self.state.with_name("fake-await-exit")
       code = int(exits.read_text()) if exits.exists() else 0
       return code, f"{unit} says hello\n", ""
-    elif args[:2] == ["compose", "down"] or (
-      args[:2] == ["compose", "-p"] and args[3:] == ["down"]
-    ):
-      if args[1] == "-p":
-        containers = [c for c in containers if c.get("project") != args[2]]
-      else:
-        app_id, _, _ = _compose_app(cwd)
-        # kproxy writes what it saw as it stops; canned under "stats-file".
-        canned = (
-          json.loads(self.kproxy_path.read_text()) if self.kproxy_path.exists() else {}
+    elif args[:2] == ["compose", "down"]:
+      app_id = cwd.name
+      # kproxy writes what it saw as it stops; canned under "stats-file".
+      canned = (
+        json.loads(self.kproxy_path.read_text()) if self.kproxy_path.exists() else {}
+      )
+      if "stats-file" in canned.get(app_id, {}) and (cwd / "kproxy").is_dir():
+        (cwd / "kproxy" / "stats.json").write_text(
+          json.dumps(canned[app_id]["stats-file"])
         )
-        if "stats-file" in canned.get(app_id, {}) and (cwd / "kproxy").is_dir():
-          (cwd / "kproxy" / "stats.json").write_text(
-            json.dumps(canned[app_id]["stats-file"])
-          )
-        containers = [c for c in containers if c["app_id"] != app_id]
+      containers = [c for c in containers if c["app_id"] != app_id]
       if containers:
         self.state.write_text(json.dumps(containers))
       else:
         self.state.unlink(missing_ok=True)
     elif args[:2] == ["compose", "logs"]:
-      app_id, _, _ = _compose_app(cwd)
       for container in containers:
-        if container["app_id"] == app_id:
+        if container["app_id"] == cwd.name:
           out.append(f"{container['run_unit']}-1  | hello from {container['run_unit']}")
     elif args[0] == "run" and RESTIC_IMAGE in args:
       return fakerestic.run(args, dict(env or os.environ))
@@ -313,14 +308,6 @@ class FakeDocker:
           )
         )
     return 0, "".join(line + "\n" for line in out), ""
-
-
-def _compose_app(cwd: Path) -> tuple[str, str, dict]:
-  compose = cwd / "compose.yml"
-  doc = (
-    (yaml.load(compose.read_text(), Loader=_YAML) or {}) if compose.is_file() else {}
-  )
-  return cwd.name, str(doc.get("name") or ""), dict(doc.get("services") or {})
 
 
 # Logs each call: with check=False a refusal looks just like "no containers".

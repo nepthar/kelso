@@ -1,7 +1,6 @@
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from kelso.lib.bundle import (
@@ -11,20 +10,8 @@ from kelso.lib.bundle import (
   check_bundle_links,
   load_bundle,
 )
+from kelso.lib.diagnostics import DiagnosticReport, Finding
 from kelso.lib.spec import AppRunUnit, AppSpec
-
-
-@dataclass(frozen=True)
-class Finding:
-  subject: str
-  message: str
-
-
-@dataclass(frozen=True)
-class BundleReport:
-  problems: tuple[Finding, ...]
-  warnings: tuple[Finding, ...]
-
 
 SKIPPED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__"})
 MAX_SOURCE_BYTES = 256 * 1024
@@ -83,13 +70,13 @@ class _Files:
         continue
 
 
-def check_bundle(path: Path) -> BundleReport:
+def check_bundle(path: Path) -> DiagnosticReport:
   try:
     bundle = load_bundle(path)
     app = bundle.app_id
     spec = bundle.app_spec()
   except ValueError as e:
-    return BundleReport((Finding("", str(e)),), ())
+    return DiagnosticReport((Finding("", str(e)),), ())
   files = _Files(bundle)
 
   problems = []
@@ -116,7 +103,7 @@ def check_bundle(path: Path) -> BundleReport:
     problems += [Finding(subject, m) for m in _start_problems(unit, files)]
     warnings += [Finding(subject, m) for m in _image_warnings(unit)]
     warnings += [Finding(subject, m) for m in _serving_warnings(unit, spec, files)]
-  return BundleReport(tuple(problems), tuple(warnings))
+  return DiagnosticReport(tuple(problems), tuple(warnings))
 
 
 def _in_bundle(unit: AppRunUnit, guest: str, files: _Files) -> str | None:

@@ -665,7 +665,7 @@ def test_registry_digest_timeout_raises_docker_timeout(monkeypatch):
 
   monkeypatch.setattr(docker_lib.subprocess, "run", slow)
   with pytest.raises(docker_lib.DockerTimeout, match="still running"):
-    docker_lib.registry_digest("alpine:latest", timeout=5)
+    docker_lib.registry_digest("alpine:latest")
 
 
 def _wait_for_registry(port: int, timeout: float = 15.0) -> None:

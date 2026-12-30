@@ -39,7 +39,7 @@ def test_volume_metrics_records_each_directory(kelso_env):
   (backups / "blob").write_bytes(b"s" * 50)
 
   ctx = _ctx(kelso_env)
-  job = run_job(ctx, "volume-metrics", {}, scheduled=True)
+  job = run_job("volume-metrics", {}, scheduled=True)
   assert job["state"] == "done"
 
   gauges = {k: int(e.value) for k, e in ctx.read_gauges("").items()}
@@ -85,7 +85,7 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.25)
 
   ctx = _ctx(kelso_env)
-  run_job(ctx, "host-metrics", {}, scheduled=True)
+  run_job("host-metrics", {}, scheduled=True)
 
   gauges = {k: float(e.value) for k, e in ctx.read_gauges("").items()}
   assert gauges["gauge/host_cpu_used_ratio"] == 0.4

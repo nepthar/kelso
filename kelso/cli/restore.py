@@ -14,6 +14,7 @@ from kelso.lib.backup import Backup, resolve_app_backups
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import Restic, ResticError
+from kelso.operations._common import require_stopped
 from kelso.operations.recover import held_apps, recorded_layout, recover
 from kelso.operations.restore import (
   RestorePlan,
@@ -55,10 +56,26 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     target = Path(args.target).expanduser()
     if is_pathlike(args.target) or (target / "config").is_file():
       _restore_everything(target, ctx, yes=args.yes)
-    else:
-      _pick_and_restore(args.target, args, ctx)
-  else:
-    _restore_app(args.target, args.backup, args, ctx)
+      return
+
+  restic = backups_lib.repository(ctx)
+  backup_id = args.backup
+  if backup_id is None and not restic.exists():
+    raise ValueError("No backups yet. Take one with `kelso backup run`.")
+  app, available = resolve_app_backups(args.target, ctx, restic)
+  if backup_id is None:
+    backup_id = _pick_backup(app, available)
+    if backup_id is None:
+      return
+  plan = restore_plan(app, backup_id, available)
+  require_stopped(app, ctx)
+  backup_first = not args.no_backup
+  if not args.yes and not _confirmed(plan, backup_first, ctx, restic):
+    print("Nothing restored.")
+    return
+  with cli_action(ctx, "restore", app=app):
+    result = restore(plan, ctx, restic, backup_first=backup_first)
+  print(result.summary())
 
 
 def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
@@ -72,7 +89,11 @@ def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
   layout = None if held_apps(ctx) else recorded_layout(ctx, path)
   if layout is not None:
     _show_layout(layout, ctx)
-    if layout.differs(ctx) and not yes and not _go_ahead():
+    if (
+      layout.differs(ctx)
+      and not yes
+      and not confirm("A volume root here points somewhere else. Restore anyway?")
+    ):
       print("Nothing restored. Re-link what should move, then restore again.")
       return
   # Restore's progress goes to stderr; the layout belongs before it.
@@ -130,19 +151,10 @@ def _show_layout(layout, ctx: KelsoCtx) -> None:
   print("")
 
 
-def _go_ahead() -> bool:
-  return confirm("A volume root here points somewhere else. Restore anyway?")
-
-
-def _pick_and_restore(raw_app: str, args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  restic = backups_lib.repository(ctx)
-  if not restic.exists():
-    raise ValueError("No backups yet. Take one with `kelso backup run`.")
-  app, available = resolve_app_backups(raw_app, ctx, restic)
+def _pick_backup(app: AppID, available: list[Backup]) -> str | None:
   if not available:
     raise ValueError(f"No backups of {app}.")
 
-  ordered = list(reversed(available))
   interactive = sys.stdin.isatty()
   print(f"Backups of {app} (newest first):")
   print(backup_table(available, show_app=False, numbered=interactive))
@@ -150,71 +162,30 @@ def _pick_and_restore(raw_app: str, args: argparse.Namespace, ctx: KelsoCtx) -> 
   if not interactive:
     raise Refused(f"Choose a backup and run `kelso restore {app} <backup>`.")
 
-  by_id = {b.id: b for b in ordered}
-  chosen = None
-  while chosen is None:
+  ids = [b.id for b in reversed(available)]
+  while True:
     try:
-      answer = input(f"Select backup [1-{len(ordered)}, or Enter to cancel]: ").strip()
+      answer = input(f"Select backup [1-{len(ids)}, or Enter to cancel]: ").strip()
     except EOFError:
       answer = ""
     if not answer or answer.lower() in ("q", "quit"):
       print("Nothing restored.")
-      return
-    if answer in by_id:
-      chosen = by_id[answer]
-    elif answer.isdigit() and 1 <= int(answer) <= len(ordered):
-      chosen = ordered[int(answer) - 1]
-    else:
-      print(
-        f"Enter a number from 1 to {len(ordered)}, a backup id, or press Enter to cancel."
-      )
-
-  _execute_restore(app, chosen.id, args, ctx, restic, available)
-
-
-def _restore_app(
-  raw_app: str, backup_id: str, args: argparse.Namespace, ctx: KelsoCtx
-) -> None:
-  restic = backups_lib.repository(ctx)
-  app, available = resolve_app_backups(raw_app, ctx, restic)
-  _execute_restore(app, backup_id, args, ctx, restic, available)
-
-
-def _execute_restore(
-  app: AppID,
-  backup_id: str,
-  args: argparse.Namespace,
-  ctx: KelsoCtx,
-  restic: Restic,
-  available: list[Backup],
-) -> None:
-  plan = restore_plan(app, backup_id, ctx, restic, available=available)
-  backup_first = not args.no_backup
-  if not args.yes and not _confirmed(plan, backup_first, ctx, restic, available):
-    print("Nothing restored.")
-    return
-  with cli_action(ctx, "restore", app=app):
-    result = restore(plan, ctx, restic, backup_first=backup_first)
-  print(result.summary())
+      return None
+    if answer in ids:
+      return answer
+    if answer.isdigit() and 1 <= int(answer) <= len(ids):
+      return ids[int(answer) - 1]
+    print(
+      f"Enter a number from 1 to {len(ids)}, a backup id, or press Enter to cancel."
+    )
 
 
 def _confirmed(
-  plan: RestorePlan,
-  backup_first: bool,
-  ctx: KelsoCtx,
-  restic: Restic,
-  available: list[Backup],
+  plan: RestorePlan, backup_first: bool, ctx: KelsoCtx, restic: Restic
 ) -> bool:
-  app = plan.app_id
+  app = plan.backup.app
   try:
-    preview = restore_preview(
-      app,
-      plan.backup.id,
-      ctx,
-      restic,
-      backup_first=backup_first,
-      available=available,
-    )
+    preview = restore_preview(plan, ctx, restic, backup_first=backup_first)
   except (ResticError, RuntimeError, ValueError) as e:
     logger.warning("Could not build restore preview for %s: %s", plan.backup.id, e)
     print(f"Restoring {app} from backup {plan.backup.id} ({plan.backup.time}).")

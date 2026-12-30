@@ -1,5 +1,4 @@
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +19,9 @@ _MEM_UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**
 class KelsoDir:
   name: str
   description: str
-  root: Callable[[KelsoCtx], Path]
+
+  def root(self, ctx: KelsoCtx) -> Path:
+    return ctx.config.kelso_root / self.name
 
   @property
   def gauge(self) -> str:
@@ -28,21 +29,9 @@ class KelsoDir:
 
 
 KELSO_DIRS = (
-  KelsoDir(
-    "repos",
-    "Application repository folders",
-    lambda ctx: ctx.config.repos_root,
-  ),
-  KelsoDir(
-    "backups",
-    "The backup repository: every backup of every app and of kelso",
-    lambda ctx: ctx.config.backups_root,
-  ),
-  KelsoDir(
-    "var",
-    "Loaded apps, logs, locks, sockets, and temporary files",
-    lambda ctx: ctx.config.var_root,
-  ),
+  KelsoDir("repos", "Application repository folders"),
+  KelsoDir("backups", "The backup repository: every backup of every app and of kelso"),
+  KelsoDir("var", "Loaded apps, logs, locks, sockets, and temporary files"),
 )
 
 
@@ -128,8 +117,8 @@ def record_host_stats(ctx: KelsoCtx) -> int:
   return n + record_app_stats(ctx) + record_app_metrics(ctx)
 
 
-def cpu_used_ratio(*, sample_s: float = CPU_SAMPLE_S) -> float:
-  return psutil.cpu_percent(interval=sample_s) / 100.0
+def cpu_used_ratio() -> float:
+  return psutil.cpu_percent(interval=CPU_SAMPLE_S) / 100.0
 
 
 def cpu_used_since_last() -> float | None:

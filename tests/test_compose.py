@@ -839,7 +839,7 @@ game = {{ port = "41002:7777" }}
 
   data = run_data(spec)
   if mode == "watch":
-    behind = Restricted("10.250.3.0/24", kproxy.source_dir(), "", {})
+    behind = Restricted("10.250.3.0/24", kproxy.source_dir(), "")
     data = replace(data, restricted=behind)
   services = make_compose_dict(spec, data)["services"]
 

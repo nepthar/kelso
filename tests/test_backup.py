@@ -918,7 +918,7 @@ def test_restore_refuses_if_app_starts_after_plan(kelso_env, backup_first):
 
   ctx = _ctx(kelso_env)
   restic = backup_lib.repository(ctx)
-  plan = restore_plan(app_id, backup_id, ctx, restic)
+  plan = restore_plan(app_id, backup_id, backup_lib.backups(restic, app_id))
 
   assert kelso_env.run("start", app_id).returncode == 0
   before_calls = len(kelso_env.docker_log.read_text().splitlines())
@@ -953,7 +953,7 @@ def test_container_state_errors_leave_the_loaded_app_intact(kelso_env, monkeypat
   backup_id = _back_up(kelso_env, app_id)
   ctx = _ctx(kelso_env)
   restic = backup_lib.repository(ctx)
-  plan = restore_plan(app_id, backup_id, ctx, restic)
+  plan = restore_plan(app_id, backup_id, backup_lib.backups(restic, app_id))
 
   real_run = docker_lib.subprocess.run
 
@@ -969,8 +969,7 @@ def test_container_state_errors_leave_the_loaded_app_intact(kelso_env, monkeypat
   marker.write_text("original")
   bundle = ctx.inventory.bundle(app_id).path
   for operation in (
-    lambda: restore_plan(app_id, backup_id, ctx, restic),
-    lambda: restore_preview(app_id, backup_id, ctx, restic),
+    lambda: restore_preview(plan, ctx, restic),
     lambda: restore(plan, ctx, restic),
     lambda: reload_app(app_id, bundle, ctx),
     lambda: purge(ctx),

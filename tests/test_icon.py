@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kelso.daemon.api import create_app
-from kelso.daemon.app_api import create_app_api
+from kelso.daemon.app_api import app_api
 from kelso.daemon.jobs import JobRunner
 from kelso.lib import icon
 from kelso.lib.config import load_config
@@ -211,9 +211,9 @@ def test_a_redirect_is_followed_only_within_the_app():
 def test_both_the_app_and_admin_apis_serve_it(probe, site, api):
   site.files = {"/icon.svg": ("image/svg+xml", SVG)}
   if api == "app":
-    client = TestClient(create_app_api(_ctx))
+    client = TestClient(app_api)
   else:
-    client = TestClient(create_app(_ctx, JobRunner(_ctx)))
+    client = TestClient(create_app(JobRunner()))
   response = client.get("/apps/probe/icon")
   assert response.status_code == 200
   assert response.headers["content-type"] == "image/svg+xml"
@@ -229,8 +229,8 @@ def test_both_the_app_and_admin_apis_serve_it(probe, site, api):
 def test_icons_are_sandboxed_when_opened_from_kelsod(probe, site):
   site.files = {"/icon.svg": ("image/svg+xml", b"<svg onload='alert(1)'></svg>")}
   for client in (
-    TestClient(create_app_api(_ctx)),
-    TestClient(create_app(_ctx, JobRunner(_ctx))),
+    TestClient(app_api),
+    TestClient(create_app(JobRunner())),
   ):
     headers = client.get("/apps/probe/icon").headers
     assert headers["content-security-policy"].startswith("sandbox;")

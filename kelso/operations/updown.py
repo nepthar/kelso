@@ -33,7 +33,7 @@ def by_run_group(
   groups: dict[str, list[AppID]] = {}
   for app in sorted(set(apps)):
     spec = specs.get(app) or ctx.readable_spec(app)
-    groups.setdefault(run_group(app, ctx, spec), []).append(app)
+    groups.setdefault(run_group(ctx, spec), []).append(app)
   return [(name, groups[name]) for name in RUN_GROUPS if name in groups]
 
 

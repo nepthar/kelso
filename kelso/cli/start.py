@@ -1,5 +1,4 @@
 import argparse
-import logging
 
 from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish
@@ -12,8 +11,6 @@ from kelso.lib.spec import AppSpec
 from kelso.operations.load import LoadTarget, load_target, refuse_dev_load
 from kelso.operations.run import start
 from kelso.operations.updown import DEFAULT_WAIT, ensure_ready
-
-logger = logging.getLogger("kelso.cli")
 
 
 def register(subparsers) -> None:

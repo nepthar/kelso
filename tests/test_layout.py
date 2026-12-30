@@ -341,7 +341,7 @@ def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
     report = done.stderr
   else:
     ctx = KelsoCtx(load_config_file(kelso_env.config))
-    job = run_job(ctx, action.removeprefix("job:"), {"app": app_id})
+    job = run_job(action.removeprefix("job:"), {"app": app_id})
     assert job["state"] == "done", job["error"]
     report = (ctx.config.activity_root / job["log"]).read_text()
 

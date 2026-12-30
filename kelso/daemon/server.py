@@ -12,12 +12,11 @@ import uvicorn
 
 from kelso import VERSION
 from kelso.daemon.api import create_app
-from kelso.daemon.app_api import create_app_api
+from kelso.daemon.app_api import app_api
 from kelso.daemon.jobs import JobRunner
-from kelso.daemon.sign_in_api import create_sign_in_app
+from kelso.daemon.sign_in_api import sign_in_api
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelsod")
@@ -108,13 +107,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   # Read once: a change to [kelsod] takes a restart.
   kelsod = config.kelsod
 
-  def ctx_factory() -> KelsoCtx:
-    loaded = load_config()
-    if loaded is None:
-      raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
-    return KelsoCtx(loaded)
-
-  jobs = JobRunner(ctx_factory, startup_jobs=kelsod.startup_jobs == "on_startup")
+  jobs = JobRunner(startup_jobs=kelsod.startup_jobs == "on_startup")
   jobs.start()
 
   def start_apps() -> None:
@@ -140,7 +133,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
       kelsod.host,
       kelsod.sign_in_port,
     )
-  sign_in = _server(create_sign_in_app(ctx_factory))
+  sign_in = _server(sign_in_api)
   sign_in_thread = threading.Thread(
     target=sign_in.run,
     kwargs={"sockets": sign_in_sockets},
@@ -150,9 +143,9 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   sign_in_thread.start()
 
   app_path = config.app_socket_path
-  app_api = _server(create_app_api(ctx_factory))
+  apps = _server(app_api)
   app_thread = threading.Thread(
-    target=app_api.run,
+    target=apps.run,
     kwargs={"sockets": [_bind_unix(app_path)]},
     name="kelsod-app",
     daemon=True,
@@ -163,10 +156,10 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   # found. The default one ends the process there, before the `finally` below.
   signal.signal(signal.SIGTERM, _exit)
   try:
-    _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
+    _server(create_app(jobs)).run(sockets=sockets)
   finally:
     sign_in.should_exit = True
-    app_api.should_exit = True
+    apps.should_exit = True
     sign_in_thread.join(timeout=2)
     app_thread.join(timeout=2)
     socket_path.unlink(missing_ok=True)

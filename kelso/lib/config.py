@@ -2,7 +2,6 @@ import logging
 import os
 import sys
 import tomllib
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -88,17 +87,9 @@ GATEWAY_APP = "net.klso.kelso-gw"
 logger = logging.getLogger("kelso.config")
 
 
-def expand_path(path: str, relative_base: Path, kelso_root: Path) -> Path:
-  path = path.replace("${kelso_root}", str(kelso_root))
-
-  if path.startswith("~"):
-    return Path(path).expanduser().resolve()
-
-  p = Path(path)
-  if p.is_absolute():
-    return p.resolve()
-
-  return (relative_base / p).resolve()
+def expand_path(path: str, kelso_root: Path) -> Path:
+  expanded = Path(path.replace("${kelso_root}", str(kelso_root))).expanduser()
+  return (kelso_root / expanded).resolve()
 
 
 def docker_in_vm() -> bool:
@@ -184,14 +175,15 @@ class HostVolume:
   require_mount: bool = False
 
 
+@dataclass(repr=False, eq=False)
 class Config:
   config_path: Path
-  kelso_root: Path
   repos: dict[str, Repo]
   master_key: str
   port_base: int
   subnet_pool: str
   route_address: RouteAddress
+  _link_address: str
   default_gateway_provider: str
   gateway_providers: dict[str, GatewayProviderEntry]
   host_volumes: dict[str, HostVolume]
@@ -200,42 +192,9 @@ class Config:
   dev_mode: bool
   docker_in_vm: bool
 
-  def __init__(
-    self,
-    config_path: Path,
-    kelso_root: Path,
-    master_key: str,
-    port_base: int,
-    default_gateway_provider: str,
-    gateway_providers: dict[str, GatewayProviderEntry],
-    route_address: RouteAddress,
-    link_address: str = "",
-    extra_repos: Mapping[str, Repo] = {},
-    host_volumes: Mapping[str, HostVolume] = {},
-    backup: BackupEntry | None = None,
-    subnet_pool: str = DEFAULT_SUBNET_POOL,
-    kelsod: KelsodEntry | None = None,
-    dev_mode: bool = False,
-    docker_in_vm: bool = False,
-  ) -> None:
-    self.config_path = config_path
-    self.kelso_root = kelso_root
-    self.repos = {
-      LOCAL_REPO: Repo(LOCAL_REPO, self.repos_root / LOCAL_REPO, "local"),
-      **extra_repos,
-    }
-    self.master_key = master_key
-    self.port_base = port_base
-    self.subnet_pool = subnet_pool
-    self.route_address = route_address
-    self._link_address = link_address
-    self.default_gateway_provider = default_gateway_provider
-    self.gateway_providers = gateway_providers
-    self.host_volumes = dict(host_volumes)
-    self.backup = backup or BackupEntry()
-    self.kelsod = kelsod or KelsodEntry()
-    self.dev_mode = dev_mode
-    self.docker_in_vm = docker_in_vm
+  @property
+  def kelso_root(self) -> Path:
+    return self.config_path.parent
 
   @property
   def link_address(self) -> str:
@@ -377,8 +336,7 @@ class Config:
 
 def load_config_file(config_file: Path) -> Config:
   config_path = config_file.resolve()
-  config_dir = config_path.parent
-  kelso_root = config_dir
+  kelso_root = config_path.parent
 
   try:
     with open(config_path, "rb") as f:
@@ -398,18 +356,12 @@ def load_config_file(config_file: Path) -> Config:
   if errors:
     raise ValueError(f"config {config_path}: not valid\n  " + "\n  ".join(errors))
 
-  def ep(p: str) -> Path:
-    return expand_path(p, config_dir, kelso_root)
-
   master_keyfile = kelso_root / CONF_DIR / MASTER_KEYFILE
 
-  keyfile = read_keyfile(master_keyfile)
-  master_key = keyfile.master_key
+  master_key = read_keyfile(master_keyfile).master_key
 
   if not master_key:
     logger.debug("No recovery phrase in %s", master_keyfile)
-
-  extra_repos = _resolve_repos(repo_raw, kelso_root / REPOS_DIR, ep)
 
   gateway_providers: dict[str, GatewayProviderEntry] = {
     NONE_GATEWAY_PROVIDER_TAG: GatewayProviderEntry(
@@ -421,7 +373,7 @@ def load_config_file(config_file: Path) -> Config:
   host_volumes = {
     tag: HostVolume(
       tag=tag,
-      path=ep(entry.path),
+      path=expand_path(entry.path, kelso_root),
       readonly=entry.readonly,
       require_mount=entry.require_mount,
     )
@@ -430,15 +382,14 @@ def load_config_file(config_file: Path) -> Config:
 
   return Config(
     config_path=config_path,
-    kelso_root=kelso_root,
     master_key=master_key,
     port_base=parsed.port_base,
     subnet_pool=parsed.subnet_pool,
     route_address=parsed.route_address,
-    link_address=parsed.link_address,
+    _link_address=parsed.link_address,
     default_gateway_provider=parsed.default_gateway_provider,
     gateway_providers=gateway_providers,
-    extra_repos=extra_repos,
+    repos=_resolve_repos(repo_raw, kelso_root),
     host_volumes=host_volumes,
     backup=parsed.backup,
     kelsod=parsed.kelsod,
@@ -525,18 +476,19 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
   return errors
 
 
-def _resolve_repos(
-  entries: object, repos_root: Path, ep: Callable[[str], Path]
-) -> dict[str, Repo]:
+def _resolve_repos(entries: object, kelso_root: Path) -> dict[str, Repo]:
+  repos_root = kelso_root / REPOS_DIR
+  local_path = repos_root / LOCAL_REPO
+  local = Repo(LOCAL_REPO, local_path, "local")
+
   def refuse(problem: str) -> dict[str, Repo]:
     logger.error("%s. Ignoring every [repo] until config.toml is fixed", problem)
-    return {}
+    return {LOCAL_REPO: local}
 
   if not isinstance(entries, dict):
     return refuse("repo must be a table of [repo.<name>] entries")
 
-  repos: dict[str, Repo] = {}
-  local_path = repos_root / LOCAL_REPO
+  repos = {LOCAL_REPO: local}
   names_by_path = {local_path: LOCAL_REPO}
 
   for name, entry in entries.items():
@@ -568,7 +520,7 @@ def _resolve_repos(
       repos[name] = Repo(
         name, checkout.joinpath(*remote.path), "github", remote, checkout
       )
-      names_by_path[repos_root / name] = name
+      names_by_path[checkout] = name
       continue
 
     if parsed.path is None or parsed.url is not None:
@@ -576,7 +528,7 @@ def _resolve_repos(
         f"repo {name!r} needs exactly one of path (a directory on this "
         f"machine) or url (a GitHub folder to mirror)"
       )
-    path = ep(parsed.path)
+    path = expand_path(parsed.path, kelso_root)
     if path in names_by_path:
       return refuse(
         f"repo {name!r} points at {path}, which is already the "

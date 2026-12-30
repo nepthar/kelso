@@ -2,7 +2,6 @@ import re
 import shutil
 import socket
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib import git as git_lib
@@ -12,6 +11,7 @@ from kelso.lib.backup import (
   shares_kelso_disk,
   stamp,
 )
+from kelso.lib.diagnostics import DiagnosticReport, Finding
 from kelso.lib.docker import (
   DOCKER,
   MIN_DOCKER,
@@ -27,34 +27,18 @@ from kelso.lib.run_layout import moved_route_binds
 from kelso.lib.store import ROUTES_UNPUBLISHED
 
 
-@dataclass(frozen=True)
-class Finding:
-  subject: str
-  message: str
-
-
-@dataclass(frozen=True)
-class DoctorPrognosis:
-  problems: tuple[Finding, ...]
-  warnings: tuple[Finding, ...]
-
-  @property
-  def healthy(self) -> bool:
-    return not self.problems
-
-
-def diagnose(ctx: KelsoCtx) -> DoctorPrognosis:
+def diagnose(ctx: KelsoCtx) -> DiagnosticReport:
   tools, info = check_tools()
   apps = ctx.observations() if info else ()
   host = diagnose_host(ctx, apps, backup_health(ctx))
-  return DoctorPrognosis(
+  return DiagnosticReport(
     (*tools, *host.problems), (*host.warnings, *_docker_warnings(info))
   )
 
 
 def diagnose_host(
   ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
-) -> DoctorPrognosis:
+) -> DiagnosticReport:
   problems = [
     *kelsod_problems(ctx),
     *_volume_problems(ctx),
@@ -71,7 +55,7 @@ def diagnose_host(
     subject = observation.app_id
     problems += [Finding(subject, m) for m in _app_problems(observation, ctx)]
     warnings += [Finding(subject, m) for m in _app_warnings(observation, ctx)]
-  return DoctorPrognosis(tuple(problems), tuple(warnings))
+  return DiagnosticReport(tuple(problems), tuple(warnings))
 
 
 def _key_problems(ctx: KelsoCtx) -> list[Finding]:

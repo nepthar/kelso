@@ -23,7 +23,6 @@ from kelso.lib.connections import (
   MountConnection,
   WebConnection,
   guest_path,
-  network_connections,
   web_rules,
 )
 from kelso.lib.kelso import KelsoCtx
@@ -51,10 +50,6 @@ logger = getLogger("kelso.run_layout")
 LOCALTIME_PATH = "/etc/localtime"
 
 
-def _project_name(app_id: str) -> str:
-  return re.sub(r"[^a-z0-9_-]", "_", app_id.lower())
-
-
 def _mount(source: str, guest_path: str, *, readonly: bool) -> dict[str, Any]:
   mount: dict[str, Any] = {"type": "bind", "source": source, "target": guest_path}
   if readonly:
@@ -63,38 +58,10 @@ def _mount(source: str, guest_path: str, *, readonly: bool) -> dict[str, Any]:
   return mount
 
 
-def unit_commands(spec: AppSpec, unit_name: str) -> list[AppCommand]:
-  return [c for _, c in sorted(spec.commands.items()) if c.run_unit == unit_name]
-
-
 def command_argv(
   unit: AppRunUnit, command: AppCommand, args: Sequence[str]
 ) -> list[str]:
   return [*unit.shell, f'{command.cmd} "$@"', command.name, *args]
-
-
-def _port_string(
-  host_port: int, container_port: int, proto: str, host_ip: str | None = None
-) -> str:
-  published = f"{host_port}:{container_port}"
-  if proto == "udp":
-    published += "/udp"
-  if host_ip is None:
-    return published
-  return f"[{host_ip}]:{published}" if ":" in host_ip else f"{host_ip}:{published}"
-
-
-def _published(
-  host_port: int, container_port: int, proto: str, binds: tuple[str, ...]
-) -> list[str]:
-  if not binds:
-    return [_port_string(host_port, container_port, proto)]
-  return [_port_string(host_port, container_port, proto, host_ip=ip) for ip in binds]
-
-
-def _port_binds(port: "AssignedPort") -> tuple[str, ...]:
-  # Only kelsod reads an app's metrics, and it is on the host.
-  return ("127.0.0.1",) if port.type == "prometheus" else ()
 
 
 def address_on_host(address: str) -> bool:
@@ -169,12 +136,29 @@ class AssignedPort:
     return dict(self.__dict__)
 
 
+def _published(
+  entry: AssignedRoute | AssignedPort,
+  route_binds: tuple[str, ...],
+  container_port: int | None = None,
+) -> list[str]:
+  published = f"{entry.host_port}:{container_port or entry.container_port}"
+  if entry.proto == "udp":
+    published += "/udp"
+  if isinstance(entry, AssignedRoute):
+    binds = route_binds
+  else:
+    # Only kelsod reads an app's metrics, and it is on the host.
+    binds = ("127.0.0.1",) if entry.type == "prometheus" else ()
+  if not binds:
+    return [published]
+  return [f"[{ip}]:{published}" if ":" in ip else f"{ip}:{published}" for ip in binds]
+
+
 @dataclass(frozen=True)
 class Restricted:
   subnet: str
   source: Path
   rules: str
-  forwards: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -254,7 +238,7 @@ def _load_connections(
           continue
         mounted = guest_path(name)
         resolved[name] = ResolvedConnection(
-          host_path, mounted, kind.properties(config, mounted)
+          host_path, mounted, kind.properties(mounted)
         )
       case _:
         assert_never(conn)
@@ -492,11 +476,11 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
   }
 
 
-def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
+def run_group(ctx: KelsoCtx, spec: AppSpec | None) -> str:
   if spec is None:
     return DEFAULT_RUN_GROUP
   return (
-    resolve_value(spec, ctx.existing_app_store(app), "run_group").value
+    resolve_value(spec, ctx.existing_app_store(spec.app), "run_group").value
     or DEFAULT_RUN_GROUP
   )
 
@@ -642,25 +626,12 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       service["networks"] = [kproxy.INTERNAL_NETWORK]
       service["dns"] = [kproxy.proxy_address(restricted.subnet)]
     elif run_unit.routes or run_unit.ports:
-      service["ports"] = [
-        published
-        for name in run_unit.routes
-        for published in _published(
-          data.routes[name].host_port,
-          data.routes[name].container_port,
-          "tcp",
-          data.route_binds,
-        )
-      ] + [
-        published
-        for name in run_unit.ports
-        for published in _published(
-          data.ports[name].host_port,
-          data.ports[name].container_port,
-          data.ports[name].proto,
-          _port_binds(data.ports[name]),
-        )
-      ]
+      published = []
+      for name in run_unit.routes:
+        published.extend(_published(data.routes[name], data.route_binds))
+      for name in run_unit.ports:
+        published.extend(_published(data.ports[name], data.route_binds))
+      service["ports"] = published
 
     if spec.network_mode == "host":
       service["network_mode"] = "host"
@@ -683,7 +654,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     services[str(run_name)] = service
 
   compose: dict[str, Any] = {
-    "name": _project_name(str(spec.app)),
+    "name": re.sub(r"[^a-z0-9_-]", "_", spec.app.lower()),
     "services": services,
   }
   if restricted:
@@ -694,10 +665,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
         published
         for i, entry in enumerate(_ingress(data.routes, data.ports))
         for published in _published(
-          entry.host_port,
-          kproxy.ingress_port(i),
-          entry.proto,
-          data.route_binds if isinstance(entry, AssignedRoute) else _port_binds(entry),
+          entry, data.route_binds, container_port=kproxy.ingress_port(i)
         )
       ],
     )
@@ -821,7 +789,7 @@ def _http_addresses(
 ) -> dict[str, str]:
   config = {name: cv.value for name, cv in config_values.items() if cv.value}
   addresses: dict[str, str] = {}
-  for name, entry in network_connections(spec.connections).items():
+  for name, entry in spec.connections.items():
     if not isinstance(entry, HttpConnection):
       continue
     needs = EnvTemplate(entry.address).get_identifiers()
@@ -873,4 +841,4 @@ def _restricted(
     default=PROXIED_MODES[mode],
     denied=web.denied_by_you,
   )
-  return Restricted(subnet, source, rules, dict(forwards))
+  return Restricted(subnet, source, rules)

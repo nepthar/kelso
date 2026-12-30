@@ -12,7 +12,6 @@ from kelso.lib.backup import (
   DATA,
   PRE_RESTORE,
   Backup,
-  backups,
   find_backup_in,
   latest_pre_restores,
   loaded_version,
@@ -35,6 +34,7 @@ from kelso.lib.restic import Restic, ResticError
 from kelso.lib.rootfs import run_as_root
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.operations._common import remove_as_root, require_stopped
 from kelso.operations.backup import backup_app
 from kelso.operations.load import materialize
 
@@ -45,13 +45,10 @@ SafetyStatus = Literal["taken", "none", "skipped", "dev", "blocked"]
 
 @dataclass(frozen=True)
 class RestorePlan:
-  app_id: AppID
   backup: Backup
-  run_path: Path
-  config_path: Path
   # No pre-restore backup is taken when undoing the last restore, or every undo
   # would make another and chase its own tail.
-  is_latest_pre_restore: bool = False
+  is_latest_pre_restore: bool
 
 
 @dataclass(frozen=True)
@@ -69,7 +66,6 @@ def _volume_line(replaced: tuple[str, ...], kept: tuple[str, ...]) -> str:
 
 @dataclass(frozen=True)
 class RestorePreview:
-  app_id: AppID
   backup: Backup
   running_count: int
   current_version: str | None
@@ -89,7 +85,9 @@ class RestorePreview:
   def blockers(self) -> tuple[str, ...]:
     found: list[str] = []
     if self.running_count:
-      found.append(f"Stop {self.app_id} before restoring (`kelso stop {self.app_id}`).")
+      found.append(
+        f"Stop {self.backup.app} before restoring (`kelso stop {self.backup.app}`)."
+      )
     if self.safety.status == "blocked":
       found.append(self.safety.note)
     found.extend(self.backup_errors)
@@ -130,7 +128,7 @@ class RestorePreview:
       ("Safety backup", self.safety.note),
     ]
     lines = [
-      f"Restore {self.app_id} from {self.backup.id} ({self.backup.time}{reason})",
+      f"Restore {self.backup.app} from {self.backup.id} ({self.backup.time}{reason})",
       "",
       *(f"  {label:<16} {value}" for label, value in rows),
       "",
@@ -158,7 +156,7 @@ class RestorePreview:
 
   def to_dict(self) -> dict[str, Any]:
     return {
-      "app_id": str(self.app_id),
+      "app_id": str(self.backup.app),
       "backup_id": self.backup.id,
       "taken_at": self.backup.time,
       "reason": self.backup.reason,
@@ -189,16 +187,16 @@ class RestorePreview:
 
 @dataclass(frozen=True)
 class RestoreResult:
-  app_id: AppID
   backup: Backup
   safety_backup_id: str | None
   loaded: bool
   safety_backup_unloaded: bool = False
 
   def summary(self) -> str:
+    app = self.backup.app
     version = f" (v{self.backup.version})" if self.backup.version else ""
     lines = [
-      f"Restored {self.app_id} from backup {self.backup.id}{version} ({self.backup.time})."
+      f"Restored {app} from backup {self.backup.id}{version} ({self.backup.time})."
     ]
     if self.safety_backup_id:
       extra = (
@@ -208,33 +206,24 @@ class RestoreResult:
       )
       lines.append(f"Safety backup: {self.safety_backup_id}{extra}")
     if self.loaded:
-      lines.append(f"App is stopped. Start it with `kelso start {self.app_id}`.")
+      lines.append(f"App is stopped. Start it with `kelso start {app}`.")
     else:
       lines.append(
-        f"This backup was taken while {self.app_id} was unloaded; its data and "
+        f"This backup was taken while {app} was unloaded; its data and "
         f"config are restored, and it remains unloaded. Load it with "
-        f"`kelso load {self.app_id}`."
+        f"`kelso load {app}`."
       )
     if self.safety_backup_id:
       if self.safety_backup_unloaded:
         lines.append(
-          f"To undo this restore (data and config only; leaves {self.app_id} "
-          f"unloaded): `kelso restore {self.app_id} {self.safety_backup_id}`"
+          f"To undo this restore (data and config only; leaves {app} "
+          f"unloaded): `kelso restore {app} {self.safety_backup_id}`"
         )
       else:
         lines.append(
-          f"To undo this restore: `kelso restore {self.app_id} {self.safety_backup_id}`"
+          f"To undo this restore: `kelso restore {app} {self.safety_backup_id}`"
         )
     return "\n".join(lines)
-
-
-def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
-  running_count = ctx.run_state(app).running_count
-  if running_count:
-    raise ValueError(
-      f"App {app} has {running_count} running Kelso-labeled container(s); "
-      f"run `kelso stop {app}` first"
-    )
 
 
 def _volume_dir_names(path: Path) -> tuple[str, ...]:
@@ -244,28 +233,27 @@ def _volume_dir_names(path: Path) -> tuple[str, ...]:
 
 
 def _safety_backup_plan(
-  app: AppID,
-  backup_id: str,
-  run_path: Path,
-  config_path: Path,
-  replaced_data: frozenset[str],
-  replaced_bulk: frozenset[str],
-  *,
-  is_latest_pre_restore: bool,
-  backup_first: bool,
+  plan: RestorePlan,
   ctx: KelsoCtx,
+  replaced_data: tuple[str, ...],
+  replaced_bulk: tuple[str, ...],
+  *,
+  backup_first: bool,
 ) -> SafetyBackupPlan:
-  has_run = run_path.exists()
+  app = plan.backup.app
+  paths = ctx.loaded_paths(app)
+  config_path = ctx.config.app_config_path(app)
+  has_run = paths.run_path.exists()
   has_config = config_path.is_file()
-  overwritten_data = frozenset(volume_dirs(ctx, app, DATA)) & replaced_data
-  overwritten_bulk = frozenset(volume_dirs(ctx, app, BULK)) & replaced_bulk
+  overwritten_data = volume_dirs(ctx, app, DATA).keys() & replaced_data
+  overwritten_bulk = volume_dirs(ctx, app, BULK).keys() & replaced_bulk
   if not (has_run or has_config or overwritten_data or overwritten_bulk):
     return SafetyBackupPlan("none", "not needed (no existing state)")
   if not backup_first:
     return SafetyBackupPlan(
       "skipped", "skipped (--no-backup); current state will be overwritten"
     )
-  if is_latest_pre_restore:
+  if plan.is_latest_pre_restore:
     return SafetyBackupPlan(
       "skipped", f"skipped (already the newest {PRE_RESTORE} backup)"
     )
@@ -278,17 +266,12 @@ def _safety_backup_plan(
     return SafetyBackupPlan(
       "blocked",
       f"cannot take a restorable safety backup because {config_path} is missing; "
-      f"copy existing data elsewhere or run `kelso restore {app} {backup_id} "
+      f"copy existing data elsewhere or run `kelso restore {app} {plan.backup.id} "
       f"--no-backup` to overwrite it.",
     )
-  include_bundle = True
-  bundle_dir = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle_dir.is_dir():
-    try:
-      if ctx.loaded_spec(app) is None:
-        include_bundle = False
-    except ValueError:
-      include_bundle = False
+  include_bundle = (
+    not paths.bundle_path_in_run.is_dir() or ctx.readable_spec(app) is not None
+  )
   store = ctx.existing_app_store(app)
   selected_bulk = store.backed_up_bulk() if store is not None else frozenset()
   added_bulk = sorted(overwritten_bulk - selected_bulk)
@@ -303,57 +286,31 @@ def _safety_backup_plan(
   if details:
     note += f" ({'; '.join(details)})"
   return SafetyBackupPlan(
-    "taken", note, overwritten_bulk, include_bundle=include_bundle
+    "taken", note, frozenset(overwritten_bulk), include_bundle=include_bundle
   )
 
 
-def restore_plan(
-  app: AppID,
-  backup_id: str,
-  ctx: KelsoCtx,
-  restic: Restic,
-  *,
-  available: list[Backup] | None = None,
-) -> RestorePlan:
-  found = backups(restic, app) if available is None else available
-  backup = find_backup_in(app, backup_id, found)
-  _require_stopped(app, ctx)
-  return RestorePlan(
-    app_id=app,
-    backup=backup,
-    run_path=ctx.loaded_paths(app).run_path,
-    config_path=ctx.config.app_config_path(app),
-    is_latest_pre_restore=latest_pre_restores(found).get(app) == backup.id,
-  )
+def restore_plan(app: AppID, backup_id: str, available: list[Backup]) -> RestorePlan:
+  backup = find_backup_in(app, backup_id, available)
+  return RestorePlan(backup, latest_pre_restores(available).get(app) == backup.id)
 
 
 def restore_preview(
-  app: AppID,
-  backup_id: str,
+  plan: RestorePlan,
   ctx: KelsoCtx,
   restic: Restic,
   *,
   backup_first: bool = True,
-  available: list[Backup] | None = None,
 ) -> RestorePreview:
-  found = backups(restic, app) if available is None else available
-  backup = find_backup_in(app, backup_id, found)
-  is_latest_pre = latest_pre_restores(found).get(app) == backup.id
+  backup = plan.backup
+  app = backup.app
   running_count = ctx.run_state(app).running_count
   data_volumes = backup.volumes(DATA)
   bulk_volumes = backup.volumes(BULK)
   kept_data = tuple(sorted(set(volume_dirs(ctx, app, DATA)) - set(data_volumes)))
   kept_bulk = tuple(sorted(set(volume_dirs(ctx, app, BULK)) - set(bulk_volumes)))
   safety = _safety_backup_plan(
-    app,
-    backup.id,
-    ctx.loaded_paths(app).run_path,
-    ctx.config.app_config_path(app),
-    frozenset(data_volumes),
-    frozenset(bulk_volumes),
-    is_latest_pre_restore=is_latest_pre,
-    backup_first=backup_first,
-    ctx=ctx,
+    plan, ctx, data_volumes, bulk_volumes, backup_first=backup_first
   )
 
   current_spec: AppSpec | None = None
@@ -445,7 +402,6 @@ def restore_preview(
     manifest_diff = manifest_diff_view(current_spec, backup_spec)
 
   return RestorePreview(
-    app_id=app,
     backup=backup,
     running_count=running_count,
     current_version=current_version,
@@ -463,16 +419,7 @@ def restore_preview(
   )
 
 
-def _remove_as_root(path: Path) -> None:
-  if path.exists():
-    run_as_root(
-      f"remove {path}", f"rm -rf -- {shlex.quote(str(path.resolve()))}", [path.parent]
-    )
-
-
 def _replace_volumes(app: AppID, kind: str, restored: Path, ctx: KelsoCtx) -> None:
-  if not restored.is_dir():
-    return
   names = _volume_dir_names(restored)
   if not names:
     return
@@ -498,13 +445,13 @@ def _undo_hint(app: AppID, safety_id: str | None) -> str:
 def restore(
   plan: RestorePlan, ctx: KelsoCtx, restic: Restic, *, backup_first: bool = True
 ) -> RestoreResult:
-  app = plan.app_id
+  backup = plan.backup
+  app = backup.app
   # Not the kelso lock: restic reads and the backup below run without it.
   with ctx.app_lock(app, f"restore {app}"):
-    _require_stopped(app, ctx)
-    backup = plan.backup
+    require_stopped(app, ctx)
     scratch = ctx.config.temp_root / "restore" / str(app)
-    _remove_as_root(scratch)
+    remove_as_root(scratch)
     try:
       for part in (DATA, BULK):
         if part in backup.snapshots:
@@ -512,13 +459,13 @@ def restore(
       tree = scratch / APP_ROOT.lstrip("/") / str(app)
       return _restore_from(plan, tree, ctx, restic, backup_first=backup_first)
     finally:
-      _remove_as_root(scratch)
+      remove_as_root(scratch)
 
 
 def _restore_from(
   plan: RestorePlan, tree: Path, ctx: KelsoCtx, restic: Restic, *, backup_first: bool
 ) -> RestoreResult:
-  app = plan.app_id
+  app = plan.backup.app
   if not (tree / "config.logtab").is_file():
     raise ValueError(
       f"Backup {plan.backup.id} of {app} holds no config; nothing was changed"
@@ -548,15 +495,11 @@ def _restore_from(
       ) from e
 
   safety = _safety_backup_plan(
-    app,
-    plan.backup.id,
-    plan.run_path,
-    plan.config_path,
-    frozenset(_volume_dir_names(tree / DATA)),
-    frozenset(_volume_dir_names(tree / BULK)),
-    is_latest_pre_restore=plan.is_latest_pre_restore,
+    plan,
+    ctx,
+    _volume_dir_names(tree / DATA),
+    _volume_dir_names(tree / BULK),
     backup_first=backup_first,
-    ctx=ctx,
   )
   if safety.status == "blocked":
     raise ValueError(f"Cannot restore {app}; nothing was changed. {safety.note}")
@@ -597,8 +540,9 @@ def _restore_from(
           f"live state may be partially replaced.{_undo_hint(app, pre)}\n{e}"
         ) from e
 
-    plan.config_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(tree / "config.logtab", plan.config_path)
+    config_path = ctx.config.app_config_path(app)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(tree / "config.logtab", config_path)
     ctx.app_store(app).clear_flags(ROUTES_UNPUBLISHED)
     # Taken before a rekey, its secrets are under the key current then: append
     # them again under today's.
@@ -606,39 +550,32 @@ def _restore_from(
     if then and then != ctx.config.master_key:
       ctx.app_store(app).rekey_secrets(FernetCryptoEngine(then))
 
-    if plan.run_path.exists():
-      shutil.rmtree(plan.run_path)
-    if spec is None:
-      record_app_status("restored", app, ctx, backup=plan.backup.id)
-      logger.info(
-        "restored %s from backup %s; it was not loaded then", app, plan.backup.id
-      )
-      return RestoreResult(
-        app_id=app,
-        backup=plan.backup,
-        safety_backup_id=pre,
-        loaded=False,
-        safety_backup_unloaded=safety_unloaded,
-      )
-
-    plan.run_path.mkdir(parents=True, mode=0o700)
-    shutil.copytree(bundle, plan.run_path / "app_bundle")
-    try:
-      materialize(spec, ctx)
-    except Exception as e:
-      record_app_status("restore-failed", app, ctx)
-      raise ValueError(
-        f"App {app}'s data, config and bundle were restored from backup "
-        f"{plan.backup.id}, but rebuilding compose.yml and routes failed; "
-        f"fix the problem below and run `kelso load {app}`.{_undo_hint(app, pre)}\n{e}"
-      ) from e
+    run_path = ctx.loaded_paths(app).run_path
+    if run_path.exists():
+      shutil.rmtree(run_path)
+    if spec is not None:
+      run_path.mkdir(parents=True, mode=0o700)
+      shutil.copytree(bundle, run_path / "app_bundle")
+      try:
+        materialize(spec, ctx)
+      except Exception as e:
+        record_app_status("restore-failed", app, ctx)
+        raise ValueError(
+          f"App {app}'s data, config and bundle were restored from backup "
+          f"{plan.backup.id}, but rebuilding compose.yml and routes failed; "
+          f"fix the problem below and run `kelso load {app}`.{_undo_hint(app, pre)}\n{e}"
+        ) from e
 
     record_app_status("restored", app, ctx, backup=plan.backup.id)
-    logger.info("restored %s from backup %s", app, plan.backup.id)
+    logger.info(
+      "restored %s from backup %s%s",
+      app,
+      plan.backup.id,
+      "" if spec else "; it was not loaded then",
+    )
     return RestoreResult(
-      app_id=app,
       backup=plan.backup,
       safety_backup_id=pre,
-      loaded=True,
+      loaded=spec is not None,
       safety_backup_unloaded=safety_unloaded,
     )

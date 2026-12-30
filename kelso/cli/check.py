@@ -4,7 +4,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX
-from kelso.lib.bundle_check import Finding, check_bundle
+from kelso.lib.bundle_check import check_bundle
+from kelso.lib.diagnostics import DiagnosticReport
 from kelso.lib.kelso import KelsoCtx
 
 
@@ -37,30 +38,23 @@ def register(subparsers) -> None:
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   path = Path(args.bundle).expanduser().resolve()
   report = check_bundle(path)
-  if args.json:
-    print(
-      json.dumps(
-        {
-          "problems": [asdict(f) for f in report.problems],
-          "warnings": [asdict(f) for f in report.warnings],
-        }
-      )
-    )
+  print_report(report, args.json, f"No problems found in {path.name}")
+
+
+def print_report(report: DiagnosticReport, as_json: bool, clear_message: str) -> None:
+  if as_json:
+    print(json.dumps(asdict(report)))
   elif not report.problems and not report.warnings:
-    print(f"No problems found in {path.name}")
+    print(clear_message)
   else:
-    _section("Problems", report.problems)
-    _section("Warnings", report.warnings)
+    for title, findings in (
+      ("Problems", report.problems),
+      ("Warnings", report.warnings),
+    ):
+      if findings:
+        print(f"{title}:")
+        for finding in findings:
+          subject = f"{finding.subject}: " if finding.subject else ""
+          print(f"  {subject}{finding.message}")
   if report.problems:
     raise SystemExit(1)
-
-
-def _section(title: str, findings: tuple[Finding, ...]) -> None:
-  if not findings:
-    return
-  print(f"{title}:")
-  for finding in findings:
-    line = (
-      f"{finding.subject}: {finding.message}" if finding.subject else finding.message
-    )
-    print(f"  {line}")
