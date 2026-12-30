@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, when, sub, bundle_status, bundle_load_button %}
+{% from "macros.html" import view_changes, job_button, when, sub, bundle_status, bundle_load_button %}
 {% from "shared.html" import empty, status %}
 
 {% block toolbar %}
@@ -36,7 +36,7 @@
   <td class="name"><a href="/catalog/{{ app.repo|urlencode }}/{{ app_id|urlencode }}">{{ app.get('display_name') or app_id }}</a>{{ sub(app_id) }}</td>
   <td class="mono">{{ app.get('version') or '' }}</td>
   <td><div class="statuses">{{ bundle_status(app) }}
-    {%- if app.get('manifest_stale') %}{{ status('changes', 'attention', title='The manifest has changed since this app was loaded. Reload to pick up the changes.') }}{% endif %}
+    {%- if app.get('manifest_stale') %}{{ status('changes', 'attention', title='The manifest has changed since this app was loaded. Reload to pick up the changes.') }} {{ view_changes(app_id ~ '@' ~ app.repo) }}{% endif %}
     {%- if app.others %}{{ status('also in ' ~ app.others|join(', '), 'attention', title='Also carried by ' ~ app.others|join(', ') ~ '. Loading from here binds it to ' ~ app.repo ~ '.') }}{% endif %}</div></td>
   <td class="wrap">
     {%- if app.get('configured') is none %}<span class="bundle-warn">This app's manifest could not be read.</span>

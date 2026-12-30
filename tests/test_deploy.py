@@ -26,6 +26,7 @@ def remote(kelso_env, monkeypatch):
     source="",
     fields=[],
     version=kelso.VERSION,
+    diff_code=0,
   )
 
   def run(argv, **kwargs):
@@ -40,6 +41,8 @@ def remote(kelso_env, monkeypatch):
     elif argv[-1] == f"kelso status {APP} --json":
       loaded = {"app": APP, "loaded": True, "bundle": box.source, "repo": None}
       code, out = (0, json.dumps(loaded)) if box.source else (1, "")
+    elif argv[-1] == f"kelso diff {APP}":
+      code = box.diff_code
     elif argv[-1].endswith("--json"):
       request = ConfigRequest(APP, tuple(box.fields))
       out = json.dumps(config_request_view(request))
@@ -89,10 +92,11 @@ NEEDS = [
 
 
 @pytest.mark.parametrize("tty", [False, True])
-@pytest.mark.parametrize("updating", [False, True])
+@pytest.mark.parametrize("updating,diff_code", [(False, 0), (True, 0), (True, 1)])
 def test_deploy_lists_missing_settings_and_waits_for_redeploy(
-  kelso_env, remote, tty, updating
+  kelso_env, remote, tty, updating, diff_code
 ):
+  remote.diff_code = diff_code
   if updating:
     remote.source = f"{ROOT}/repos/local/{APP}.klso"
   remote.fields = NEEDS
@@ -106,7 +110,11 @@ def test_deploy_lists_missing_settings_and_waits_for_redeploy(
   assert f"kelso config {APP}@local NAME=VALUE --host box" in done.stderr
   retry_action = "update" if updating else "start"
   assert done.stderr.rstrip().endswith(f"Once addressed, redeploy to {retry_action}.")
-  assert [c[-1] for c in remote.calls[4:]] == [f"kelso config {APP}@local --json"]
+  expected = [f"kelso config {APP}@local --json"]
+  if updating:
+    expected.append(f"kelso diff {APP}")
+    assert "-t" not in remote.calls[-1]
+  assert [c[-1] for c in remote.calls[4:]] == expected
 
   saved = kelso_env.run("config", f"{APP}@local", "volume.media=nas", "--host", "box")
   assert saved.returncode == 0
@@ -114,8 +122,9 @@ def test_deploy_lists_missing_settings_and_waits_for_redeploy(
   remote.fields = []
   retry = kelso_env.run("deploy", str(remote.bundle), "box", tty=tty)
   assert retry.returncode == 0, retry.stderr
+  assert ("-t" in remote.calls[-1]) == tty
   assert remote.calls[-1][-1] == (
-    f"kelso update {APP} --human-yes --start"
+    f"kelso update {APP} --start"
     if updating
     else f"kelso start {APP}@local --human-yes --wait"
   )
@@ -160,11 +169,20 @@ def test_config_host_runs_the_same_command_on_the_host(kelso_env, remote):
   assert remote.calls[-1][-1].endswith(f"kelso config {APP} --edit")
 
 
-def test_deploy_to_a_loaded_app_updates_it(kelso_env, remote):
+@pytest.mark.parametrize("approval", [[], ["--human-yes"]])
+def test_deploy_to_a_loaded_app_updates_it(kelso_env, remote, approval):
   remote.source = f"{ROOT}/repos/local/{APP}.klso"
-  done = kelso_env.run("deploy", str(remote.bundle), "box", "--no-backup")
+  done = kelso_env.run("deploy", str(remote.bundle), "box", "--no-backup", *approval)
   assert done.returncode == 0, done.stderr
-  assert remote.calls[-1][-1] == (f"kelso update {APP} --human-yes --start --no-backup")
+  assert remote.calls[3][0] == "rsync"
+  assert remote.calls[5][-1].split() == [
+    "kelso",
+    "update",
+    APP,
+    "--start",
+    *approval,
+    "--no-backup",
+  ]
 
 
 def test_deploy_refuses_a_volume_whose_files_are_missing(kelso_env, remote):

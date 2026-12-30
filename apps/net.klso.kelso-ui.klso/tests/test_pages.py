@@ -1058,7 +1058,7 @@ def test_catalog_marks_a_bundle_that_does_not_parse(client, fake):
   ("name", "notice"),
   [
     ("needs_restart", "Restart to apply configuration changes."),
-    ("needs_reload", "Manifest differs, reload to pick up the latest changes."),
+    ("needs_reload", "The repo manifest has changed."),
     ("exited", "Its units exited outside Kelso."),
   ],
 )
@@ -1303,3 +1303,24 @@ def test_kelso_cron_marks_a_disabled_builtin(client, fake):
   assert text.count('aria-checked="false"') == 1
   assert text.count('aria-checked="true"') == 1
   assert "disabled</span>" in text and "not scheduled</span>" in text
+
+
+def test_manifest_preview_uses_the_selected_source(client, fake):
+  from fakekelsod import MANIFEST_DIFF
+
+  for path, target in [
+    ("/apps/kelso-ui", "kelso-ui"),
+    ("/catalog/examples/kelso-ui", "kelso-ui@examples"),
+    ("/catalog", "kelso-ui@examples"),
+  ]:
+    text = client.get(path).text
+    assert "View changes" in text
+    assert re.search(r'data-preview="1"[^>]*data-verb=""', text)
+    assert re.search(r'data-preview="1"[^>]*data-verb="load"', text)
+    assert any(
+      not b["verb"] and b["args"].get("app") == target for b in _job_buttons(text)
+    )
+    response = client.get(f"/apps/{target}/diff.json")
+    assert response.json() == MANIFEST_DIFF
+    assert "no-store" in response.headers["cache-control"]
+  assert re.search(r'data-preview="1"[^>]*data-verb="update"', client.get("/apps").text)

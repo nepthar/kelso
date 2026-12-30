@@ -19,8 +19,10 @@ Keep the workstation's local preview and the host's live data separate.
   exit 2. Pass `--yes` once you have read what it is about to do.
 - **Never pass `--human-yes` on your own.** It loads an app whose access
   card marks something DANGER, such as the docker socket or `privileged`. Show
-  the operator those items and pass it only once they say to. A reload whose
-  access card is unchanged does not ask.
+  the operator those items and pass it only once they say to. In a terminal, a nonempty
+  manifest diff also asks for confirmation. Without a terminal, updates
+  print the diff and proceed unless access needs approval. Use `kelso diff
+  <app> --json` to review changes before running an update.
 - **Read the whole error.** A suggested command can discard data. If a name
   belongs to another app, choose a new id. Ask the operator before replacing
   an existing source, skipping a backup, resetting, purging or restoring.
@@ -44,6 +46,7 @@ kelso list attention      # just the app ids that match, for another command:
                           # list --help`
 kelso status <app>        # one app: state, bundle, containers, routes;
                           # --json gives its status and lists
+kelso diff <app>          # loaded → source manifest changes, also --json
 kelso status <app> --all  # ...plus its access card, volumes and config
 kelso logs <app> --tail 50
 kelso doctor       # what is wrong on this host, with the fix for each;

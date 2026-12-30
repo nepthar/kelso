@@ -95,6 +95,7 @@ dialog.job-modal { width: min(52rem, calc(100vw - 28px)); }
 .job-fields { width: 100%; gap: 10px; }
 .job-fields label { display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
 .job-fields input { width: 100%; }
+.job-diff { max-height: 38vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .job-out { margin: 6px 0 0; max-height: 50vh; overflow: auto; }
 .job-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 10px; }
 .job-state .status { font-size: 13px; }

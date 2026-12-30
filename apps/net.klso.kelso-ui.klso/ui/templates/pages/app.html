@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, access_card, sub, tag, job_button, menu, app_status, error_card, fold_card, self_note %}
+{% from "macros.html" import view_changes, byline, access_card, sub, tag, job_button, menu, app_status, error_card, fold_card, self_note %}
 {% from "shared.html" import command, command_gap, empty, icon_button, card, card_head, status, notice, out %}
 {% from "configform.html" import config_form %}
 {% set app_id = app.app_id %}
@@ -41,7 +41,7 @@
 {{ job_button('Restart', 'restart', icon='restart', bar=true, title='Restart ' ~ name, args={'app': app_id},
     enabled=is_running,
     desc='Stops ' ~ app_id ~ ' and starts it again from its loaded copy, so configuration changed since it started takes effect.', warn=self_note(app_id)) }}
-{{ job_button('Reload', 'load', icon='reload', bar=true, title='Reload ' ~ name, args={'app': app_id},
+{{ job_button('Reload', 'load', preview=loaded, icon='reload', bar=true, title='Reload ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ ' if it is running, rebuilds its loaded copy from the catalog copy (pending configuration and a changed manifest included), then starts it again if it was running. Data and its address are kept.', warn=self_note(app_id)) }}
 {{ command_gap() }}
 {{ job_button('Back up', 'backup', icon='database-export', bar=true, title='Back up ' ~ name, args={'app': app_id},
@@ -94,7 +94,7 @@
 {{ notice(app.backup_note, 'Load the bundle without --dev to enable backups for this app.') }}
 {% endif %}
 {% if 'needs_reload' in lists %}
-{{ notice('Manifest differs, reload to pick up the latest changes.', 'The manifest in the repo has changed since this app was loaded. What is loaded keeps running until you reload.') }}
+<div class="notice"><b>The repo manifest has changed.</b> Reload to apply the changes. {{ view_changes(app_id) }}</div>
 {% endif %}
 {% if 'needs_restart' in lists %}
 {{ notice('Restart to apply configuration changes.', 'Settings, volume binds or route assignments changed since this app started. What is running still has the old ones.') }}

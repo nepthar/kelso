@@ -20,8 +20,8 @@ def register(subparsers) -> None:
     "--human-yes",
     action="store_true",
     help=(
-      "Load although an access card marks something DANGER; the operator "
-      "should review it first"
+      "Skip confirmation after the operator has reviewed manifest changes "
+      "and any access marked DANGER"
     ),
   )
   parser.set_defaults(func=run)

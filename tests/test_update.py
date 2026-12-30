@@ -373,3 +373,47 @@ def test_an_app_keeps_the_kelso_that_loaded_it_until_updated(
   updated = kelso_env.run("update", APP)
   assert updated.returncode == 0, updated.stderr
   assert shown() == "0.7   "
+
+
+def test_manifest_review_before_load_reload_and_update(kelso_env):
+  write_bundle(kelso_env, "1.0")
+  assert kelso_env.run("load", APP).returncode == 0
+  write_bundle(kelso_env, "2.0")
+  for verb in ("load", "reload", "update"):
+    result = kelso_env.run(verb, APP, tty=True, input="n\n")
+    assert result.returncode == 0, result.stderr
+    assert '~ app.version = "1.0" → "2.0"' in result.stdout
+    assert "Apply these manifest changes" in result.stdout + result.stderr
+  assert kelso_env.run("update", APP, "--no-backup", "--human-yes").returncode == 0
+  assert "No manifest properties changed" in kelso_env.run("diff", APP).stdout
+  result = kelso_env.run("reload", APP, tty=True)
+  assert result.returncode == 0, result.stderr
+  assert "manifest changes" not in result.stdout + result.stderr
+
+
+def test_batch_review_includes_changes_even_with_same_access(kelso_env):
+  for name in (APP, "other"):
+    write_bundle(kelso_env, "1", app=name)
+    assert kelso_env.run("load", name).returncode == 0
+    write_bundle(kelso_env, "2", app=name)
+  result = kelso_env.run("update", "--all", "--human-yes", "--no-backup")
+  assert result.returncode == 0, result.stderr
+  assert result.stdout.count('~ app.version = "1" → "2"') == 2
+
+
+def test_diff_shows_optional_properties_and_whole_sections(kelso_env):
+  write_bundle(kelso_env, "1")
+  assert kelso_env.run("load", APP).returncode == 0
+  source = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  source.write_text(
+    source.read_text().split("cmd   =")[0] + 'cpus = 0.5\n[volumes.web]\nkind = "app"\n'
+  )
+  result = kelso_env.run("diff", APP)
+  assert result.returncode == 0, result.stderr
+  assert '- run.main.cmd = ["sleep", "infinity"]' in result.stdout
+  assert "+ run.main.cpus = 0.5" in result.stdout
+  volume = json.loads(result.stdout.split("+ volumes.web = ")[1])
+  assert volume["readonly"] is True and volume["src"] == "web"
+  loaded = kelso_env.run_root / APP / "app_bundle" / "manifest.toml"
+  loaded.write_text("invalid [")
+  assert kelso_env.run("diff", APP, "--json").returncode == 1

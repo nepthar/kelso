@@ -1257,3 +1257,32 @@ def test_unknown_app_fails_at_execution(kelso_env, client, jobs, verb):
   assert job["state"] == "failed"
   assert "No app matching" in job["error"]
   assert job["finished_at"]
+
+
+def test_manifest_diff_matches_cli_and_respects_repo(kelso_env, client):
+  assert kelso_env.run("load", APP).returncode == 0
+  source = bundle_manifest(kelso_env)
+  original = source.read_text()
+  source.write_text(original + "\n# just a comment\n")
+  assert client.get(f"/apps/{APP}/diff").json()["changes"] == []
+  source.write_text(re.sub(r"(?m)^version\s*=.*", 'version = "42.0"', original))
+  view = json.loads(kelso_env.run("diff", APP, "--json").stdout)
+  assert len(view["changes"]) == 1
+  assert view["changes"][0]["path"] == ["app", "version"]
+  assert view["changes"][0]["after"] == "42.0"
+  assert client.get(f"/apps/{APP}/diff").json() == view
+  assert client.get(f"/apps/{APP}@local/diff").json() == view
+  assert client.get("/apps/basic-features/diff").json() == view
+  assert client.get("/apps/basic-features@local/diff").json() == view
+  assert client.get(f"/apps/{APP}@missing/diff").status_code == 400
+  extra = kelso_env.root / "other"
+  bundle = extra / f"{APP}.klso"
+  bundle.mkdir(parents=True)
+  (bundle / "manifest.toml").write_text(original)
+  with open(kelso_env.config, "a") as config:
+    config.write(f'\n[repo.other]\npath = "{extra}"\n')
+  assert client.get(f"/apps/{APP}@other/diff").json()["changes"] == []
+  assert client.get(f"/apps/{APP}/diff").json() == view
+  source.write_text("invalid [")
+  assert client.get(f"/apps/{APP}/diff").status_code == 400
+  assert kelso_env.run("diff", APP).returncode == 1
