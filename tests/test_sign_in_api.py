@@ -341,10 +341,11 @@ def test_a_session_kind_start_without_an_account_runs_nothing(storage, monkeypat
   assert calls == []
 
 
-def test_a_session_kind_start_checks_the_account(storage, monkeypatch):
+@pytest.mark.parametrize("account", ["a\x0bb", 123])
+def test_a_session_kind_start_checks_the_account(storage, monkeypatch, account):
   calls = _fake_command(monkeypatch)
 
-  assert "refused" in _session(storage, app_account="a\x0bb").json()
+  assert "refused" in _session(storage, app_account=account).json()
   assert calls == []
 
 

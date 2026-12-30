@@ -4,12 +4,9 @@ import pytest
 
 from kelso.lib.access import access_card
 from kelso.lib.manifest import (
-  ClientAccess,
   ConfigError,
   HeaderBrowserSignIn,
   SessionBrowserSignIn,
-  SignInSpec,
-  TokenCheck,
 )
 from tests.conftest import spec_of
 
@@ -364,20 +361,6 @@ accounts = "accounts"
   assert sign_in.browser.accounts_command == "accounts"
   card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
   assert "accounts to list accounts" in card[0]
-
-
-def test_sign_in_adt_rejects_invalid_states():
-  with pytest.raises(ValueError):
-    SignInSpec()
-  with pytest.raises(ValueError):
-    TokenCheck("/me")
-  with pytest.raises(ValueError):
-    ClientAccess()
-  with pytest.raises(ValueError):
-    SignInSpec(
-      HeaderBrowserSignIn("X-User"),
-      ClientAccess(check=TokenCheck("/me", headers=("x-user",))),
-    )
 
 
 def test_sign_in_test_does_not_run_a_session_command(kelso_env):

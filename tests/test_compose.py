@@ -708,8 +708,8 @@ def test_config_env_names_every_value_including_the_unset_ones():
     app_domain=None,
     volume_links={},
     config_values={
-      "admin_user": ConfigValue(AppConfig("admin_user", False, None, None), "alice"),
-      "api_key": ConfigValue(AppConfig("api_key", True, None, None), None),
+      "admin_user": ConfigValue(AppConfig("admin_user", False, None), "alice"),
+      "api_key": ConfigValue(AppConfig("api_key", True, None), None),
     },
     routes={},
     route_urls={},

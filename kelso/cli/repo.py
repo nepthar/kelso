@@ -6,7 +6,7 @@ from tabulate import tabulate
 
 from kelso.cli.action import cli_action
 from kelso.lib.app_inventory import CatalogEntry
-from kelso.lib.apps import read_app_statuses
+from kelso.lib.apps import AppID, read_app_statuses
 from kelso.lib.bundle import load_bundle
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import USAGE
@@ -100,8 +100,8 @@ def _relative(path: Path, root: Path) -> str:
 
 def _status(
   entry: CatalogEntry,
-  loaded: set[str],
-  origins: dict[str, Path | None],
+  loaded: frozenset[AppID],
+  origins: dict[AppID, Path | None],
   actions: dict[str, tuple[datetime, str]],
 ) -> str:
   if entry.app_id not in loaded:

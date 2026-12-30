@@ -16,7 +16,6 @@ from kelso.lib.docker import (
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
-from kelso.lib.resolved_images import resolve_images_for_load
 from kelso.lib.run_layout import (
   ConfigIssue,
   command_argv,
@@ -29,11 +28,11 @@ from kelso.lib.util import now_ts
 from kelso.operations._common import container_recovery_message, logger
 from kelso.operations.load import (
   LoadResult,
-  check_same_version,
   link_host_volumes,
   load,
   materialize,
   refuse_dev_load,
+  reload_images,
   routes_behind_assignment,
   unlink_host_volumes,
   write_kproxy_rules,
@@ -303,16 +302,7 @@ def reload_app(
     # Before the stop below, so a refusal or pull failure leaves a running app running.
     if dev:
       refuse_dev_load(bundle, ctx)
-    incoming_spec = check_same_version(app, bundle, ctx)
-    existing_store = ctx.existing_app_store(app)
-    existing_resolved = (
-      existing_store.list_resolved_images() if existing_store is not None else {}
-    )
-    candidate_images = (
-      resolve_images_for_load(incoming_spec, existing_resolved)
-      if incoming_spec is not None
-      else None
-    )
+    candidate_images = reload_images(app, bundle, ctx)
     with ctx.kelso_lock(by):
       try:
         running = bool(ctx.run_state(app).running_count)

@@ -1,25 +1,24 @@
 """Immutable registry digest resolution for app run units."""
 
 import json
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from logging import getLogger
-from pathlib import Path
 
-from kelso.lib.docker import DockerError, image_id, pull_image, registry_digest
+from kelso.lib.docker import (
+  DockerError,
+  image_exists,
+  is_valid_digest,
+  pull_image,
+  registry_digest,
+)
 from kelso.lib.logtab import LogTab
 from kelso.lib.spec import AppRunUnit, AppSpec
 
 logger = getLogger("kelso.resolved_images")
 
 RESOLVED_IMAGES_PREFIX = "meta/images/"
-_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DOCKER_HUB_HOSTS = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
-
-
-def is_valid_digest(raw: str | None) -> bool:
-  return isinstance(raw, str) and bool(_DIGEST_RE.fullmatch(raw))
 
 
 def split_image_ref(ref: str) -> tuple[str, str | None, str | None]:
@@ -39,27 +38,23 @@ def canonical_repo(repo: str) -> str:
   if first in _DOCKER_HUB_HOSTS:
     return f"docker.io/{rest}" if "/" in rest else f"docker.io/library/{rest}"
   if "." in first or ":" in first or first == "localhost":
-    return f"{first}/{rest}"
+    return repo
   return f"docker.io/{repo}"
 
 
 def canonical_ref_key(ref: str) -> tuple[str, str] | None:
   repo, _, digest = split_image_ref(ref)
-  if not repo or not is_valid_digest(digest):
+  if not repo or digest is None or not is_valid_digest(digest):
     return None
-  assert digest is not None
   return canonical_repo(repo), digest
 
 
 def image_digest(ref: str) -> str:
-  _, _, digest = split_image_ref(ref)
-  assert digest is not None
-  return digest
+  return ref.partition("@")[2]
 
 
 def unit_pull_policy(unit: AppRunUnit) -> str:
-  raw = unit.compose_extra.get("pull_policy")
-  return str(raw).lower() if raw else ""
+  return str(unit.compose_extra.get("pull_policy", "")).lower()
 
 
 def unit_never_pulls(unit: AppRunUnit) -> bool:
@@ -83,12 +78,8 @@ class ImageChange:
     return f"~ {self.unit} ({self.declared}): {old} → {new}"
 
 
-def _short_digest(ref_or_digest: str) -> str:
-  _, _, digest = split_image_ref(ref_or_digest)
-  val = digest or ref_or_digest
-  if val.startswith("sha256:") and len(val) > 19:
-    return val[:19] + "…"
-  return val
+def _short_digest(ref: str) -> str:
+  return image_digest(ref)[:19] + "…"
 
 
 def diff_resolved_images(
@@ -99,8 +90,7 @@ def diff_resolved_images(
     old_ref, new_ref = before.get(unit), after.get(unit)
     if old_ref == new_ref:
       continue
-    active = new_ref if new_ref is not None else old_ref
-    assert active is not None
+    active = new_ref if new_ref is not None else before[unit]
     changes.append(
       ImageChange(
         unit=unit, declared=active.partition("@")[0], before=old_ref, after=new_ref
@@ -128,8 +118,7 @@ def load_resolved_images(resolved: Mapping[str, str], spec: AppSpec) -> dict[str
 
 def validate_resolved_images(
   resolved: Mapping[str, str], spec: AppSpec, *, complete: bool = False
-) -> dict[str, str]:
-  validated: dict[str, str] = {}
+) -> None:
   for unit, ref in resolved.items():
     if canonical_ref_key(ref) is None:
       raise ValueError(
@@ -151,27 +140,19 @@ def validate_resolved_images(
         f"Resolved image for unit {unit!r} ({ref}) does not match "
         f"manifest image {run_unit.image!r}"
       )
-    validated[unit] = ref
   if complete:
     missing = [
       name
       for name, run_unit in sorted(spec.run_units.items())
-      if not unit_never_pulls(run_unit) and name not in validated
+      if not unit_never_pulls(run_unit) and name not in resolved
     ]
     if missing:
       raise ValueError(
         f"Missing resolved image(s) for {spec.app}: {', '.join(missing)}"
       )
-  return validated
 
 
-def read_resolved_from_logtab(source: Path | str) -> dict[str, str]:
-  if isinstance(source, Path):
-    if not source.is_file():
-      return {}
-    text = source.read_text()
-  else:
-    text = source
+def read_resolved_from_logtab(text: str, spec: AppSpec) -> dict[str, str]:
   resolved: dict[str, str] = {}
   for key, entry in LogTab.parse_lines(text.splitlines()).items():
     if not key.startswith(RESOLVED_IMAGES_PREFIX):
@@ -180,7 +161,8 @@ def read_resolved_from_logtab(source: Path | str) -> dict[str, str]:
     if not isinstance(val, str):
       raise ValueError(f"Invalid resolved image for {key!r}: expected a string")
     resolved[key[len(RESOLVED_IMAGES_PREFIX) :]] = val
-  return resolved
+  validate_resolved_images(resolved, spec)
+  return with_explicit_digests(resolved, spec)
 
 
 def explicit_digest_ref(image: str) -> str | None:
@@ -202,32 +184,19 @@ def with_explicit_digests(resolved: Mapping[str, str], spec: AppSpec) -> dict[st
   return complete
 
 
-def _verify_local_image(ref: str) -> None:
-  if image_id(ref) is None:
-    raise ValueError(f"Pulled {ref}, but Docker could not verify it locally")
-
-
 def resolve_and_pull_image(image: str) -> str:
-  resolved = explicit_digest_ref(image)
-  if resolved is None:
-    digest = registry_digest(image)
-    if not is_valid_digest(digest):
-      raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
-    resolved = f"{image}@{digest}"
-  if image_id(resolved) is None:
+  resolved = explicit_digest_ref(image) or f"{image}@{registry_digest(image)}"
+  if not image_exists(resolved):
     logger.info("Pulling %s", resolved)
     pull_image(resolved)
-    _verify_local_image(resolved)
   return resolved
 
 
 def resolve_images_for_load(
   spec: AppSpec,
   existing_raw: Mapping[str, str] = {},
-  *,
-  refresh: bool = False,
 ) -> dict[str, str]:
-  existing = {} if refresh else load_resolved_images(existing_raw, spec)
+  existing = load_resolved_images(existing_raw, spec)
   resolved: dict[str, str] = {}
   pulled: dict[str, str] = {}
 
@@ -235,10 +204,9 @@ def resolve_images_for_load(
     if unit_never_pulls(unit):
       continue
     if (
-      not refresh
-      and unit_pull_policy(unit) != "always"
+      unit_pull_policy(unit) != "always"
       and (kept := existing.get(unit_name)) is not None
-      and image_id(kept) is not None
+      and image_exists(kept)
     ):
       resolved[unit_name] = kept
       continue
@@ -251,7 +219,7 @@ def resolve_images_for_load(
 def ensure_restored_images(spec: AppSpec, resolved: Mapping[str, str]) -> None:
   fetched: set[str] = set()
   for unit_name, ref in sorted(resolved.items()):
-    if image_id(ref) is not None or ref in fetched:
+    if ref in fetched or image_exists(ref):
       continue
     try:
       logger.info("Pulling resolved image %s for %s", ref, unit_name)
@@ -262,5 +230,4 @@ def ensure_restored_images(spec: AppSpec, resolved: Mapping[str, str]) -> None:
         f"{ref}, which could not be fetched from the registry. "
         f"Nothing was changed.\n{e}"
       ) from e
-    _verify_local_image(ref)
     fetched.add(ref)

@@ -4,13 +4,14 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from io import TextIOBase
 from logging import getLogger
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from kelso.lib.spec import KELSO_APP_ID_LABEL, KELSO_RUN_UNIT_LABEL
 
@@ -18,13 +19,15 @@ logger = getLogger("kelso.docker")
 
 DOCKER = "docker"
 
-_output_sink: ContextVar[TextIO | None] = ContextVar("docker_output_sink", default=None)
+_output_sink: ContextVar[TextIOBase | None] = ContextVar(
+  "docker_output_sink", default=None
+)
 
 _ERROR_TAIL = 1500
 
 
 @contextmanager
-def sink_output(sink: TextIO) -> Iterator[None]:
+def sink_output(sink: TextIOBase) -> Generator[None]:
   token = _output_sink.set(sink)
   try:
     yield
@@ -169,15 +172,17 @@ def remove_image(image: DockerImage) -> None:
 
 def pull_image(image: str) -> None:
   docker_run_command(["pull", image], json_output=False)
+  if not image_exists(image):
+    raise ValueError(f"Pulled {image}, but Docker could not verify it locally")
 
 
-def image_id(image: str) -> str | None:
-  cmd = ["image", "inspect", "--format", "{{.Id}}", image]
-  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
-  if result.returncode != 0:
-    return None
-  found = result.stdout.strip()
-  return found or None
+def image_exists(image: str) -> bool:
+  cmd = [DOCKER, "image", "inspect", "--format", "{{.Id}}", image]
+  return subprocess.run(cmd, capture_output=True).returncode == 0
+
+
+def is_valid_digest(raw: str) -> bool:
+  return re.fullmatch(r"sha256:[0-9a-f]{64}", raw) is not None
 
 
 def registry_digest(image: str, timeout: float = 60) -> str:
@@ -191,7 +196,10 @@ def registry_digest(image: str, timeout: float = 60) -> str:
     raise _timed_out(cmd, timeout) from None
   if result.returncode != 0:
     raise DockerError(cmd, result.returncode, result.stderr)
-  return json.loads(result.stdout)
+  digest = json.loads(result.stdout)
+  if not isinstance(digest, str) or not is_valid_digest(digest):
+    raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
+  return digest
 
 
 class DockerError(RuntimeError):
@@ -337,7 +345,3 @@ def server_major() -> int | None:
   server = data[0].get("Server") if data and isinstance(data[0], dict) else None
   found = re.match(r"(\d+)\.", (server or {}).get("Version", ""))
   return int(found[1]) if found else None
-
-
-def image_exists(tag: str) -> bool:
-  return docker_run_command(["image", "inspect", tag], check=False).returncode == 0

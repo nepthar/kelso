@@ -4,9 +4,9 @@ import io
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Mapping
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar, Token
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import TextIO
 
@@ -36,7 +36,7 @@ _previous_level = logging.NOTSET
 
 
 @contextmanager
-def _capture_kelso_logging(owner: Action, stream: io.TextIOBase) -> Iterator[None]:
+def _capture_kelso_logging(owner: Action, stream: io.TextIOBase) -> Generator[None]:
   global _captures, _previous_level
   handler = logging.StreamHandler(stream)
   handler.addFilter(lambda _record: _running.get() is owner)
@@ -91,7 +91,7 @@ class Action:
     *,
     started_by: str,
     app: AppID | None = None,
-    args: dict[str, str] | None = None,
+    args: Mapping[str, str] = {},
     echo: TextIO | None = None,
     echo_logs: bool = True,
     capture_docker: bool = True,
@@ -102,15 +102,8 @@ class Action:
     self.started_by = started_by
     self.verb = verb
     self.app = app
-    self.args = dict(args or {})
+    self.args = dict(args)
     self.echo = echo
-    self.log: str | None = None
-    self.error: str | None = None
-    self._started: datetime | None = None
-    self._file: TextIO | None = None
-    self._sink: _Sink | None = None
-    self._stack: ExitStack | None = None
-    self._token: Token | None = None
 
   def __enter__(self) -> Action:
     running = _running.get()
@@ -118,6 +111,7 @@ class Action:
       raise RuntimeError(
         f"{self.verb} cannot record an activity inside {running.verb}'s"
       )
+    self.error: str | None = None
     self._started = datetime.now(UTC)
     self.log = begin_run(
       self.ctx, self.verb, self.args, app_id=self.app, started=self._started
@@ -125,60 +119,43 @@ class Action:
     self._file = open(  # noqa: SIM115 - closed in __exit__
       self.ctx.config.activity_root / self.log, "a", encoding="utf-8", buffering=1
     )
-    self._sink = _Sink(self._file, self.echo)
     self._stack = ExitStack()
-    logs = (
-      self._sink if self.echo_logs else self._stack.enter_context(_Sink(self._file))
-    )
+    sink = self._stack.enter_context(_Sink(self._file, self.echo))
+    logs = sink if self.echo_logs else self._stack.enter_context(_Sink(self._file))
     self._stack.enter_context(_capture_kelso_logging(self, logs))
     if self.capture_docker:
-      self._stack.enter_context(sink_output(self._sink))
+      self._stack.enter_context(sink_output(sink))
     else:
-      self._stack.callback(output_sink.reset, output_sink.set(self._sink))
-    self._token = _running.set(self)
+      self._stack.callback(output_sink.reset, output_sink.set(sink))
+    self._stack.callback(_running.reset, _running.set(self))
     return self
 
   def __exit__(self, exc_type, exc, tb) -> bool:
-    if self._token is not None:
-      _running.reset(self._token)
-      self._token = None
     detached = isinstance(exc, Detached)
-    if detached or _succeeded(exc):
-      exc = None
-    if self._stack is not None:
+    with self._file:
       self._stack.close()
-    if self._sink is not None:
-      # IOBase flushes on garbage collection, so close it while its file is open.
-      self._sink.close()
-    if exc is not None:
-      self.error = _describe(exc)
-    if self._file is not None:
-      # The file only: an attended caller prints the error itself.
-      if self.error is not None:
-        self._file.write(f"Error: {self.error}\n")
       if detached:
         self._file.write(DETACH_NOTE)
         if self.echo is not None:
           self.echo.write(DETACH_NOTE)
-      self._file.close()
-    self._sink = None
-    self._file = None
-    self._stack = None
-    if self.log is not None and self._started is not None:
-      try:
-        finish_run(
-          self.ctx,
-          self.log,
-          self.verb,
-          app_id=self.app,
-          status=DETACHED if detached else OK if exc is None else ERROR,
-          args=self.args,
-          started=self._started,
-          finished=datetime.now(UTC),
-          started_by=self.started_by,
-        )
-      except Exception:  # noqa: BLE001 - a log failure must not hide the block's own error
-        logger.exception("could not record activity for `%s`", self.verb)
+      elif not _succeeded(exc):
+        self.error = _describe(exc)
+        # The file only: an attended caller prints the error itself.
+        self._file.write(f"Error: {self.error}\n")
+    try:
+      finish_run(
+        self.ctx,
+        self.log,
+        self.verb,
+        app_id=self.app,
+        status=DETACHED if detached else OK if self.error is None else ERROR,
+        args=self.args,
+        started=self._started,
+        finished=datetime.now(UTC),
+        started_by=self.started_by,
+      )
+    except Exception:  # noqa: BLE001 - a log failure must not hide the block's own error
+      logger.exception("could not record activity for `%s`", self.verb)
     return detached
 
 

@@ -2,14 +2,16 @@ import logging
 import os
 import sys
 import tomllib
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Literal
 
 from pydantic import (
   BaseModel,
   ConfigDict,
   Field,
+  ValidateAs,
   ValidationError,
 )
 
@@ -161,7 +163,9 @@ class ConfigFile(BaseModel):
 
   port_base: int = 41000
   subnet_pool: str = DEFAULT_SUBNET_POOL
-  route_address: str = ""
+  route_address: Annotated[RouteAddress, ValidateAs(str, parse_route_address)] = (
+    RouteAddress()
+  )
   link_address: str = ""
   dev_mode: bool = False
   default_gateway_provider: str = NONE_GATEWAY_PROVIDER_TAG
@@ -204,10 +208,10 @@ class Config:
     port_base: int,
     default_gateway_provider: str,
     gateway_providers: dict[str, GatewayProviderEntry],
-    route_address: str = "",
+    route_address: RouteAddress,
     link_address: str = "",
-    extra_repos: dict[str, Repo] | None = None,
-    host_volumes: dict[str, HostVolume] | None = None,
+    extra_repos: Mapping[str, Repo] = {},
+    host_volumes: Mapping[str, HostVolume] = {},
     backup: BackupEntry | None = None,
     subnet_pool: str = DEFAULT_SUBNET_POOL,
     kelsod: KelsodEntry | None = None,
@@ -218,16 +222,16 @@ class Config:
     self.kelso_root = kelso_root
     self.repos = {
       LOCAL_REPO: Repo(LOCAL_REPO, self.repos_root / LOCAL_REPO, "local"),
-      **(extra_repos or {}),
+      **extra_repos,
     }
     self.master_key = master_key
     self.port_base = port_base
     self.subnet_pool = subnet_pool
-    self.route_address = parse_route_address(route_address)
+    self.route_address = route_address
     self._link_address = link_address
     self.default_gateway_provider = default_gateway_provider
     self.gateway_providers = gateway_providers
-    self.host_volumes = host_volumes or {}
+    self.host_volumes = dict(host_volumes)
     self.backup = backup or BackupEntry()
     self.kelsod = kelsod or KelsodEntry()
     self.dev_mode = dev_mode
@@ -258,7 +262,7 @@ class Config:
   def kelso_lockfile_path(self) -> Path:
     return self.lock_root / "kelso.lock"
 
-  def app_lockfile_path(self, app_id: AppID | str) -> Path:
+  def app_lockfile_path(self, app_id: str) -> Path:
     return self.lock_root / f"{app_id}.lock"
 
   @property
@@ -339,23 +343,19 @@ class Config:
   def app_config_root(self) -> Path:
     return self.conf_root / "apps"
 
-  def app_config_path(self, app_id: AppID | str) -> Path:
+  def app_config_path(self, app_id: str) -> Path:
     return self.app_config_root / f"{app_id}.logtab"
 
-  def app_config_ids(self) -> set[str]:
+  def app_config_ids(self) -> set[AppID]:
     root = self.app_config_root
-    if not root.is_dir():
-      return set()
-    found: set[str] = set()
-    for path in root.iterdir():
+    found: set[AppID] = set()
+    for path in root.iterdir() if root.is_dir() else ():
       if path.suffix != ".logtab" or not path.is_file():
         continue
-      app_id = path.name.removesuffix(".logtab")
       try:
-        AppID(app_id)
+        found.add(AppID(path.stem))
       except ValueError:
         continue
-      found.add(app_id)
     return found
 
   def provider_domain(self, tag: str) -> str:
@@ -387,11 +387,10 @@ def load_config_file(config_file: Path) -> Config:
     raise ValueError(f"config {config_path}: not valid TOML\n  {e}") from e
 
   # Validated after the hard schema so a typo here cannot break every command.
-  repo_raw = data.get("repo", {})
-  parse_data = {k: v for k, v in data.items() if k != "repo"}
+  repo_raw = data.pop("repo", {})
 
   try:
-    parsed = ConfigFile.model_validate(parse_data)
+    parsed = ConfigFile.model_validate(data)
   except ValidationError as e:
     raise ValueError(_fmt_validation_error(e, config_path)) from e
 
@@ -495,11 +494,6 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
     except ValueError as e:
       errors.append(f"gateway_provider tag {tag!r} is not a valid name: {e}")
 
-  try:
-    parse_route_address(parsed.route_address)
-  except RouteAddressError as e:
-    errors.append(str(e))
-
   if not parsed.route_address:
     proxying = sorted(
       tag for tag, entry in parsed.gateway_provider.items() if entry.kind != "noop"
@@ -517,23 +511,23 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
       errors.append(f"host_volume tag {tag!r} is not a valid name: {e}")
 
   default = parsed.default_gateway_provider
-  if not (isinstance(default, str) and default):
+  if not default:
     errors.append(
       "default_gateway_provider must be a non-empty string tag "
       f"(or omit it for {NONE_GATEWAY_PROVIDER_TAG!r})"
     )
-  else:
-    known = {NONE_GATEWAY_PROVIDER_TAG, *parsed.gateway_provider}
-    if default not in known:
-      errors.append(
-        f"default_gateway_provider {default!r} is not a configured gateway_provider; "
-        f"add [gateway_provider.{default}] or set default_gateway_provider to a known tag"
-      )
+  elif default != NONE_GATEWAY_PROVIDER_TAG and default not in parsed.gateway_provider:
+    errors.append(
+      f"default_gateway_provider {default!r} is not a configured gateway_provider; "
+      f"add [gateway_provider.{default}] or set default_gateway_provider to a known tag"
+    )
 
   return errors
 
 
-def _resolve_repos(entries: Any, repos_root: Path, ep) -> dict[str, Repo]:
+def _resolve_repos(
+  entries: object, repos_root: Path, ep: Callable[[str], Path]
+) -> dict[str, Repo]:
   def refuse(problem: str) -> dict[str, Repo]:
     logger.error("%s. Ignoring every [repo] until config.toml is fixed", problem)
     return {}
@@ -554,12 +548,6 @@ def _resolve_repos(entries: Any, repos_root: Path, ep) -> dict[str, Repo]:
         f'[repo.dev] with path = "~/code/bundles"'
       )
 
-    if (parsed.path is None) == (parsed.url is None):
-      return refuse(
-        f"repo {name!r} needs exactly one of path (a directory on this "
-        f"machine) or url (a GitHub folder to mirror)"
-      )
-
     try:
       validate_identifier(name)
     except ValueError as e:
@@ -571,7 +559,7 @@ def _resolve_repos(entries: Any, repos_root: Path, ep) -> dict[str, Repo]:
         f"{local_path}; give it another name"
       )
 
-    if parsed.url is not None:
+    if parsed.url is not None and parsed.path is None:
       try:
         remote = parse_github_url(parsed.url)
       except ValueError as e:
@@ -583,7 +571,11 @@ def _resolve_repos(entries: Any, repos_root: Path, ep) -> dict[str, Repo]:
       names_by_path[repos_root / name] = name
       continue
 
-    assert parsed.path is not None
+    if parsed.path is None or parsed.url is not None:
+      return refuse(
+        f"repo {name!r} needs exactly one of path (a directory on this "
+        f"machine) or url (a GitHub folder to mirror)"
+      )
     path = ep(parsed.path)
     if path in names_by_path:
       return refuse(

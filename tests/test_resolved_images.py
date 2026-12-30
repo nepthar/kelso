@@ -5,17 +5,18 @@ import yaml
 
 from kelso.lib import backup as backup_lib
 from kelso.lib import image_check
+from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.resolved_images import (
   canonical_repo,
-  read_resolved_from_logtab,
   split_image_ref,
   validate_resolved_images,
 )
 from kelso.operations import load as load_ops
 from kelso.operations.load import load
 from kelso.operations.recover import purge, recover
+from kelso.operations.run import reload_app
 
 DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
@@ -146,7 +147,6 @@ def test_image_ref_parsing_and_canonicalization(ref, repo, tag, digest, canonica
 def test_invalid_resolved_images_are_rejected(entry):
   from pathlib import Path
 
-  from kelso.lib.apps import AppID
   from kelso.lib.spec import AppSpec
 
   spec = AppSpec.from_bytes(_demo_manifest().encode(), AppID("bad-ref"), Path("m.toml"))
@@ -374,7 +374,7 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   assert kelso_env.run("stop", "upd").returncode == 0
   bad_resolved = {"main": f"other:latest@{DIGEST_B}"}
   with pytest.raises(ValueError, match="does not match manifest image"):
-    load("upd", bundle, _ctx(kelso_env), resolved_images=bad_resolved)
+    load(AppID("upd"), bundle, _ctx(kelso_env), resolved_images=bad_resolved)
   assert _ctx(kelso_env).app_store("upd").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
   }
@@ -455,7 +455,7 @@ def test_whole_host_recovery_restores_and_pulls_resolved_digests(kelso_env):
   assert "rec" in result.restored
   assert not result.failed
   assert _compose(kelso_env, "rec")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
-  resolved = read_resolved_from_logtab(kelso_env.app_logtab("rec"))
+  resolved = _ctx(kelso_env).app_store("rec").list_resolved_images()
   assert resolved == {"main": f"{IMG}@{DIGEST_A}"}
 
 
@@ -514,8 +514,9 @@ def test_restore_verifies_explicit_manifest_digests_without_saved_metadata(kelso
   assert db.read_text() == "current"
 
 
-def test_reload_pull_failure_keeps_running_app_and_load_holds_only_app_lock(
-  kelso_env, monkeypatch
+@pytest.mark.parametrize("manifest", ["[bad", _demo_manifest(image=f"{REPO}:v2")])
+def test_reload_failure_keeps_running_app_and_load_holds_only_app_lock(
+  kelso_env, monkeypatch, manifest
 ):
   import kelso.lib.resolved_images as ri
 
@@ -534,17 +535,18 @@ def test_reload_pull_failure_keeps_running_app_and_load_holds_only_app_lock(
     return real_resolve(*args, **kwargs)
 
   monkeypatch.setattr(load_ops, "resolve_images_for_load", spy_resolve)
-  load("lock-app", bundle, ctx)
+  load(AppID("lock-app"), bundle, ctx)
   assert lock_states == [(True, False)]
 
   assert kelso_env.run("start", "lock-app").returncode == 0
   assert len(_containers(kelso_env)) == 1
 
-  # Change manifest image while registry is offline: reload fails BEFORE stopping the app.
-  (bundle / "manifest.toml").write_text(_demo_manifest(image=f"{REPO}:v2"))
+  (bundle / "manifest.toml").write_text(manifest)
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
-  failed = kelso_env.run("reload", "lock-app")
-  assert failed.returncode == 1
+  with pytest.raises(
+    (ValueError, RuntimeError), match="not valid TOML|registry unreachable"
+  ):
+    reload_app(AppID("lock-app"), bundle, ctx)
   assert len(_containers(kelso_env)) == 1
   assert _ctx(kelso_env).app_store("lock-app").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
@@ -567,7 +569,7 @@ image = "{IMG}"
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   with pytest.raises(ValueError, match="Missing resolved image"):
     load(
-      "partial",
+      AppID("partial"),
       bundle,
       _ctx(kelso_env),
       resolved_images={"main": f"{IMG}@{DIGEST_A}"},
@@ -641,6 +643,18 @@ def test_cleanup_preserves_untagged_restic_and_reclaims_unused_tags_beside_diges
   assert "7" * 12 not in shown
   assert "5" * 12 not in shown
   assert "alpine:3.18" in shown
+
+
+@pytest.mark.parametrize("digest", [None, 42, "sha256:short"])
+def test_registry_rejects_invalid_digest_json(monkeypatch, digest):
+  import subprocess
+
+  import kelso.lib.docker as docker
+
+  result = subprocess.CompletedProcess([], 0, json.dumps(digest))
+  monkeypatch.setattr(docker.subprocess, "run", lambda *a, **kw: result)
+  with pytest.raises(ValueError, match="invalid digest"):
+    docker.registry_digest(IMG)
 
 
 def test_registry_digest_timeout_raises_docker_timeout(monkeypatch):

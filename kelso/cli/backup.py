@@ -83,10 +83,9 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       where += f" (through {config.backups_root})"
   if health.paused:
     schedule = "paused by dev_mode"
-  elif health.schedule is None:
+  elif health.next_at is None:
     schedule = "none"
   else:
-    assert health.next_at is not None
     schedule = f"{health.schedule}, next {backups_lib.stamp(health.next_at)}"
     if health.overdue:
       schedule += " (overdue)"

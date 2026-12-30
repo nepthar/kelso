@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 class CatalogEntry:
   app_id: AppID
   path: Path
-  repo: str | None
+  repo: str = ""
 
 
 def match_app_id(name: str, ids: Iterable[AppID]) -> list[AppID]:
@@ -29,10 +29,12 @@ class Inventory:
   origins: dict[AppID, Path | None]
   catalog: tuple[CatalogEntry, ...]
 
+  @property
+  def known(self) -> set[AppID]:
+    return set(self.loaded) | self.origins.keys() | {e.app_id for e in self.catalog}
+
   def app_id(self, name: str, *, prefer_loaded: bool = False, repo: str = "") -> AppID:
-    known = self.loaded | set(self.origins) | {e.app_id for e in self.catalog}
-    if repo:
-      known = {e.app_id for e in self.catalog if e.repo == repo}
+    known = {e.app_id for e in self.catalog if e.repo == repo} if repo else self.known
     found: list[AppID] = []
     for ids in (self.loaded, known) if prefer_loaded else (known,):
       found = match_app_id(name, ids)
@@ -55,7 +57,7 @@ class Inventory:
   def _where(self, app_id: AppID) -> str:
     if app_id in self.loaded:
       return "loaded"
-    repos = [e.repo for e in self.catalog if e.app_id == app_id and e.repo]
+    repos = [e.repo for e in self.catalog if e.app_id == app_id]
     return f"repo {', '.join(repos)}" if repos else "not loaded"
 
   def bundle(self, app_id: AppID, repo: str = "") -> CatalogEntry | None:
@@ -72,7 +74,7 @@ class Inventory:
       if origin is not None and origin.exists():
         return next(
           (e for e in entries if same_path(e.path, origin)),
-          CatalogEntry(app_id, origin, None),
+          CatalogEntry(app_id, origin),
         )
     if len(entries) > 1:
       lines = "\n".join(f"  {e.repo}: {e.path}" for e in entries)
@@ -93,7 +95,7 @@ def no_bundle_message(app_id: AppID) -> str:
   return f"No bundle found for {app_id}; run `kelso load <path>` on its bundle"
 
 
-def _ids(names) -> list[AppID]:
+def _ids(names: Iterable[str]) -> list[AppID]:
   ids = []
   for name in names:
     try:
@@ -108,15 +110,12 @@ def build_inventory(ctx: "KelsoCtx") -> Inventory:
   names = [p.name for p in run_root.iterdir()] if run_root.is_dir() else []
   loaded = frozenset(i for i in _ids(names) if ctx.loaded_paths(i).exists())
 
-  origins = {i: ctx.loaded_origin(i) for i in _ids(ctx.config.app_config_ids())}
+  origins = {i: ctx.loaded_origin(i) for i in ctx.config.app_config_ids()}
 
   catalog = []
   for name, repo in ctx.config.repos.items():
-    entries = []
-    for raw_id, rel_path in scan_bundles(repo.path):
-      try:
-        entries.append(CatalogEntry(AppID(raw_id), repo.path / rel_path, name))
-      except ValueError:
-        continue
+    entries = (
+      CatalogEntry(app, repo.path / rel, name) for app, rel in scan_bundles(repo.path)
+    )
     catalog += sorted(entries, key=lambda e: e.app_id)
   return Inventory(loaded, origins, tuple(catalog))

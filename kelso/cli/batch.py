@@ -15,8 +15,9 @@ def resolve_apps(
   refuse: Callable[[AppID, KelsoCtx], object] | None = None,
 ) -> list[AppID]:
   apps = sorted({ctx.resolve_app_id(raw, prefer_loaded=True) for raw in raws})
-  for app in apps if refuse else ():
-    refuse(app, ctx)
+  if refuse is not None:
+    for app in apps:
+      refuse(app, ctx)
   return apps
 
 
@@ -27,7 +28,7 @@ def each(
   *,
   reverse: bool = False,
   wait: float | None = None,
-  specs: Mapping[AppID, AppSpec] | None = None,
+  specs: Mapping[AppID, AppSpec] = {},
 ) -> list[str]:
   apps = list(apps)
   # One app alone raises; several go on past a failure and return the problems.

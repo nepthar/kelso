@@ -147,12 +147,7 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
     spec = ctx.loaded_spec(raw_id.name)
     if spec is None:
       continue
-    store = ctx.existing_app_store(spec.app)
-    resolved = (
-      load_resolved_images(store.list_resolved_images(), spec)
-      if store is not None
-      else {}
-    )
+    resolved = load_resolved_images(ctx.stored_images(spec.app), spec)
     for unit_name, unit in spec.run_units.items():
       if ref := resolved.get(unit_name):
         if key := canonical_ref_key(ref):

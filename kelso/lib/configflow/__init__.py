@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from kelso.lib.app_config import ConfigSource
 
@@ -74,16 +75,18 @@ class ConfigRequest:
       if (fields := tuple(f for f in self.fields if f.section == section))
     ]
 
+  @cached_property
+  def by_name(self) -> dict[str, ConfigField]:
+    return {entry.name: entry for entry in self.fields}
+
   def field(self, name: str) -> ConfigField | None:
-    for entry in self.fields:
-      if entry.name == name:
-        return entry
-    return None
+    return self.by_name.get(name)
+
+  def missing_fields(self) -> list[ConfigField]:
+    return [f for f in self.fields if f.required and not f.is_set and f.default is None]
 
   def missing(self) -> list[str]:
-    return [
-      f.name for f in self.fields if f.required and not f.is_set and f.default is None
-    ]
+    return [f.name for f in self.missing_fields()]
 
   def validate(self, values: dict[str, str]) -> list[str]:
     errors = []
@@ -116,18 +119,15 @@ class ConfigResponse:
 
 
 def request_from_view(view: dict) -> ConfigRequest:
-  fields = tuple(
-    ConfigField(
-      **{
-        **entry,
-        "choices": None if entry["choices"] is None else tuple(entry["choices"]),
-        "labels": tuple(entry["labels"]),
-        "choice_urls": tuple(entry["choice_urls"]),
-      }
-    )
-    for entry in view["fields"]
-  )
-  return ConfigRequest(view["title"], fields, view["note"], view["config_title"])
+  fields = []
+  for entry in view["fields"]:
+    data = dict(entry)
+    if data["choices"] is not None:
+      data["choices"] = tuple(data["choices"])
+    data["labels"] = tuple(data["labels"])
+    data["choice_urls"] = tuple(data["choice_urls"])
+    fields.append(ConfigField(**data))
+  return ConfigRequest(view["title"], tuple(fields), view["note"], view["config_title"])
 
 
-EMPTY_CONFIG_RESPONSE = ConfigResponse(values=dict())
+EMPTY_CONFIG_RESPONSE = ConfigResponse()

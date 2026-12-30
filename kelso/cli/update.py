@@ -9,7 +9,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import listed
 from kelso.lib.spec import AppSpec
-from kelso.operations.update import update, update_spec
+from kelso.operations.update import update, update_bundle
 from kelso.operations.updown import DEFAULT_WAIT
 
 logger = logging.getLogger("kelso.cli")
@@ -66,7 +66,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   problems: list[str] = []
   for app in apps:
     try:
-      specs[app] = update_spec(app, ctx)
+      _, specs[app] = update_bundle(app, ctx)
     except ValueError as error:
       if not args.all:
         raise

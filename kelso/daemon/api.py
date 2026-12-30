@@ -38,7 +38,7 @@ from kelso.operations.config import (
 from kelso.operations.maintenance import set_builtin_enabled, set_cron_enabled
 from kelso.operations.restore import restore_preview
 from kelso.operations.routes import remove_published_route
-from kelso.operations.update import update_spec
+from kelso.operations.update import update_bundle
 from kelso.operations.volumes import (
   add_host_volume,
   remove_host_volume,
@@ -209,7 +209,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
         assert entry is not None  # A named repo must carry the app.
         incoming = load_bundle(entry.path).app_spec()
       else:
-        incoming = update_spec(app, ctx)
+        _, incoming = update_bundle(app, ctx)
       return views.manifest_diff_view(loaded, incoming)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e

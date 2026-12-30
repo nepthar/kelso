@@ -27,12 +27,9 @@ def create_sign_in_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
       if "host" not in request:
         return answer(request, ctx_factory())
       address = HostAddress(request.pop("host"), request.pop("user", None))
+      return ask_host(address, request)
     except ValueError as e:
       raise HTTPException(400, str(e)) from None
-    except RuntimeError as e:
-      raise HTTPException(502, str(e)) from None
-    try:
-      return ask_host(address, request)
     except RuntimeError as e:
       raise HTTPException(502, str(e)) from None
 

@@ -144,7 +144,7 @@ def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -
 
 def config_status(spec: AppSpec, store: AppStore | None) -> str:
   missing = any(
-    resolved.problem or (resolved.value is None and not resolved.config.generated)
+    resolved.problem or (resolved.value is None and not resolved.config.generator)
     for resolved in resolve_config(spec, store).values()
   )
   return "missing" if missing else "ready"

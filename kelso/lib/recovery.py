@@ -79,8 +79,8 @@ def master_key_at(path: Path, at: str) -> str:
   return read_keyfile(path, at=at).master_key
 
 
-def write_seed(path: Path, entropy: bytes, *, title: str = "Kelso Master Key") -> None:
-  LogTab(path, title=title).write(SEED_KEY, entropy.hex())
+def write_seed(path: Path, entropy: bytes) -> None:
+  LogTab(path, title="Kelso Master Key").write(SEED_KEY, entropy.hex())
   path.chmod(0o600)
 
 

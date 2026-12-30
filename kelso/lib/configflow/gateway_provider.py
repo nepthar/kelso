@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
@@ -43,13 +44,12 @@ def resolve_gateway_provider(
   if not resolved:
     raise ValueError(f"Gateway provider {tag!r} is new, so it needs a kind")
 
-  provider = PROVIDERS.get(resolved)
-  if provider is None or resolved not in configurable_kinds():
+  if resolved not in configurable_kinds():
     known = ", ".join(configurable_kinds())
     raise ValueError(
       f"Unknown gateway provider kind {resolved!r}; expected one of {known}"
     )
-  return provider
+  return PROVIDERS[resolved]
 
 
 def gateway_provider_config_request(
@@ -70,18 +70,7 @@ def gateway_provider_config_request(
     secret_set = bool(
       declared.secret and ctx.kelso_db.get_secret(secret_ref(tag, declared.name))
     )
-    fields.append(
-      ConfigField(
-        name=declared.name,
-        value=value,
-        default=declared.default,
-        secret=declared.secret,
-        secret_set=secret_set,
-        desc=declared.desc,
-        section=declared.section,
-        required=declared.required,
-      )
-    )
+    fields.append(replace(declared, value=value, secret_set=secret_set))
 
   return ConfigRequest(
     title=f"gateway provider {tag} ({provider.KIND})",

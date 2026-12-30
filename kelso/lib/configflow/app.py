@@ -40,13 +40,13 @@ def config_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
         default=config.default if config.has_default() else None,
         secret=config.secret,
         secret_set=config.secret and resolved.stored,
-        desc=config.desc or "",
+        desc=config.desc,
         section=config.section,
         required=not (config.secret and config.default is not None),
         choices=option.choices if option else None,
         labels=option.labels if option else (),
-        source=str(resolved.source),
-        can_unset=bool(resolved.stored or resolved.problem)
+        source=resolved.source,
+        can_unset=(resolved.stored or resolved.problem is not None)
         and unset_refusal(spec, name) is None,
       )
     )
@@ -164,7 +164,7 @@ def changed_values(
   return [
     (name, value)
     for name, value in response.values.items()
-    if _changes(request.field(name), value, pin)
+    if _changes(request.by_name[name], value, pin)
   ]
 
 
