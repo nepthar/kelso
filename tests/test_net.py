@@ -2,6 +2,7 @@ import json
 
 from kelso.lib import kproxy
 from kelso.lib.net import domain_rows
+from kelso.lib.run_layout import AssignedPort
 from tests.conftest import spec_of
 from tests.test_restricted import RESTRICTED, _write
 
@@ -28,7 +29,7 @@ def test_rules_json_is_the_rules_file_in_long_form():
   text = kproxy.rules_text(
     ["tmdb.org"],
     {"nas": "10.0.0.5:5000"},
-    [("main", 41000, "main", 8080, "tcp")],
+    [AssignedPort("main", "main", 41000, 8080, "tcp")],
     default="ask",
     denied=["ads.example.com"],
   )

@@ -35,7 +35,6 @@ from kelso.lib.manifest import ConfigError, Manifest, Scheme, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.route_address import RouteAddress
 from kelso.lib.run_layout import (
-  AppRunData,
   AssignedRoute,
   _route_urls,
   provider_route_urls,
@@ -44,7 +43,6 @@ from kelso.lib.spec import AppSpec
 from kelso.operations.routes import (
   assigned_routes,
   preflight_app_routes,
-  register_app_routes,
 )
 from tests.conftest import TEST_SEED
 
@@ -169,20 +167,18 @@ def test_routes_across_multiple_run_units():
   assert spec.routes["metrics"].run_unit_name == "worker"
 
 
-def test_assigned_routes_skips_none_and_unassigned():
+def test_assigned_routes_skip_unassigned_and_keep_primary_first():
   spec = _spec(ROUTES)
-  run_data = _run_data(spec, providers={"main": ("web",), "api": ()})
-  store = SimpleNamespace(list_route_assignments=lambda: {"api": ["web"]})
-  ctx = SimpleNamespace(app_store=lambda _app: store)
-  names = {name for name, _, _ in assigned_routes(run_data, ctx)}
-  assert names == {"main"}
-
-
-def test_assigned_routes_yields_each_provider_primary_first():
-  spec = _spec(ROUTES)
-  run_data = _run_data(spec, providers={"main": ("pangolin", "npm"), "api": ()})
-  pairs = [(name, tag) for name, _, tag in assigned_routes(run_data, SimpleNamespace())]
-  assert pairs == [("main", "pangolin"), ("main", "npm")]
+  routes = {
+    "main": _assigned(spec, "main", providers=("pangolin", "npm")),
+    "api": _assigned(spec, "api"),
+  }
+  config = SimpleNamespace(provider_domain=lambda tag: f"{tag}.example")
+  assigned = assigned_routes(spec, routes, config)
+  assert [(route.name, tag) for tag, route in assigned] == [
+    ("main", "pangolin"),
+    ("main", "npm"),
+  ]
 
 
 def test_a_route_published_nowhere_gives_its_address_on_the_host():
@@ -1044,40 +1040,6 @@ def _assigned(
   )
 
 
-def _run_data(
-  spec,
-  host_ports: dict[str, int] | None = None,
-  providers: dict[str, tuple[str, ...]] | None = None,
-) -> AppRunData:
-  ports = host_ports or {}
-  if providers is None:
-    providers = {
-      name: ("web",) for name, route in spec.routes.items() if not route.admin
-    }
-  assigned = {
-    name: _assigned(spec, name, ports.get(name, 41000 + i), providers.get(name, ()))
-    for i, name in enumerate(spec.routes)
-  }
-  config = SimpleNamespace(
-    provider_domain=lambda tag: (
-      "home.example" if tag and tag != "none" else PLACEHOLDER_DOMAIN
-    ),
-    link_address="localhost",
-  )
-  return AppRunData(
-    app=spec.app,
-    run_path=Path("/tmp/unused"),
-    app_domain=f"{spec.config['subdomain'].default}.home.example",
-    volume_links={},
-    config_values={},
-    routes=assigned,
-    route_urls=_route_urls(assigned, config),
-    host_mounts=(),
-    issues=(),
-    network_mode=spec.network_mode,
-  )
-
-
 def _web_spec(app_id: str, subdomain: str):
   return _spec(
     f"""
@@ -1098,32 +1060,10 @@ main = {{ port = "8080" }}
 
 
 def _preflight_with(provider, spec):
-  store = SimpleNamespace(
-    list_route_assignments=lambda: {"main": ["web"]},
-  )
-  ctx = SimpleNamespace(
-    config=SimpleNamespace(
-      provider_domain=lambda tag: "home.example",
-      gateway_providers={"web": {"kind": "noop", "domain": "home.example"}},
-    ),
-    kelso_db=lambda: None,
-    app_store=lambda _app: store,
-  )
+  config = SimpleNamespace(provider_domain=lambda tag: "home.example")
+  routes = {"main": _assigned(spec, "main", providers=("web",))}
   with patch("kelso.operations.routes.get_gateway_provider", return_value=provider):
-    preflight_app_routes(_run_data(spec), ctx)
-
-
-def test_register_with_no_route_metadata():
-  run_data = _run_data(_web_spec("net.klso.photos", "photos"))
-  ctx = Mock()
-  with (
-    patch("kelso.operations.routes.get_gateway_provider") as provider,
-    patch("kelso.operations.routes.route_ip", return_value="127.0.0.1"),
-  ):
-    register_app_routes(run_data, ctx)
-  spec = provider.return_value.register_route.call_args.args[0]
-  assert spec.desc == "" and spec.sign_in is None
-  assert spec.admin is None
+    preflight_app_routes(assigned_routes(spec, routes, config), SimpleNamespace())
 
 
 def test_preflight_allows_free_and_own_routes():

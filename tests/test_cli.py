@@ -1172,20 +1172,32 @@ def test_ps_reports_config_readiness_and_volume_count(kelso_env):
   assert row[1:4] == ["down", "ready", "3"]
 
 
-def test_unallocated_routes_are_not_reported_as_missing_config(kelso_env):
+@pytest.mark.parametrize("damage", ["missing", "wrong_port"])
+def test_start_repairs_route_allocations_without_reporting_missing_config(
+  kelso_env, damage
+):
   app_id = "ports-demo"
   assert kelso_env.run("start", app_id).returncode == 0
   assert kelso_env.run("stop", app_id).returncode == 0
 
-  # Route rows gone while the run dir survives -- the pre-start allocation state.
-  KelsoCtx(load_config_file(kelso_env.config)).kelso_db.clear_routes(app_id)
+  db = KelsoCtx(load_config_file(kelso_env.config)).kelso_db
+  if damage == "missing":
+    db.clear_routes(app_id)
+  else:
+    web = db.list_routes(app_id)["web"]
+    db.set_route(app_id, "web", {**web, "container_port": 1234})
   assert (kelso_env.run_root / app_id / "compose.yml").is_file()
 
   listed = kelso_env.run("ps")
   assert listed.returncode == 0, listed.stderr
   assert _ps_row(listed.stdout, app_id)[2] == "ready"
+  assert (
+    "web: main:8080 <- (no host port allocated)"
+    in kelso_env.run("status", app_id).stdout
+  )
 
   assert kelso_env.run("start", app_id).returncode == 0
+  assert kelso_env.read_db()["routes"][app_id]["web"]["container_port"] == 8080
 
 
 def test_an_unmet_bind_is_reported_as_missing_config(kelso_env, host_path):
@@ -1439,7 +1451,8 @@ def _record_lifecycle_docker(monkeypatch) -> list[list[str]]:
 def test_duplicate_fqdn_is_rejected_before_compose_up(
   kelso_env, monkeypatch, stub_provider
 ):
-  provider = stub_provider({"photos": "other-routes", "api-photos": "other-routes"})
+  provider = stub_provider({"api-photos": "other-routes"})
+  provider.route_owners = Mock(wraps=provider.route_owners)
   docker_calls = _record_lifecycle_docker(monkeypatch)
   ctx = KelsoCtx(load_config_file(kelso_env.config))
 
@@ -1447,8 +1460,9 @@ def test_duplicate_fqdn_is_rejected_before_compose_up(
   load.load(app, ctx.inventory.bundle(app).path, ctx)
 
   start_ctx = KelsoCtx(load_config_file(kelso_env.config))
-  with pytest.raises(ValueError, match="already owned"):
+  with pytest.raises(ValueError, match="api-photos.*already owned"):
     run.start(app, start_ctx, start_ctx.inventory.bundle(app).path)
+  provider.route_owners.assert_called_once_with()
   assert provider.registered == []
   assert ["compose", "up", "-d"] not in docker_calls
 

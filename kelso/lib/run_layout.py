@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Literal, assert_never
+from typing import Any, ClassVar, Literal, assert_never
 
 import yaml
 
@@ -35,7 +35,6 @@ from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
   PRIMARY_ROUTE_NAME,
   AppCommand,
-  AppRoute,
   AppRunUnit,
   AppSpec,
 )
@@ -72,10 +71,6 @@ def command_argv(
   unit: AppRunUnit, command: AppCommand, args: Sequence[str]
 ) -> list[str]:
   return [*unit.shell, f'{command.cmd} "$@"', command.name, *args]
-
-
-def _env_kvpair(key: str, val: str) -> str:
-  return f"{key}:{val}"
 
 
 def _port_string(
@@ -116,13 +111,7 @@ def address_on_host(address: str) -> bool:
 class ConfigIssue:
   problem: str
   fix: str | None
-
   load_blocking: bool = False
-
-  self_healing: bool = False
-
-  def line(self) -> str:
-    return self.problem
 
 
 @dataclass(frozen=True)
@@ -142,6 +131,7 @@ class VolumeLink:
 
 @dataclass(frozen=True)
 class AssignedRoute:
+  proto: ClassVar[Literal["tcp"]] = "tcp"
   name: str
   subdomain: str
   run_unit_name: str
@@ -197,7 +187,7 @@ class AppRunData:
   routes: Mapping[str, AssignedRoute]
   route_urls: Mapping[str, str]
   host_mounts: tuple[dict[str, Any], ...]
-  issues: tuple[ConfigIssue, ...]
+  start_blockers: tuple[ConfigIssue, ...]
   network_mode: str
   ports: Mapping[str, AssignedPort] = field(default_factory=dict)
   connections: Mapping[str, ResolvedConnection] = field(default_factory=dict)
@@ -205,18 +195,10 @@ class AppRunData:
   route_binds: tuple[str, ...] = ()
   dev_source: Path | None = None
   binds: Mapping[str, str] = field(default_factory=dict)
-  route_specs: Mapping[str, AppRoute] = field(default_factory=dict)
+  needs_allocation: bool = False
   kelso_id: str = ""
   loaded_by: Mapping[str, str] = field(default_factory=dict)
   resolved_images: Mapping[str, str] = field(default_factory=dict)
-
-  @property
-  def load_blockers(self) -> tuple[ConfigIssue, ...]:
-    return tuple(issue for issue in self.issues if issue.load_blocking)
-
-  @property
-  def start_blockers(self) -> tuple[ConfigIssue, ...]:
-    return tuple(issue for issue in self.issues if not issue.self_healing)
 
   def config_env(self) -> dict[str, str]:
     env = {c.config.env_name(): c.value or "" for c in self.config_values.values()}
@@ -420,45 +402,6 @@ def _load_volume_links(
   )
 
 
-def _compare_route(
-  app: AppID,
-  issues: list[ConfigIssue],
-  spec_route: AppRoute,
-  conf_route: AssignedRoute,
-) -> None:
-  reload_fix = f"Reload it with `kelso load {app}`"
-
-  def mismatch(field: str, from_spec: str | int, from_config: str | int) -> None:
-    issues.append(
-      ConfigIssue(
-        f"route {spec_route.route_name}: {field} mismatch: manifest={from_spec} config={from_config}",
-        reload_fix,
-        self_healing=True,
-      )
-    )
-
-  if spec_route.route_name != conf_route.name:
-    mismatch("name", spec_route.route_name, conf_route.name)
-  if spec_route.run_unit_name != conf_route.run_unit_name:
-    mismatch("run unit", spec_route.run_unit_name, conf_route.run_unit_name)
-
-  if spec_route.needs_allocation:
-    if conf_route.host_port == -1:
-      issues.append(
-        ConfigIssue(
-          f"route {spec_route.route_name}: host port not allocated",
-          reload_fix,
-          self_healing=True,
-        )
-      )
-  elif spec_route.host_port != conf_route.host_port:
-    mismatch("host port", spec_route.host_port, conf_route.host_port)
-  if spec_route.container_port != conf_route.container_port:
-    mismatch("container port", spec_route.container_port, conf_route.container_port)
-  if spec_route.scheme != conf_route.scheme:
-    mismatch("scheme", spec_route.scheme, conf_route.scheme)
-
-
 def route_host_port(
   spec: AppSpec, name: str, assigned: AssignedRoute | None
 ) -> int | None:
@@ -476,65 +419,43 @@ def loaded_routes(app: AppID, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
   }
 
 
-def _load_routes(
-  spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
-) -> dict[str, AssignedRoute]:
+def _allocations(
+  spec: AppSpec, ctx: KelsoCtx
+) -> tuple[dict[str, AssignedRoute], dict[str, AssignedPort], bool]:
   routes = loaded_routes(spec.app, ctx)
-  reload_fix = f"Reload it with `kelso load {spec.app}`"
-  for name in sorted(spec.routes.keys() - routes.keys()):
-    issues.append(
-      ConfigIssue(
-        f"route {name}: declared but not allocated", reload_fix, self_healing=True
-      )
-    )
-  for name in sorted(routes.keys() - spec.routes.keys()):
-    issues.append(
-      ConfigIssue(
-        f"route {name}: allocated but not in the manifest",
-        reload_fix,
-        self_healing=True,
-      )
-    )
-    del routes[name]
-  for name, route in routes.items():
-    _compare_route(spec.app, issues, spec.routes[name], route)
-  return routes
-
-
-def _load_ports(
-  spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
-) -> dict[str, AssignedPort]:
-  found = {
+  ports = {
     name: AssignedPort(**entry)
-    for name, entry in ctx.kelso_db.list_ports(str(spec.app)).items()
+    for name, entry in ctx.kelso_db.list_ports(spec.app).items()
   }
-  loaded = {}
-  for name in sorted(set(spec.ports) | set(found)):
-    declared, assigned = spec.ports.get(name), found.get(name)
+  stale = routes.keys() != spec.routes.keys() or ports.keys() != spec.ports.keys()
+  for name, route in list(routes.items()):
+    declared = spec.routes.get(name)
     if (
       declared is None
-      or assigned is None
-      or (
-        (declared.run_unit_name, declared.container_port, declared.proto, declared.type)
-        != (
-          assigned.run_unit_name,
-          assigned.container_port,
-          assigned.proto,
-          assigned.type,
-        )
-        or (not declared.needs_allocation and declared.host_port != assigned.host_port)
-      )
+      or route.name != name
+      or route.run_unit_name != declared.run_unit_name
+      or route.container_port != declared.container_port
+      or route.scheme != declared.scheme
+      or route.host_port <= 0
+      or (not declared.needs_allocation and route.host_port != declared.host_port)
     ):
-      issues.append(
-        ConfigIssue(
-          f"port {name}: the manifest and what was loaded differ",
-          f"Reload it with `kelso load {spec.app}`",
-          self_healing=True,
-        )
-      )
-      continue
-    loaded[name] = assigned
-  return loaded
+      del routes[name]
+      stale = True
+  for name, port in list(ports.items()):
+    expected = spec.ports.get(name)
+    if (
+      expected is None
+      or port.name != name
+      or port.run_unit_name != expected.run_unit_name
+      or port.container_port != expected.container_port
+      or port.proto != expected.proto
+      or port.type != expected.type
+      or port.host_port <= 0
+      or (not expected.needs_allocation and port.host_port != expected.host_port)
+    ):
+      del ports[name]
+      stale = True
+  return routes, ports, stale
 
 
 def _host_mounts() -> tuple[dict[str, Any], ...]:
@@ -593,14 +514,14 @@ def _env_substitutions(
   spec: AppSpec, run_unit: AppRunUnit, data: AppRunData
 ) -> dict[str, str]:
   volumes = ",".join(
-    _env_kvpair(name, bound.guest_path) for name, bound in run_unit.volumes.items()
+    f"{name}:{bound.guest_path}" for name, bound in run_unit.volumes.items()
   )
   cmd = " ".join(run_unit.command) if run_unit.command else ""
   routes = ",".join(
-    _env_kvpair(name, str(data.routes[name].container_port)) for name in run_unit.routes
+    f"{name}:{route.container_port}" for name, route in run_unit.routes.items()
   )
   ports = ",".join(
-    _env_kvpair(name, str(data.ports[name].container_port)) for name in run_unit.ports
+    f"{name}:{port.container_port}" for name, port in run_unit.ports.items()
   )
   connections = {
     f"{CONN_KEY_PREFIX}{name}.{prop}": value
@@ -644,7 +565,7 @@ def shown_environment(
       SECRET_SHOWN if config.secret else value.value if value and value.value else ""
     )
   return {
-    str(k): EnvTemplate(str(v)).safe_substitute(substitutions)
+    k: EnvTemplate(v).safe_substitute(substitutions)
     for k, v in run_unit.environment.items()
   }
 
@@ -668,13 +589,12 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
   for run_name, run_unit in spec.run_units.items():
     # The validator has already checked every dotted `${...}`, so the only way one
     # survives unsubstituted is a route that was never allocated.
+    substitutions = _env_substitutions(spec, run_unit, data)
     environment = {
-      str(k): EnvTemplate(str(v)).safe_substitute(
-        _env_substitutions(spec, run_unit, data)
-      )
+      k: EnvTemplate(v).safe_substitute(substitutions)
       for k, v in run_unit.environment.items()
     }
-    labels = {str(k): str(v) for k, v in run_unit.labels.items()}
+    labels = {k: str(v) for k, v in run_unit.labels.items()}
     if data.app_domain:
       labels[KELSO_SUBDOMAIN_LABEL] = data.app_domain
 
@@ -767,23 +687,17 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     "services": services,
   }
   if restricted:
-    route_ports = {(route.host_port, "tcp") for route in data.routes.values()}
-    port_binds = {(p.host_port, p.proto): _port_binds(p) for p in data.ports.values()}
     services[kproxy.KPROXY_SERVICE] = kproxy.compose_service(
       source=restricted.source,
       subnet=restricted.subnet,
       ports=[
         published
-        for i, (_, host_port, _, _, proto) in enumerate(
-          _ingress(data.routes, data.ports)
-        )
+        for i, entry in enumerate(_ingress(data.routes, data.ports))
         for published in _published(
-          host_port,
+          entry.host_port,
           kproxy.ingress_port(i),
-          proto,
-          data.route_binds
-          if (host_port, proto) in route_ports
-          else port_binds[(host_port, proto)],
+          entry.proto,
+          data.route_binds if isinstance(entry, AssignedRoute) else _port_binds(entry),
         )
       ],
     )
@@ -792,30 +706,16 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
   return compose
 
 
-def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
-  with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
-    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
-
-
 def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   issues: list[ConfigIssue] = []
   store = ctx.app_store(spec.app)
   config = ctx.config
   mode = resolved_network_mode(spec, store)
-  routes = _load_routes(spec, issues, ctx)
-  ports = _load_ports(spec, issues, ctx)
+  routes, ports, stale = _allocations(spec, ctx)
   binds = store.list_binds()
   dev_source = ctx.dev_source(spec.app)
   links = _load_volume_links(spec, issues, config, binds, dev_source)
   subnet = ctx.kelso_db.get_subnet(spec.app)
-  if subnet is None and mode in PROXIED_MODES:
-    issues.append(
-      ConfigIssue(
-        "network: no subnet allocated",
-        f"Run `kelso load {spec.app}`",
-        self_healing=True,
-      )
-    )
   route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
   config_values = _load_config_values(spec, store, issues)
   addresses = _http_addresses(spec, issues, config_values)
@@ -838,10 +738,10 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
     ports=ports,
     host_mounts=_host_mounts(),
     connections=connections,
-    issues=tuple(issues),
+    start_blockers=tuple(issues),
     network_mode=mode,
     restricted=restricted,
-    route_specs=spec.routes,
+    needs_allocation=stale or (mode in PROXIED_MODES and subnet is None),
     route_binds=route_binds,
     kelso_id=ctx.kelso_id(),
     loaded_by=store.get_meta("loaded_by") or {},
@@ -908,16 +808,9 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
 
 def _ingress(
   routes: Mapping[str, AssignedRoute], ports: Mapping[str, AssignedPort]
-) -> list[tuple[str, int, str, int, Literal["tcp", "udp"]]]:
+) -> list[AssignedRoute | AssignedPort]:
   return sorted(
-    [
-      (name, route.host_port, route.run_unit_name, route.container_port, "tcp")
-      for name, route in routes.items()
-    ]
-    + [
-      (name, port.host_port, port.run_unit_name, port.container_port, port.proto)
-      for name, port in ports.items()
-    ]
+    [*routes.values(), *ports.values()], key=lambda entry: (entry.name, entry.host_port)
   )
 
 

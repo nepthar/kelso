@@ -1,5 +1,7 @@
+from collections.abc import Mapping
+
 from kelso.lib.apps import AppID
-from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
+from kelso.lib.config import Config
 from kelso.lib.docker import running_apps
 from kelso.lib.gateways import (
   GatewayProviderError,
@@ -10,40 +12,41 @@ from kelso.lib.gateways import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
+from kelso.lib.spec import AppSpec
 from kelso.operations._common import logger
 
 
 def assigned_routes(
-  run_data: AppRunData, ctx: KelsoCtx
-) -> list[tuple[str, AssignedRoute, str]]:
-  out: list[tuple[str, AssignedRoute, str]] = []
-  for route_name, route in run_data.routes.items():
-    if not route.providers:
-      logger.debug("route %s has no provider assignment; skipping", route_name)
-    out.extend((route_name, route, tag) for tag in _published_tags(route))
-  return out
+  spec: AppSpec, routes: Mapping[str, AssignedRoute], config: Config
+) -> list[tuple[str, RouteSpec]]:
+  assigned = []
+  for name, route in routes.items():
+    declared = spec.routes[name]
+    for tag in route.providers:
+      publication = RouteSpec(
+        app=spec.app,
+        name=name,
+        port=route.host_port,
+        subdomain=route.subdomain,
+        domain=config.provider_domain(tag),
+        scheme=route.scheme,
+        desc=declared.desc,
+        admin=declared.admin,
+        sign_in=declared.sign_in,
+      )
+      assigned.append((tag, publication))
+  return assigned
 
 
-def _published_tags(route: AssignedRoute) -> list[str]:
-  return [tag for tag in route.providers if tag and tag != NONE_GATEWAY_PROVIDER_TAG]
-
-
-def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
-  routes = assigned_routes(run_data, ctx)
-  if not routes:
-    return
-
-  for _, route, tag in routes:
-    provider = get_gateway_provider(ctx, tag)
-    owners = provider.route_owners()
-    subdomain = route.subdomain
-    if subdomain not in owners:
-      continue
-    owner = owners[subdomain]
-    if owner == run_data.app:
-      continue
-    domain = ctx.config.provider_domain(tag)
-    raise refuse_foreign_route(f"{subdomain}.{domain}", owner)
+def preflight_app_routes(routes: list[tuple[str, RouteSpec]], ctx: KelsoCtx) -> None:
+  owners: dict[str, dict[str, str | None]] = {}
+  for tag, route in routes:
+    if tag not in owners:
+      owners[tag] = get_gateway_provider(ctx, tag).route_owners()
+    if route.subdomain in owners[tag] and owners[tag][route.subdomain] != route.app:
+      raise refuse_foreign_route(
+        f"{route.subdomain}.{route.domain}", owners[tag][route.subdomain]
+      )
 
 
 def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
@@ -66,44 +69,21 @@ def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
     )
 
 
-def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
-  routes = assigned_routes(run_data, ctx)
+def register_app_routes(routes: list[tuple[str, RouteSpec]], ctx: KelsoCtx) -> None:
   if not routes:
     return
-
   target = route_ip(ctx)
-  for route_name, route, tag in routes:
-    host_port = run_data.routes[route_name].host_port
-    if host_port < 0:
-      raise GatewayProviderError(
-        f"route {route_name!r} has no allocated host port; run `kelso load` first"
-      )
-
-    provider = get_gateway_provider(ctx, tag)
-    domain = ctx.config.provider_domain(tag)
-    spec = run_data.route_specs.get(route_name)
-    provider.register_route(
-      RouteSpec(
-        app=run_data.app,
-        name=route_name,
-        port=host_port,
-        subdomain=route.subdomain,
-        domain=domain,
-        scheme=route.scheme,
-        desc=spec.desc if spec else "",
-        admin=spec.admin if spec else None,
-        sign_in=spec.sign_in if spec else None,
-      )
-    )
+  for tag, route in routes:
+    get_gateway_provider(ctx, tag).register_route(route)
     logger.info(
       "registered route %s via %s: %s.%s -> %s://%s:%d",
-      route_name,
+      route.name,
       tag,
       route.subdomain,
-      domain,
+      route.domain,
       route.scheme,
       target,
-      host_port,
+      route.port,
     )
 
 
@@ -121,9 +101,7 @@ def unregister_app_routes(app: AppID, ctx: KelsoCtx) -> None:
   except TypeError as e:
     logger.error("skipping malformed route records for %s: %s", app, e)
     return
-  published = [
-    (route, tag) for route in routes.values() for tag in _published_tags(route)
-  ]
+  published = [(route, tag) for route in routes.values() for tag in route.providers]
   for route, tag in published:
     provider = get_gateway_provider(ctx, tag)
     domain = ctx.config.provider_domain(tag)

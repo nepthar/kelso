@@ -117,13 +117,12 @@ class KelsoStore:
   def set_port(self, app_id: str, port_name: str, entry: dict[str, Any]) -> None:
     self._store.write(f"ports/{app_id}/{port_name}", entry)
 
-  def typed_ports(self) -> list[tuple[str, str, dict[str, Any]]]:
-    found = []
-    for key, entry in self._store.scan("ports/").items():
-      if isinstance(entry, dict) and entry.get("type"):
-        app_id, name = key.split("/", 1)
-        found.append((app_id, name, entry))
-    return found
+  def prometheus_ports(self) -> dict[str, int]:
+    return {
+      key.split("/", 1)[0]: entry["host_port"]
+      for key, entry in self._store.scan("ports/").items()
+      if isinstance(entry, dict) and entry.get("type") == "prometheus"
+    }
 
   def clear_ports(self, app_id: str) -> None:
     self._store.clear(f"ports/{app_id}/")
