@@ -71,10 +71,12 @@ def _parse_docker_label_string(raw: str) -> dict[str, str]:
   return labels
 
 
-def load_unit_status(app_label: str) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
+def load_unit_status(
+  app_label: str, *, check: bool = False
+) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
   result = docker_run_command(
     ["ps", "-a", "--filter", f"label={app_label}"],
-    check=False,
+    check=check,
   )
 
   statuses: dict[str, list[KelsoRunUnitStatus]] = {}
@@ -99,8 +101,10 @@ def load_unit_status(app_label: str) -> dict[str, tuple[KelsoRunUnitStatus, ...]
   return {app_id: tuple(app_units) for app_id, app_units in statuses.items()}
 
 
-def load_kelso_run_unit_status() -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
-  return load_unit_status(KELSO_APP_ID_LABEL)
+def load_kelso_run_unit_status(
+  *, check: bool = False
+) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
+  return load_unit_status(KELSO_APP_ID_LABEL, check=check)
 
 
 def running_apps() -> set[str]:

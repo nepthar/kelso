@@ -5,7 +5,7 @@ from api import ApiError, api
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from status import in_list
-from web import NO_STORE, PageDep, field, see, submitted_values
+from web import NO_STORE, PageDep, api_json, field, see, submitted_values
 
 router = APIRouter()
 
@@ -229,26 +229,19 @@ def logs(page: PageDep, app_id: str):
   )
 
 
-def _app_json(app_id: str, section: str):
-  try:
-    return JSONResponse(api(f"/apps/{quote(app_id)}/{section}"), headers=NO_STORE)
-  except ApiError as e:
-    return JSONResponse({"error": str(e)}, status_code=502, headers=NO_STORE)
-
-
 @router.get("/apps/{app_id}/logs.json")
 def logs_json(app_id: str):
-  return _app_json(app_id, "logs")
+  return api_json(f"/apps/{quote(app_id, safe='')}/logs")
 
 
 @router.get("/apps/{app_id}/diff.json")
 def diff_json(app_id: str):
-  return _app_json(app_id, "diff")
+  return api_json(f"/apps/{quote(app_id, safe='')}/diff")
 
 
 @router.get("/apps/{app_id}/net.json")
 def net_json(app_id: str):
-  return _app_json(app_id, "net")
+  return api_json(f"/apps/{quote(app_id, safe='')}/net")
 
 
 @router.post("/apps/{app_id}/net.json")

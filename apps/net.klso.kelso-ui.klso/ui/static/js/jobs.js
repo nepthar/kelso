@@ -67,7 +67,7 @@ if (dialog) {
 
   function specOf(btn) {
     return {
-      preview: !!btn.dataset.preview,
+      preview: btn.dataset.preview || "",
       verb: btn.getAttribute("data-verb"),
       title: btn.getAttribute("data-title") || btn.getAttribute("data-verb"),
       desc: btn.getAttribute("data-desc") || "",
@@ -183,7 +183,37 @@ if (dialog) {
     return `~ ${path} = ${before} → ${after}`;
   }
 
+  async function previewRestore(s) {
+    go.disabled = true;
+    diffEl.hidden = false;
+    diffEl.textContent = "Loading restore preview…";
+    let blocked = false;
+    try {
+      const url = "/backups/" + encodeURIComponent(s.args.app) + "/" + encodeURIComponent(s.args.backup) + "/preview.json";
+      const response = await fetch(url);
+      const result = await response.json();
+      if (spec !== s || !dialog.open) return;
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      const then = new Date(result.taken_at);
+      const text = result.taken_at && !isNaN(then.getTime())
+        ? result.text.replace(result.taken_at, then.toLocaleString())
+        : result.text;
+      diffEl.textContent = text;
+      const blockers = result.blockers || [];
+      if (blockers.length) {
+        blocked = true;
+        warnEl.textContent = [s.warn, ...blockers].filter(Boolean).join(" ");
+        warnEl.hidden = false;
+      }
+    } catch (error) {
+      if (spec !== s || !dialog.open) return;
+      diffEl.textContent = "Could not preview restore. " + error.message;
+    }
+    go.disabled = blocked;
+  }
+
   async function preview(s) {
+    if (s.preview === "restore") return previewRestore(s);
     const readOnly = !s.verb;
     if (readOnly) settle();
     go.disabled = true;

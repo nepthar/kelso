@@ -85,6 +85,27 @@ MANIFEST_DIFF = {
   "changes": [{"path": ["app", "version"], "before": "0.5.0", "after": "0.6.0"}],
 }
 
+RESTORE_PREVIEW = {
+  "app_id": "kelso-ui",
+  "backup_id": "20260923-030000",
+  "taken_at": "2026-09-23T03:00:00Z",
+  "reason": "scheduled",
+  "running_count": 0,
+  "current_version": "0.6.0",
+  "target_version": "0.5.0",
+  "data_volumes": ["tls", "settings"],
+  "bulk_volumes": [],
+  "kept_data_volumes": [],
+  "kept_bulk_volumes": [],
+  "safety_backup": "taken",
+  "safety_backup_note": "taken before restore",
+  "manifest_diff": MANIFEST_DIFF,
+  "manifest_diff_note": None,
+  "mutable_images": [],
+  "blockers": [],
+  "text": "Restore kelso-ui from 20260923-030000 (2026-09-23T03:00:00Z, scheduled)",
+}
+
 
 APP_DETAIL = {
   **APPS[0],
@@ -395,7 +416,7 @@ CATALOG = {
           "display_name": "Kelso UI",
           "version": "0.6.0",
           "description": f"Web interface {EVIL}",
-  "backup_note": "Backups include the loaded bundle and app config.",
+          "backup_note": "Backups include the loaded bundle and app config.",
           "repo": "examples",
           "state": "loaded",
           "configured": "ready",
@@ -621,14 +642,18 @@ BACKUPS = {
       "reason": "scheduled",
       "taken_at": "2026-09-23T03:00:00Z",
       "size": 48213,
+      "includes": "tls, settings",
+      "is_latest_pre_restore": False,
     },
     {
       "id": "20260920-120000",
       "app_id": EVIL,
       "app_version": "",
-      "reason": "manual",
+      "reason": "pre-restore",
       "taken_at": "2026-09-20T12:00:00Z",
       "size": 7340032,
+      "includes": f"db; bulk: {EVIL}; unloaded",
+      "is_latest_pre_restore": True,
     },
   ],
 }
@@ -958,7 +983,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 7,
+    "api": 8,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },
@@ -979,6 +1004,7 @@ GET = {
   "/host-volumes": HOST_VOLUMES,
   "/config": {"text": f'# {EVIL}\n[repo.staples]\npath = "~/apps"\n'},
   "/backups": BACKUPS,
+  "/backups/kelso-ui/20260923-030000/preview": RESTORE_PREVIEW,
   "/gateway-providers": GATEWAY_PROVIDERS,
   "/gateway-providers/web/config-request": PROVIDER_CONFIG,
   "/gateway-providers/web/routes": PUBLISHED_ROUTES,

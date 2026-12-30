@@ -1,21 +1,10 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Set
 
 from kelso.lib import backup
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import Restic
 from kelso.operations.run import start, stop
-
-
-def _version(ctx: KelsoCtx, app: AppID) -> str:
-  try:
-    spec = ctx.loaded_spec(app)
-  except ValueError:
-    spec = None
-  if spec is not None:
-    return spec.version
-  store = ctx.existing_app_store(app)
-  return str(store.get_meta("loaded_version") or "") if store else ""
 
 
 def backup_app(
@@ -25,6 +14,8 @@ def backup_app(
   *,
   reason: str,
   run: str | None = None,
+  extra_bulk: Set[str] = frozenset(),
+  include_bundle: bool = True,
 ) -> str | None:
   by = f"back up {app}"
   with ctx.app_lock(app, by):
@@ -39,17 +30,20 @@ def backup_app(
     tags = {
       "kelso_id": ctx.kelso_id(),
       "app": str(app),
-      "version": _version(ctx, app),
+      "version": backup.loaded_version(ctx, app),
       "reason": reason,
       "run": run,
     }
-    bulk = backup.bulk_sources(ctx, app)
+    sources = backup.app_sources(ctx, app, include_bundle=include_bundle)
+    bulk = backup.bulk_sources(ctx, app, extra=extra_bulk)
     bulk_names = [guest.rsplit("/", 1)[-1] for guest in bulk.values()]
     backup.refuse_without_space(
       restic,
-      {**backup.app_sources(ctx, app), **bulk},
+      {**sources, **bulk},
       by,
-      estimated_bytes=backup.recorded_app_bytes(ctx, app, bulk_names),
+      estimated_bytes=backup.recorded_app_bytes(
+        ctx, app, bulk_names, include_bundle=include_bundle
+      ),
     )
     running = False
     if ctx.is_loaded(app):
@@ -59,7 +53,7 @@ def backup_app(
           stop(app, ctx)
     try:
       restic.backup(
-        backup.app_sources(ctx, app),
+        backup.app_sources(ctx, app, include_bundle=include_bundle),
         {**tags, "part": backup.DATA},
         what=f"back up {app}",
       )

@@ -73,10 +73,51 @@ class Backup:
   kelso_id: str
   snapshots: dict[str, str]
   size: int = 0
+  paths: tuple[str, ...] = ()
 
   @property
   def id(self) -> str:
     return self.run
+
+  def volumes(self, kind: str) -> tuple[str, ...]:
+    if self.app is None:
+      return ()
+    prefix = f"{APP_ROOT}/{self.app}/{kind}/"
+    names = {
+      path.removeprefix(prefix).split("/", 1)[0]
+      for path in self.paths
+      if path.startswith(prefix)
+    }
+    return tuple(sorted(name for name in names if name))
+
+  @property
+  def has_bundle(self) -> bool:
+    if self.app is None:
+      return False
+    prefix = f"{APP_ROOT}/{self.app}/app_bundle"
+    return any(p == prefix or p.startswith(prefix + "/") for p in self.paths)
+
+  @property
+  def has_config(self) -> bool:
+    if self.app is None:
+      return False
+    return f"{APP_ROOT}/{self.app}/config.logtab" in self.paths
+
+  def includes(self, *, is_undo: bool = False) -> str:
+    parts: list[str] = []
+    data = self.volumes(DATA)
+    bulk = self.volumes(BULK)
+    if data:
+      parts.append(", ".join(data))
+    if bulk:
+      parts.append(f"bulk: {', '.join(bulk)}")
+    if not self.has_bundle:
+      parts.append("unloaded")
+    if not self.has_config:
+      parts.append("no config")
+    if is_undo:
+      parts.append("latest undo")
+    return "; ".join(parts)
 
 
 @dataclass
@@ -152,10 +193,14 @@ def free_bytes(path: Path) -> int:
 
 
 def recorded_app_bytes(
-  ctx: KelsoCtx, app: AppID, bulk_names: Iterable[str]
+  ctx: KelsoCtx,
+  app: AppID,
+  bulk_names: Iterable[str],
+  *,
+  include_bundle: bool = True,
 ) -> int | None:
   expected = [
-    *((DATA, name) for name in _volume_dirs(ctx, app, DATA)),
+    *((DATA, name) for name in volume_dirs(ctx, app, DATA)),
     *((BULK, name) for name in bulk_names),
   ]
   gauges = ctx.read_gauges(f"volume_size_bytes/{app}/")
@@ -166,7 +211,7 @@ def recorded_app_bytes(
       return None
     total += int(float(entry.value))
   bundle = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle.is_dir():
+  if include_bundle and bundle.is_dir():
     total += path_size(bundle)
   config = ctx.config.app_config_path(app)
   if config.is_file():
@@ -258,7 +303,7 @@ def skip_dev(ctx: KelsoCtx, app: AppID, reason: str) -> bool:
   return True
 
 
-def _volume_dirs(ctx: KelsoCtx, app: AppID, kind: str) -> dict[str, Path]:
+def volume_dirs(ctx: KelsoCtx, app: AppID, kind: str) -> dict[str, Path]:
   root = ctx.config.volume_roots[kind] / app
   if not root.is_dir():
     return {}
@@ -271,16 +316,18 @@ def _volume_sources(
   # Folders can outlive their manifest entries.
   return {
     path: f"{APP_ROOT}/{app}/{kind}/{name}"
-    for name, path in _volume_dirs(ctx, app, kind).items()
+    for name, path in volume_dirs(ctx, app, kind).items()
     if volume_backup(kind, name, bulk).included
   }
 
 
-def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
+def app_sources(
+  ctx: KelsoCtx, app: AppID, *, include_bundle: bool = True
+) -> dict[Path, str]:
   base = f"{APP_ROOT}/{app}"
   sources = _volume_sources(ctx, app, DATA)
   bundle = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle.is_dir():
+  if include_bundle and bundle.is_dir():
     sources[bundle] = f"{base}/app_bundle"
   config = ctx.config.app_config_path(app)
   if config.is_file():
@@ -288,11 +335,12 @@ def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
   return sources
 
 
-def bulk_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
+def bulk_sources(
+  ctx: KelsoCtx, app: AppID, *, extra: Set[str] = frozenset()
+) -> dict[Path, str]:
   store = ctx.existing_app_store(app)
-  if store is None:
-    return {}
-  return _volume_sources(ctx, app, BULK, store.backed_up_bulk())
+  selected = store.backed_up_bulk() if store is not None else frozenset()
+  return _volume_sources(ctx, app, BULK, selected | extra)
 
 
 LINKS_FILE = f"{STATE_ROOT}/links.toml"
@@ -425,8 +473,84 @@ def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
         snapshots={},
       )
     backup.snapshots[snap.tags.get("part", DATA)] = snap.id
-    found[key] = replace(backup, size=backup.size + snap.size)
+    found[key] = replace(
+      backup,
+      size=backup.size + snap.size,
+      paths=tuple(sorted(set(backup.paths) | set(snap.paths))),
+    )
   return sorted(found.values(), key=lambda b: b.run)
+
+
+def latest_pre_restores(found: Iterable[Backup]) -> dict[AppID | None, str]:
+  return {b.app: b.id for b in found if b.reason == PRE_RESTORE}
+
+
+def loaded_version(ctx: KelsoCtx, app: AppID) -> str:
+  spec = ctx.readable_spec(app)
+  if spec is not None:
+    return spec.version
+  store = ctx.existing_app_store(app)
+  return str(store.get_meta("loaded_version") or "") if store else ""
+
+
+def find_backup_in(app: AppID, backup_id: str, available: list[Backup]) -> Backup:
+  for backup in available:
+    if backup.id == backup_id:
+      return backup
+  detail = "\n".join(f"  {b.id}  {b.reason}" for b in reversed(available))
+  raise ValueError(
+    f"No backup {backup_id} of {app}. Available:\n{detail or '  (none)'}"
+  )
+
+
+def find_backup(app: AppID, backup_id: str, restic: Restic) -> Backup:
+  return find_backup_in(app, backup_id, backups(restic, app))
+
+
+def _known_app_ids(ctx: KelsoCtx) -> set[AppID]:
+  inv = ctx.inventory
+  return set(inv.loaded) | set(inv.origins) | {e.app_id for e in inv.catalog}
+
+
+def _resolve_from_pool(raw: str, known: set[AppID], backed: set[AppID]) -> AppID:
+  if raw in backed:
+    return AppID(raw)
+  if raw in known:
+    return AppID(raw)
+  found = sorted(i for i in (backed | known) if i.stem == raw)
+  if len(found) == 1:
+    return found[0]
+  if len(found) > 1:
+    listed = ", ".join(str(i) for i in found)
+    raise ValueError(
+      f'Multiple apps matching "{raw}" found: {listed}. Name the one you mean in full.'
+    )
+  return AppID(raw)
+
+
+def resolve_backup_app(raw: str, ctx: KelsoCtx, restic: Restic | None = None) -> AppID:
+  known = _known_app_ids(ctx)
+  if raw in known:
+    return AppID(raw)
+  backed = (
+    {b.app for b in backups(restic) if b.app is not None}
+    if restic is not None and restic.exists()
+    else set()
+  )
+  return _resolve_from_pool(raw, known, backed)
+
+
+def resolve_app_backups(
+  raw: str, ctx: KelsoCtx, restic: Restic
+) -> tuple[AppID, list[Backup]]:
+  known = _known_app_ids(ctx)
+  if raw in known:
+    app = AppID(raw)
+    return app, backups(restic, app)
+  all_backups = backups(restic) if restic.exists() else []
+  backed = {b.app for b in all_backups if b.app is not None}
+  app = _resolve_from_pool(raw, known, backed)
+  return app, [b for b in all_backups if b.app == app]
 
 
 def delete(restic: Restic, backup: Backup) -> None:

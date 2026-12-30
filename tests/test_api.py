@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 import socket
 import time
 from pathlib import Path
@@ -1286,3 +1287,65 @@ def test_manifest_diff_matches_cli_and_respects_repo(kelso_env, client):
   source.write_text("invalid [")
   assert client.get(f"/apps/{APP}/diff").status_code == 400
   assert kelso_env.run("diff", APP).returncode == 1
+
+
+def test_restore_preview_and_job_api(kelso_env, client, jobs):
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("config", APP, "admin_user=alice").returncode == 0
+  secret = ctx().app_store(APP).stored_config("admin_pass").value
+  taken = kelso_env.run("backup", "run", APP)
+  assert taken.returncode == 0, taken.stderr
+  backup_id = taken.stdout.split("Backup ")[1].split()[0]
+
+  listed = client.get("/backups").json()["backups"]
+  assert listed[0]["app_id"] == APP
+  assert listed[0]["includes"] == "config"
+  assert listed[0]["is_latest_pre_restore"] is False
+
+  source = bundle_manifest(kelso_env)
+  original = source.read_text()
+  source.write_text(re.sub(r"(?m)^version\s*=.*", 'version = "2.0"', original))
+  assert kelso_env.run("update", APP).returncode == 0
+  source.write_text(re.sub(r"(?m)^version\s*=.*", 'version = "3.0"', original))
+
+  preview = client.get(f"/backups/basic-features/{backup_id}/preview").json()
+  assert preview["app_id"] == APP
+  assert preview["backup_id"] == backup_id
+  assert preview["current_version"] == "2.0"
+  assert preview["target_version"] == "0.1.0"
+  assert preview["data_volumes"] == ["config"]
+  assert preview["safety_backup"] == "taken"
+  assert preview["blockers"] == []
+  assert "2.0 → 0.1.0" in preview["text"]
+  assert preview["manifest_diff"]["changes"] == [
+    {"path": ["app", "version"], "before": "2.0", "after": "0.1.0"}
+  ]
+  if secret:
+    assert secret not in json.dumps(preview)
+
+  (kelso_env.run_root / APP / "app_bundle" / "manifest.toml").write_text("bad = [")
+  broken = client.get(f"/backups/{APP}/{backup_id}/preview").json()
+  assert broken["manifest_diff"] is None
+  assert "unreadable" in broken["manifest_diff_note"]
+
+  job = finish(client, jobs, "restore", {"app": "basic-features", "backup": backup_id})
+  log = read_log(job)
+  assert f"Restored {APP} from backup {backup_id}" in log
+  assert "Safety backup:" in log
+  assert f"kelso restore {APP} " in log
+
+  before = len(client.get("/backups").json()["backups"])
+  job2 = finish(
+    client, jobs, "restore", {"app": APP, "backup": backup_id, "no_backup": "yes"}
+  )
+  assert f"Restored {APP}" in read_log(job2)
+  assert len(client.get("/backups").json()["backups"]) == before
+
+  # Repository failures inside restore jobs are still filed in activity logs.
+  backups_dir = kelso_env.root / "backups"
+  shutil.rmtree(backups_dir)
+  backups_dir.symlink_to(kelso_env.root / "missing-disk")
+  failed = submit(client, jobs, "restore", {"app": APP, "backup": backup_id})
+  assert failed["state"] == "failed"
+  assert failed["log"] is not None
+  assert "not there" in read_log(failed)

@@ -1,8 +1,14 @@
 """Compare validated manifests at their TOML paths, with defaults applied."""
 
+import json
+import re
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from kelso.lib.manifest import Manifest
+
+if TYPE_CHECKING:
+  from kelso.lib.spec import AppSpec
 
 type KeyPath = tuple[str, ...]
 
@@ -53,3 +59,36 @@ def compare_manifests(first: Manifest, second: Manifest) -> ManifestDiff:
 
   walk((), first.model_dump(exclude_none=True), second.model_dump(exclude_none=True))
   return ManifestDiff(added, removed, changed)
+
+
+def manifest_diff_view(loaded: "AppSpec", incoming: "AppSpec") -> dict[str, Any]:
+  if loaded.app != incoming.app:
+    raise ValueError(f"Cannot compare {loaded.app} with {incoming.app}")
+  diff = compare_manifests(loaded.manifest, incoming.manifest)
+  changes = []
+  for path in sorted(diff.added.keys() | diff.removed.keys() | diff.changed.keys()):
+    row: dict[str, Any] = {"path": list(path)}
+    if path in diff.added:
+      row["after"] = diff.added[path]
+    elif path in diff.removed:
+      row["before"] = diff.removed[path]
+    else:
+      change = diff.changed[path]
+      row.update(before=change.before, after=change.after)
+    changes.append(row)
+  return {"app": loaded.app, "changes": changes}
+
+
+def _value(value: object) -> str:
+  return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def format_change(row: dict[str, Any]) -> str:
+  path = ".".join(
+    key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _value(key) for key in row["path"]
+  )
+  if "before" not in row:
+    return f"+ {path} = {_value(row['after'])}"
+  if "after" not in row:
+    return f"- {path} = {_value(row['before'])}"
+  return f"~ {path} = {_value(row['before'])} → {_value(row['after'])}"

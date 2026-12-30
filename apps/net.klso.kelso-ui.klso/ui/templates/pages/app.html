@@ -22,7 +22,7 @@
 
 {% block actions %}<span class="mono muted">{{ app_id }}</span>{% endblock %}
 
-{#- Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up, Remove.
+{#- Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up, Restore, Remove.
   Each verb opens the job dialog. Only one of start/stop can apply. -#}
 {% block toolbar %}
 {{ command('Logs', here ~ '/logs', icon='text-box-outline') }}
@@ -48,6 +48,7 @@
     desc=app.get('backup_note', '') ~ (' See Volumes for the folders included.' if volumes else '') ~
          ' A running app stops while Kelso copies its data and starts again afterward.',
     enabled=loaded and not dev, why=app.backup_note if dev else '') }}
+{{ command('Restore', '/backups?app=' ~ app_id|urlencode, icon='refresh') }}
 {#- A chooser, least lost first. Each needs the app stopped. -#}
 {{ job_button('Remove…', action='Remove', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
     enabled=not is_running, why='Stop it first',
@@ -186,7 +187,7 @@
   <td class="muted wrap">{{ v.desc }}</td></tr>
 {% endfor %}
 </tbody></table></div>
-{% if app.get('backup_note') and not dev %}<p class="card-foot">{{ app.backup_note }} <a href="/backups">Backup history</a></p>{% endif %}
+{% if app.get('backup_note') and not dev %}<p class="card-foot">{{ app.backup_note }} <a href="/backups?app={{ app_id|urlencode }}">Backup history</a></p>{% endif %}
 {% endcall %}
 {% endif %}
 

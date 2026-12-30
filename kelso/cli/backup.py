@@ -4,12 +4,16 @@ from tabulate import tabulate
 
 from kelso.cli.action import cli_action
 from kelso.lib import backup as backups_lib
-from kelso.lib.apps import AppID
-from kelso.lib.backup import MANUAL, Backup
+from kelso.lib.backup import (
+  MANUAL,
+  Backup,
+  find_backup_in,
+  latest_pre_restores,
+  resolve_app_backups,
+)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import fmt_size
 from kelso.operations import backup as backup_ops
-from kelso.operations.restore import find_backup
 
 FIRST_BACKUP = """\
 
@@ -118,11 +122,39 @@ def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     backup_ops.report_backup(result, emit=print, first_backup=FIRST_BACKUP)
 
 
-def _rows(found: list[Backup]) -> list[tuple[str, ...]]:
-  return [
-    (b.id, str(b.app), b.version or "-", b.reason, b.time, fmt_size(b.size))
-    for b in reversed(found)
+def backup_table(
+  found: list[Backup], *, show_app: bool = True, numbered: bool = False
+) -> str:
+  undo_by_app = latest_pre_restores(found)
+  rows = []
+  for index, b in enumerate(reversed(found), 1):
+    row: list[str] = []
+    if numbered:
+      row.append(str(index))
+    row.append(b.id)
+    if show_app:
+      row.append(str(b.app))
+    row.extend(
+      [
+        b.version or "-",
+        b.reason,
+        b.time,
+        fmt_size(b.size),
+        b.includes(is_undo=undo_by_app.get(b.app) == b.id) or "-",
+      ]
+    )
+    rows.append(row)
+  headers = [
+    *(("#",) if numbered else ()),
+    "BACKUP",
+    *(("APP",) if show_app else ()),
+    "VERSION",
+    "REASON",
+    "TAKEN",
+    "SIZE",
+    "INCLUDES",
   ]
+  return tabulate(rows, headers=headers, tablefmt="simple", disable_numparse=True)
 
 
 def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -130,24 +162,20 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not restic.exists():
     print("No backups yet. Take one with `kelso backup run`.")
     return
-  app = AppID(args.app) if args.app else None
-  found = backups_lib.backups(restic, app)
+  if args.app:
+    app, found = resolve_app_backups(args.app, ctx, restic)
+  else:
+    app, found = None, backups_lib.backups(restic)
   if not found:
     print(f"No backups of {app}." if app else "No backups yet.")
     return
-  print(
-    tabulate(
-      _rows(found),
-      headers=["BACKUP", "APP", "VERSION", "REASON", "TAKEN", "SIZE"],
-      tablefmt="simple",
-      disable_numparse=True,
-    )
-  )
+  print(backup_table(found))
 
 
 def run_delete(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   restic = backups_lib.repository(ctx)
-  found = find_backup(AppID(args.app), args.backup, restic)
-  with cli_action(ctx, "delete-backup", app=AppID(args.app)):
+  app, available = resolve_app_backups(args.app, ctx, restic)
+  found = find_backup_in(app, args.backup, available)
+  with cli_action(ctx, "delete-backup", app=app):
     backups_lib.delete(restic, found)
   print(f"Deleted backup {found.id} of {found.app}")
