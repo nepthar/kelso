@@ -897,7 +897,7 @@ class Store:
     name,
     outcome,
     *,
-    t=None,
+    t,
     http_status=None,
     host=None,
     app_account=None,
@@ -906,7 +906,7 @@ class Store:
     self.q(
       "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status,"
       " host, app_account, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      int(time.time()) if t is None else t,
+      t,
       kind,
       address,
       app,

@@ -90,7 +90,7 @@ class Action:
     verb: str,
     *,
     started_by: str,
-    app: AppID | str | None = None,
+    app: AppID | None = None,
     args: dict[str, str] | None = None,
     echo: TextIO | None = None,
     echo_logs: bool = True,
@@ -101,7 +101,7 @@ class Action:
     self.capture_docker = capture_docker
     self.started_by = started_by
     self.verb = verb
-    self.app = _as_app_id(app)
+    self.app = app
     self.args = dict(args or {})
     self.echo = echo
     self.log: str | None = None
@@ -182,27 +182,18 @@ class Action:
     return detached
 
 
-def _as_app_id(app: AppID | str | None) -> AppID | None:
-  if not app:
-    return None
-  if isinstance(app, AppID):
-    return app
-  try:
-    return AppID(app)
-  except ValueError:
-    return None
-
-
 def _succeeded(exc: BaseException | None) -> bool:
   return exc is None or (isinstance(exc, SystemExit) and exc.code in (0, None))
 
 
 def _describe(exc: BaseException) -> str:
-  if isinstance(exc, ValueError | RuntimeError):
-    return str(exc)
-  if isinstance(exc, SystemExit):
-    return f"exited with status {exc.code}"
-  return f"{type(exc).__name__}: {exc}"
+  match exc:
+    case ValueError() | RuntimeError():
+      return str(exc)
+    case SystemExit(code=code):
+      return f"exited with status {code}"
+    case _:
+      return f"{type(exc).__name__}: {exc}"
 
 
 class ShellRecord:

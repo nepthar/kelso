@@ -116,14 +116,13 @@ class Restic:
     repo: Path,
     password: str,
     cache: Path,
-    owner: tuple[int, int] | None = None,
     *,
     skip_noatime: bool = False,
   ) -> None:
     self.repo = repo
     self._password = password
     self._cache = cache
-    self.owner = owner or (os.getuid(), os.getgid())
+    self.owner = (os.getuid(), os.getgid())
     self._skip_noatime = skip_noatime
 
   def run(

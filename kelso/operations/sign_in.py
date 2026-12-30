@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, assert_never
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
@@ -65,30 +65,32 @@ def start(
   spec = _on_gateway(ctx, app, route)
   if app_account is None:
     return {}
-  found = sign_in(spec, route, app_account, ctx)
-  if isinstance(found, NoSignIn):
-    raise SignInRefused(found.reason)
-  if isinstance(found, SessionSignIn):
-    payload: dict[str, Any] = {
-      "do": "start",
-      "app": str(spec.app),
-      "route": route,
-      "app_account": app_account,
-      "app_session_id": session_id,
-      "accepts": accepts,
-    }
-    if origin is not None:
-      payload["origin"] = origin
-    return run_session_command(spec, found.command, payload, ctx)
-  assert isinstance(found, HeaderSignIn)
-  if "headers" not in accepts:
-    raise ValueError(
-      f"{spec.app} is signed in to with headers, which this request does not accept"
-    )
-  result: dict[str, Any] = {"headers": found.headers}
-  if found.entry_path:
-    result["entry_path"] = found.entry_path
-  return result
+  match sign_in(spec, route, app_account, ctx):
+    case NoSignIn(reason=reason):
+      raise SignInRefused(reason)
+    case SessionSignIn(command=command):
+      payload: dict[str, Any] = {
+        "do": "start",
+        "app": str(spec.app),
+        "route": route,
+        "app_account": app_account,
+        "app_session_id": session_id,
+        "accepts": accepts,
+      }
+      if origin is not None:
+        payload["origin"] = origin
+      return run_session_command(spec, command, payload, ctx)
+    case HeaderSignIn(headers=headers, entry_path=entry_path):
+      if "headers" not in accepts:
+        raise ValueError(
+          f"{spec.app} is signed in to with headers, which this request does not accept"
+        )
+      result: dict[str, Any] = {"headers": headers}
+      if entry_path:
+        result["entry_path"] = entry_path
+      return result
+    case other:
+      assert_never(other)
 
 
 def end(ctx: KelsoCtx, app: AppID, route: str, session_id: str | None) -> dict:

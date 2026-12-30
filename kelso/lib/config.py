@@ -86,9 +86,8 @@ GATEWAY_APP = "net.klso.kelso-gw"
 logger = logging.getLogger("kelso.config")
 
 
-def expand_path(path: str, relative_base: Path, kelso_root: Path | None = None) -> Path:
-  if kelso_root is not None:
-    path = path.replace("${kelso_root}", str(kelso_root))
+def expand_path(path: str, relative_base: Path, kelso_root: Path) -> Path:
+  path = path.replace("${kelso_root}", str(kelso_root))
 
   if path.startswith("~"):
     return Path(path).expanduser().resolve()
@@ -377,8 +376,8 @@ class Config:
     return refs
 
 
-def load_config_file(config_file: str | Path) -> Config:
-  config_path = Path(config_file).resolve()
+def load_config_file(config_file: Path) -> Config:
+  config_path = config_file.resolve()
   config_dir = config_path.parent
   kelso_root = config_dir
 

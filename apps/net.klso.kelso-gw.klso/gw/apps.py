@@ -235,9 +235,7 @@ def check_ok(path: str, headers: list[str], query: list[str], sent=()) -> bool:
 
 # Plain lower-case parts after a leading /. A * is one whole part, never the
 # first or the last. One trailing / is allowed.
-def open_path_ok(path) -> bool:
-  if not isinstance(path, str):
-    return False
+def open_path_ok(path: str) -> bool:
   first, *parts = path.removesuffix("/").split("/")
   return (
     first == ""
@@ -423,7 +421,7 @@ class Kelsod:
     self._cleared = 0
     self._fills = Shared()
 
-  def _call(self, method: str, path: str, payload=None, timeout: int = 5) -> dict:
+  def _call(self, method: str, path: str, payload: dict, timeout: int = 5) -> dict:
     if self._transport is not None:
       return self._transport(method, path, payload, timeout)
     if self._api:
@@ -431,8 +429,8 @@ class Kelsod:
       conn = http.client.HTTPConnection(host, int(port), timeout=timeout)
     else:
       conn = _UnixConnection(self._socket, timeout=timeout)
-    body_bytes = json.dumps(payload).encode() if payload is not None else None
-    headers = {"Content-Type": "application/json"} if body_bytes is not None else {}
+    body_bytes = json.dumps(payload).encode()
+    headers = {"Content-Type": "application/json"}
     try:
       conn.request(method, path, body=body_bytes, headers=headers)
       response = conn.getresponse()

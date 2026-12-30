@@ -359,7 +359,7 @@ def test_start_publishes_an_assigned_route_whose_record_names_no_provider(
   _ok(host, "start", RECIPES)
   ctx = _ctx(host)
   record = dict(ctx.kelso_db.list_routes(RECIPES)["main"])
-  del record["providers"]
+  record["providers"] = []
   ctx.kelso_db.set_route(RECIPES, "main", record)
   fake.calls.clear()
 

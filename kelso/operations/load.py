@@ -439,11 +439,11 @@ def assign_route(spec: AppSpec, route_name: str, raw: str, ctx: KelsoCtx) -> lis
   return tags
 
 
-def set_network(spec: AppSpec, mode: str | None, store: AppStore) -> None:
-  if mode is not None and mode not in NETWORK_MODES:
+def set_network(spec: AppSpec, mode: str, store: AppStore) -> None:
+  if mode not in NETWORK_MODES:
     choices = ", ".join(m for m in NETWORK_MODES if m != "host")
     raise ValueError(f"network mode {mode!r} is not one of {choices}, or default")
-  if "host" in (mode, spec.network_mode) and mode not in (None, spec.network_mode):
+  if "host" in (mode, spec.network_mode) and mode != spec.network_mode:
     raise ValueError(
       f"{spec.app}: host networking can't be switched to or from; "
       f"it is the manifest's to choose"

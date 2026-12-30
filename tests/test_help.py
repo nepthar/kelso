@@ -45,19 +45,19 @@ def _py_strings(path: Path) -> Iterator[tuple[int, str]]:
   stack: list[ast.AST] = [tree]
   while stack:
     node = stack.pop()
-    if isinstance(node, ast.JoinedStr):
-      text = "".join(
-        part.value
-        if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        else "X"
-        for part in node.values
-      )
-      yield node.lineno, text
-      continue
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-      yield node.lineno, node.value
-      continue
-    stack.extend(ast.iter_child_nodes(node))
+    match node:
+      case ast.JoinedStr(values=parts):
+        text = "".join(
+          part.value
+          if isinstance(part, ast.Constant) and isinstance(part.value, str)
+          else "X"
+          for part in parts
+        )
+        yield node.lineno, text
+      case ast.Constant(value=str() as text):
+        yield node.lineno, text
+      case _:
+        stack.extend(ast.iter_child_nodes(node))
 
 
 def _embedded_commands() -> Iterator[tuple[str, str]]:

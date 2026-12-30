@@ -120,7 +120,6 @@ def test_a_rule_is_normalised_and_said_in_one_sentence(when, normalised, summary
     ({"path_is": "exact"}, "goes with a path"),
     ({"path": "/a", "path_is": "regex"}, "prefix or exact"),
     ({"addresses": "203.0.113.7"}, "a list"),
-    ("POST", "object"),
   ],
 )
 def test_a_bad_rule_is_refused_in_words(when, problem):

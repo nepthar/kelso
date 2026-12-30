@@ -217,14 +217,8 @@ def test_the_first_provider_gives_a_route_its_url():
   }
 
 
-def test_a_route_record_from_before_multiple_providers_still_loads():
+def test_a_route_record_loads_as_it_was_saved():
   spec = _spec(ROUTES)
-  record = _assigned(spec, "main").record()
-  del record["providers"]
-  assert AssignedRoute.from_record({**record, "provider": "web"}).providers == ("web",)
-  none = AssignedRoute.from_record({**record, "provider": NONE_GATEWAY_PROVIDER_TAG})
-  assert none.providers == ()
-  assert none.primary_provider == NONE_GATEWAY_PROVIDER_TAG
   both = _assigned(spec, "main", providers=("a", "b"))
   assert AssignedRoute.from_record(json.loads(json.dumps(both.record()))) == both
 

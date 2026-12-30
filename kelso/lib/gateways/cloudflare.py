@@ -198,7 +198,7 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
     else:
       self._request("POST", f"/zones/{zone}/dns_records", json=payload)
 
-  def _hostname(self, subdomain: str | None, domain: str) -> str:
+  def _hostname(self, subdomain: str, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
 
   def validate(self) -> list[str]:

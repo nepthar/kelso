@@ -2,7 +2,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -10,7 +10,7 @@ from typing import Any, Protocol
 from cryptography.fernet import InvalidToken
 
 from kelso.lib.app_config import ConfigSource
-from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
+from kelso.lib.config import Config
 
 from . import kproxy
 from .crypto import CryptoEngine, crypto_from_config
@@ -85,14 +85,6 @@ def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
     return crypto.decrypt(blob)
   except (InvalidToken, ValueError):
     return None
-
-
-def _route_tags(value: Any) -> list[str] | None:
-  if isinstance(value, str):
-    return [] if value == NONE_GATEWAY_PROVIDER_TAG else [value]
-  if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
-    return value
-  return None
 
 
 class KelsoStore:
@@ -406,27 +398,19 @@ class AppStore:
     raw = self._store.scan("hosts/")
     return {name: v for name, v in raw.items() if v in ("allow", "deny")}
 
-  def set_route_assignment(self, route_name: str, provider_tags: Sequence[str]) -> None:
-    if isinstance(provider_tags, str):
-      raise TypeError(f"provider tags must be a list, not {provider_tags!r}")
-    tags = list(provider_tags)
+  def set_route_assignment(self, route_name: str, tags: list[str]) -> None:
     if self.get_route_assignment(route_name) == tags:
       return
     self._store.write(f"routes/{route_name}", tags)
 
   def get_route_assignment(self, route_name: str) -> list[str] | None:
-    return _route_tags(self._store.read(f"routes/{route_name}"))
+    return self._store.read(f"routes/{route_name}")
 
   def has_route_assignment(self, route_name: str) -> bool:
     return self._store.read(f"routes/{route_name}") is not None
 
   def list_route_assignments(self) -> dict[str, list[str]]:
-    raw = self._store.scan("routes/")
-    return {
-      name: tags
-      for name, value in raw.items()
-      if (tags := _route_tags(value)) is not None
-    }
+    return self._store.scan("routes/")
 
   def set_backup_bulk(self, volume_name: str, on: bool) -> None:
     self._store.write(f"backup/{volume_name}", on)

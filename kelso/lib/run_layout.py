@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 import yaml
 
@@ -16,6 +16,7 @@ from kelso.lib.connections import (
   CONN_KEY_PREFIX,
   HttpConnection,
   MountConnection,
+  WebConnection,
   guest_path,
   network_connections,
   web_rules,
@@ -169,21 +170,9 @@ class AssignedRoute:
   @classmethod
   def from_record(cls, entry: Mapping[str, Any]) -> "AssignedRoute":
     fields = dict(entry)
-    # Loads before multiple providers recorded the one tag as `provider`.
-    if "provider" in fields:
-      legacy = fields.pop("provider")
-      fields.setdefault(
-        "providers", [] if legacy == NONE_GATEWAY_PROVIDER_TAG else [legacy]
-      )
-    providers = fields.get("providers", ())
-    if not isinstance(providers, (list, tuple)):
-      raise TypeError(f"gateway providers must be a list, not {providers!r}")
-    fields["providers"] = tuple(providers)
-    if "scheme" in fields:
-      fields["scheme"] = Scheme(fields["scheme"])
-    # A route loaded before ports were split out still records `proto`; read
-    # past it so its reload can unpublish it.
-    return cls(**{k: v for k, v in fields.items() if k in cls.__dataclass_fields__})
+    fields["providers"] = tuple(fields["providers"])
+    fields["scheme"] = Scheme(fields["scheme"])
+    return cls(**fields)
 
 
 @dataclass(frozen=True)
@@ -272,29 +261,30 @@ def _load_connections(
 ) -> dict[str, ResolvedConnection]:
   resolved = {}
   for name, conn in spec.connections.items():
-    if not isinstance(conn, MountConnection):
-      properties = {}
-      if isinstance(conn, HttpConnection):
+    match conn:
+      case WebConnection():
+        resolved[name] = ResolvedConnection(None, "", {})
+      case HttpConnection():
         # Without kproxy nothing answers the name, so the app gets the address.
         reached = name if mode in PROXIED_MODES else addresses.get(name, "")
-        properties = conn.properties(reached)
-      resolved[name] = ResolvedConnection(None, "", properties)
-      continue
-    kind = conn.kind
-    host_path = kind.host_path(config)
-    if not host_path.exists():
-      issues.append(
-        ConfigIssue(
-          f"connection {name}: {kind.name} needs {host_path}, which does not exist",
-          f"Make {host_path} available on this machine, or drop the connection",
-          load_blocking=True,
+        resolved[name] = ResolvedConnection(None, "", conn.properties(reached))
+      case MountConnection(kind=kind):
+        host_path = kind.host_path(config)
+        if not host_path.exists():
+          issues.append(
+            ConfigIssue(
+              f"connection {name}: {kind.name} needs {host_path}, which does not exist",
+              f"Make {host_path} available on this machine, or drop the connection",
+              load_blocking=True,
+            )
+          )
+          continue
+        mounted = guest_path(name)
+        resolved[name] = ResolvedConnection(
+          host_path, mounted, kind.properties(config, mounted)
         )
-      )
-      continue
-    mounted = guest_path(name)
-    resolved[name] = ResolvedConnection(
-      host_path, mounted, kind.properties(config, mounted)
-    )
+      case _:
+        assert_never(conn)
   return resolved
 
 
@@ -487,10 +477,10 @@ def route_host_port(
   return None
 
 
-def loaded_routes(app: AppID | str, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
+def loaded_routes(app: AppID, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
   return {
     name: AssignedRoute.from_record(entry)
-    for name, entry in ctx.kelso_db.list_routes(str(app)).items()
+    for name, entry in ctx.kelso_db.list_routes(app).items()
   }
 
 
@@ -579,13 +569,12 @@ def _route_urls(
   config: Config,
   *,
   host_network: bool = False,
-  link_address: str | None = None,
 ) -> dict[str, str]:
   urls: dict[str, str] = {}
   for name, route in routes.items():
     port = route.container_port if host_network else route.host_port
     if not route.providers and port > 0:
-      urls[name] = f"{route.scheme}://{link_address or config.link_address}:{port}"
+      urls[name] = f"{route.scheme}://{config.link_address}:{port}"
       continue
     if not route.subdomain:
       continue
@@ -613,7 +602,7 @@ def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:
   return resolve_value(spec, store, "run_group").value or DEFAULT_RUN_GROUP
 
 
-def run_group(app: AppID | str, ctx: KelsoCtx, spec: AppSpec | None) -> str:
+def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
   return resolved_run_group(spec, ctx.existing_app_store(app))
 
 
@@ -853,7 +842,6 @@ def build_run_data(
   config_cmd: str,
   route_binds: tuple[str, ...],
   port_binds: tuple[str, ...] = (),
-  link_address: str | None = None,
   kelso_id: str = "",
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
@@ -874,7 +862,6 @@ def build_run_data(
       routes,
       config,
       host_network=spec.network_mode == "host",
-      link_address=link_address,
     ),
     ports=ports,
     host_mounts=_host_mounts(),

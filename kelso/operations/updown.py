@@ -179,14 +179,11 @@ def _running(units: tuple[KelsoRunUnitStatus, ...]) -> bool:
 def wait_ready(
   apps: list[AppID],
   wait: float = DEFAULT_WAIT,
-  *,
-  loader: Callable[[], dict[str, tuple[KelsoRunUnitStatus, ...]]] | None = None,
 ) -> list[AppID]:
-  read = loader or load_kelso_run_unit_status
   began = time.monotonic()
   while True:
     settled = time.monotonic() - began >= SETTLE
-    units = read()
+    units = load_kelso_run_unit_status()
     pending = [app for app in apps if not _ready(units.get(app, ()), settled)]
     if (
       not pending
@@ -202,21 +199,17 @@ def ensure_ready(
   *,
   wait: float = DEFAULT_WAIT,
   backup: str | None = None,
-  loader: Callable[[], dict[str, tuple[KelsoRunUnitStatus, ...]]] | None = None,
-  logs_cmd: str | None = None,
 ) -> None:
-  read = loader or load_kelso_run_unit_status
-  if not wait_ready([app], wait, loader=read):
+  if not wait_ready([app], wait):
     return
-  units = read().get(app, ())
+  units = load_kelso_run_unit_status().get(app, ())
   detail = (
     ", ".join(f"{u.run_unit}: {u.status or u.state}" for u in units)
     or "no containers running"
   )
   back = f" {go_back(app, backup)}" if backup else ""
-  logs_hint = logs_cmd or f"kelso logs {app}"
   raise RuntimeError(
-    f"{app} did not become healthy ({detail}). Check `{logs_hint}`.{back}"
+    f"{app} did not become healthy ({detail}). Check `kelso logs {app}`.{back}"
   )
 
 

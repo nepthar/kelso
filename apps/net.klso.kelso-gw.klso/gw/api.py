@@ -40,15 +40,15 @@ def needs(method: str, path: str) -> str:
 
 
 def refusal(e: Exception) -> JSONResponse:
-  status = (
-    404
-    if isinstance(e, (rules.NotFound, LookupError))
-    else 409
-    if isinstance(e, rules.Conflict)
-    else 400
-    if isinstance(e, ValueError)
-    else 502
-  )
+  match e:
+    case LookupError():
+      status = 404
+    case rules.Conflict():
+      status = 409
+    case ValueError():
+      status = 400
+    case _:
+      status = 502
   return JSONResponse({"error": str(e)}, status_code=status)
 
 

@@ -164,7 +164,7 @@ def test_begin_run_is_readable_before_finish(ctx):
 
 
 def test_activity_records_a_free_form_block(ctx):
-  with Action(ctx, "refresh", started_by="test", app="demo.app") as act:
+  with Action(ctx, "refresh", started_by="test", app=AppID("demo.app")) as act:
     logging.getLogger("kelso.operations").info("stopped")
     logging.getLogger("kelso.operations").info("started")
 
@@ -184,7 +184,7 @@ def test_activity_records_a_free_form_block(ctx):
 
 
 def test_activity_records_a_failure_and_reraises(ctx):
-  act = Action(ctx, "refresh", started_by="test", app="demo.app")
+  act = Action(ctx, "refresh", started_by="test", app=AppID("demo.app"))
   with pytest.raises(ValueError, match="volume is gone"), act:
     logging.getLogger("kelso.operations").info("stopping")
     raise ValueError("volume is gone")

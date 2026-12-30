@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, get_args
+from typing import Annotated, Any, Literal, Self, assert_never, get_args
 
 from pydantic import (
   BaseModel,
@@ -311,11 +311,15 @@ ConnectionEntry = Annotated[
 
 
 def connection_of(entry: MountEntry | WebEntry | HttpEntry) -> Connection:
-  if isinstance(entry, WebEntry):
-    return WebConnection(tuple(entry.hosts))
-  if isinstance(entry, HttpEntry):
-    return HttpConnection(entry.address)
-  return MountConnection(MOUNT_KINDS[entry.kind])
+  match entry:
+    case WebEntry(hosts=hosts):
+      return WebConnection(tuple(hosts))
+    case HttpEntry(address=address):
+      return HttpConnection(address)
+    case MountEntry(kind=kind):
+      return MountConnection(MOUNT_KINDS[kind])
+    case _:
+      assert_never(entry)
 
 
 class CronEntry(BaseModel):
@@ -580,18 +584,21 @@ def _validate_network(manifest: Manifest) -> list[str]:
   mode = manifest.app.network_mode
   network = False
   for name, entry in manifest.connections.items():
-    if isinstance(entry, MountEntry):
-      continue
-    network = True
     where = f"[connections.{name}]"
-    if isinstance(entry, HttpEntry):
-      errors.extend(f"{where}: {e}" for e in _http_errors(name, entry, manifest))
-      continue
-    for host in entry.hosts:
-      try:
-        endpoint_name(host)
-      except ValueError as e:
-        errors.append(f"{where}: {e}")
+    match entry:
+      case MountEntry():
+        continue
+      case HttpEntry():
+        errors.extend(f"{where}: {e}" for e in _http_errors(name, entry, manifest))
+      case WebEntry(hosts=hosts):
+        for host in hosts:
+          try:
+            endpoint_name(host)
+          except ValueError as e:
+            errors.append(f"{where}: {e}")
+      case _:
+        assert_never(entry)
+    network = True
   if mode == "host":
     if network:
       errors.append(
