@@ -83,7 +83,7 @@ def run_set_enabled(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     if args.name not in BUILTINS:
       raise ValueError(
         f"{args.name!r} is not one of kelso's own jobs ({', '.join(BUILTINS)}); "
-        f"for an app's cron job give the app and the job: `kelso cron disable APP JOB`"
+        f"for an app's cron job give the app and the job: `kelso cron {args.cron_command} APP JOB`"
       )
     set_builtin_enabled(ctx, args.name, enabled)
     return

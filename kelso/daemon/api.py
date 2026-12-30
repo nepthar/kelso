@@ -259,7 +259,7 @@ def create_app(jobs: JobRunner) -> FastAPI:
     with _http_errors(400):
       app = ctx.resolve_app_id(app_id)
       apply_app_config(app, ConfigResponse(body.values, tuple(body.unset)), ctx)
-    return get_app_config_request(str(app), _ctx_again(ctx))
+    return get_app_config_request(str(app), ctx)
 
   @app.get("/gateway-providers", tags=["config"])
   def list_gateway_providers(ctx: Ctx) -> dict:

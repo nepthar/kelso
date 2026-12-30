@@ -1,13 +1,10 @@
-import shlex
-
 from kelso.lib import config_edit
 from kelso.lib.apps import AppID
 from kelso.lib.config import expand_path
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.rootfs import run_as_root
 from kelso.lib.util import validate_identifier
 from kelso.lib.volumes import ORPHANED, volumes_on_disk
-from kelso.operations._common import logger
+from kelso.operations._common import logger, remove_as_root
 
 
 def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
@@ -23,12 +20,8 @@ def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
         f"no longer names can be removed this way"
       )
     for volume in orphans:
-      run_as_root(
-        f"remove the orphaned volume {volume.path}",
-        f"rm -rf -- {shlex.quote(str(volume.path.resolve()))}",
-        [volume.path.parent],
-      )
-      logger.info("Removed orphaned %s volume %s of %s", volume.kind, name, app_id)
+      if remove_as_root(volume.path):
+        logger.info("Removed orphaned %s volume %s of %s", volume.kind, name, app_id)
 
 
 def _check_path(ctx: KelsoCtx, raw: str, *, require_mount: bool) -> None:

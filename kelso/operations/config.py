@@ -46,26 +46,36 @@ def apply_app_config(
       for name, value in changed_values(app_config_request(spec, ctx), response, pin)
       if name not in response.unset
     ]
+    routes = {}
     for name, value in changed:
       if name in spec.config:
         validate_option(name, value)
-        store.set_config(name, spec.config[name].secret, value)
-    unset = [name for name in response.unset if unset_config(spec, store, name)]
-    for name, value in changed:
-      if name.startswith(VOLUME_PREFIX):
-        _bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
+      elif name.startswith(VOLUME_PREFIX):
+        _check_bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
       elif name.startswith(ROUTE_PREFIX):
         route = name.removeprefix(ROUTE_PREFIX)
-        store.set_route_assignment(route, parse_gateway_providers(route, value))
+        routes[route] = parse_gateway_providers(route, value)
+
+    for name, value in changed:
+      if name in spec.config:
+        store.set_config(name, spec.config[name].secret, value)
+      elif name.startswith(VOLUME_PREFIX):
+        store.set_bind(name.removeprefix(VOLUME_PREFIX), value)
+      elif name.startswith(ROUTE_PREFIX):
+        route = name.removeprefix(ROUTE_PREFIX)
+        store.set_route_assignment(route, routes[route])
       elif name.startswith(BACKUP_PREFIX):
         volume = name.removeprefix(BACKUP_PREFIX)
         store.set_backup_bulk(volume, value == "on")
       elif name == NETWORK_FIELD:
         store.set_network_mode(None if value == spec.network_mode else value)
+    unset = [name for name in response.unset if unset_config(spec, store, name)]
     return [name for name, _ in changed] + unset
 
 
-def _bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> None:
+def _check_bind(
+  spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx
+) -> None:
   app = spec.app
   vol = spec.volumes[volname]
   host_vol = ctx.config.host_volumes[host_volume_tag]
@@ -89,8 +99,6 @@ def _bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> N
       f"{host_vol.path}; mount the share, or clear require_mount on "
       f"[host_volume.{host_volume_tag}]"
     )
-
-  ctx.app_store(app).set_bind(volname, host_volume_tag)
 
 
 def apply_gateway_provider_config(

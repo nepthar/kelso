@@ -1,4 +1,3 @@
-import shlex
 import shutil
 import tomllib
 from dataclasses import dataclass, field
@@ -8,7 +7,6 @@ from pathlib import Path
 from kelso.lib.apps import AppID
 from kelso.lib.backup import (
   LINKS_FILE,
-  PRE_RESTORE,
   STATE_ROOT,
   backup_password_from,
   backups,
@@ -21,7 +19,6 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO
 from kelso.lib.restic import WRONG_PASSWORD, Restic, ResticError
-from kelso.lib.rootfs import run_as_root
 from kelso.operations._common import remove_as_root
 from kelso.operations.restore import RestorePlan, restore
 from kelso.operations.rm import PURGE, removal_plan, rm
@@ -47,13 +44,7 @@ def purge(ctx: KelsoCtx) -> list[AppID]:
         stop(app, ctx)
       rm(removal_plan(app, ctx, mode=PURGE), ctx)
     purged.append(app)
-  scratch = ctx.config.temp_root / "restore"
-  if scratch.exists():
-    run_as_root(
-      "remove what earlier restores left",
-      f"rm -rf -- {shlex.quote(str(scratch.resolve()))}",
-      [scratch.parent],
-    )
+  remove_as_root(ctx.config.temp_root / "restore")
   return purged
 
 
@@ -206,7 +197,7 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
     newest[backup.app] = backup
   for app, backup in sorted(newest.items()):
     try:
-      plan = RestorePlan(backup, is_latest_pre_restore=backup.reason == PRE_RESTORE)
+      plan = RestorePlan(backup)
       restore(plan, ctx, restic, backup_first=False)
       result.restored.append(str(app))
     except Exception as e:

@@ -309,8 +309,9 @@ def test_cron_names_what_it_does_not_know(kelso_env):
   assert kelso_env.run("load", APP).returncode == 0
   missing = kelso_env.run("cron", "disable", APP, "nope")
   assert "has no cron job 'nope'; its cron jobs: every-minute" in missing.stderr
-  builtin = kelso_env.run("cron", "disable", "nope")
+  builtin = kelso_env.run("cron", "enable", "nope")
   assert "is not one of kelso's own jobs" in builtin.stderr
+  assert "`kelso cron enable APP JOB`" in builtin.stderr
 
 
 def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):

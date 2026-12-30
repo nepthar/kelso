@@ -48,7 +48,7 @@ class RestorePlan:
   backup: Backup
   # No pre-restore backup is taken when undoing the last restore, or every undo
   # would make another and chase its own tail.
-  is_latest_pre_restore: bool
+  is_latest_pre_restore: bool = False
 
 
 @dataclass(frozen=True)
