@@ -1,116 +1,106 @@
 # Roadmap
 
-0.6 is done when:
+## What it takes to ship 0.6
 
-- Someone who could set up Home Assistant can set up a kelso host: paste one
-  command, finish in a browser, and start an app.
-- A person with an agent can write an app on their workstation and deploy it to
-  that host, running, published and backed up, without the agent guessing at
-  any step.
+A household can run an app someone made for them, share it deliberately
+and get their data back after a bad update. Use the same small app for
+the handoff, second deployment and restore so a saved entry ties the
+checks together. [Comments](../demo-apps/net.klso.demo-comments.klso/manifest.toml)
+shows the kind of app we mean.
 
-The first useful milestone is a five-minute operator handoff. Give an agent
-on a fresh workstation one hint that the home network runs Kelso. It should
-find the [workstation instructions](../kelso/agent_help/workstation.md),
-install the tool, use the help it ships and get a person editing a working
-app with `kelso start --dev`. They can save something and see it after a
-restart without needing access to the host.
+Check each box against the release candidate. Record the revision, host
+or client, result and any manual workaround alongside the check. An open
+box means the end-to-end result still needs confirmation.
 
-With a domain and gateway already set up, the operator should be able to
-review and deploy the folder in about five minutes of hands-on work. Anyone
-on the LAN can use the HTTPS link without a warning. Internet stays off.
-Name the first backup, make a second deployment that keeps the entry and
-practice restoring the app to the earlier point in time.
+### Set up a host
 
-Setting up a domain and a Cloudflare account stays the person's job: the docs
-say what to create and which permissions a token needs, and
-an agent can walk them through it.
+- [ ] **First install.** A new operator follows the [install guide](install.md)
+  on a clean machine, pastes one command, finishes in the browser and
+  starts an app. Try Ubuntu Server and Raspberry Pi OS over SSH with
+  password-prompting sudo.
+- [ ] **Trusted HTTPS.** A new operator follows the [gateway guide](../apps/net.klso.kelso-gw.klso/README.md)
+  to add a domain, use a Cloudflare DNS token limited to its zone and
+  obtain a certificate. A second LAN device opens the intended app over
+  HTTPS without a warning. The operator supplies the domain and account.
+- [ ] **Unattended restart.** Reboot a populated host. Check the gateway,
+  operator UI, services, restricted apps and their proxies. Open the UI
+  and an app by hostname without republishing routes by hand. An app
+  deliberately stopped stays stopped. Repeat after restarting Docker
+  while the host stays up.
 
-1.0 comes after a security review of kelso and kelso-gw.
+### Hand an app to the operator
 
-## Up Next
+- [ ] **Develop from public instructions.** Give a fresh agent the
+  [workstation guide](../kelso/agent_help/workstation.md) and access to
+  public help only. It builds an app with `kelso start --dev`, edits it
+  and shows that a saved entry survives a restart without host access.
+- [ ] **Publish in about five minutes.** With the host and domain ready,
+  time the operator's hands-on work using the [deployment guide](../kelso/agent_help/write-app.md).
+  Review access, supply settings, deploy and return a working LAN-only
+  HTTPS link. Save an entry on the host and identify its first backup.
+- [ ] **Deploy again.** Change the version and one permission. The
+  operator can see the access change before the app stops. Decline once
+  and verify the old app still works. Deploy again, accept, then check the
+  saved entry, the link, the effective access and the update backup ID.
+- [ ] **Recover a known point in time.** Let a scheduled backup run and
+  record its ID, time, version and included volumes. Verify the app came
+  back. Add another entry, then stop the app, restore that scheduled
+  backup and start it. Through the same HTTPS link, verify the earlier
+  entry is present and the later one is absent. Check the restored
+  settings and identify the pre-restore backup.
 
-0.6 priorities, in order.
+### Share the app and release
 
-- **A gateway that is safe to publish through.** Done: grants per hostname
-  and network, both containers read-only without root or
-  capabilities, a doc for a DNS token limited to one zone, and tests for the
-  admin page, header stripping, the sign-in flow and a visitor's address.
-  Still to do: run the hardened gateway on a live host as kelso loads it, and
-  get a certificate with a token limited to one zone. The note in kelso-gw's README stays until the rest of
-  that list is done (see Future ideas), and says 0.6 signs domain accounts in
-  from the internet with a password alone.
-- **Cloudflare Tunnel in front of kelso-gw.** A tested, documented path to the
-  gateway through a tunnel instead of forwarded ports.
-  - *Visitor address.* A setting names the header carrying a visitor's
-    address (such as `X-Forwarded-For` or `CF-Connecting-IP`) and which peers
-    to believe it from; other front proxies work the same way.
-  - *Internet access per route (design open).* A per-route switch in kelso-gw
-    for internet reachability, with kelso-gw managing the tunnel's hostnames
-    using its Cloudflare token. If it lands, the `cloudflare_tunnel` gateway
-    provider goes away. To settle first: the wider token this needs, and
-    whether `cloudflared` runs inside kelso-gw or stays its own app.
-- **First run, on real hardware.** `install.sh` and `kelso system init --web`
-  run on a fresh Ubuntu 26.04 VM. Still to do: the pasted command on Ubuntu
-  Server and on Raspberry Pi OS over ssh, with a sudo that asks for a password.
-- **Demo apps to copy.** Start with one working form that saves data, like
-  [Comments](../demo-apps/net.klso.demo-comments.klso/manifest.toml).
-  Default examples that need no external services to `restrict`. Keep
-  dependency downloads explicit in examples that need them. Follow with
-  FastAPI, Rails and static examples where they save the author work.
-  Separate starting points from demos that exercise a feature.
-- **The second deployment.** Deploy and update now check for missing settings
-  in the incoming bundle before stopping a running app. Next, show what
-  access would change and let the operator review it before the stop.
-  Report the backup and route outcome separately from container health.
-- **Jellyfin's TV and phone apps behind the gateway.** `open_paths` and
-  `login_paths` let an app find the server and sign in, and
-  `[sign_in.main.check]` lets its later calls through when Jellyfin vouches
-  for the token they carry. Treat browser sign-in across apps, playback on
-  a TV and playback after reopening the client as release checks. Infuse and
-  Swiftfin on iOS work. Swiftfin fetches item images with no token, so
-  `/items/*/images` is open. Still to try are Roku and Android TV apps,
-  a static API key (which `/Users/Me` may refuse where
-  `/System/Info` would not), and a client outside the LAN.
-- **Show where to end a client session.** The gateway's Status page lists
-  a client let through by a route's `check`, from memory, for an hour.
-  Direct the operator to the app that owns the token. Whether the gateway
-  should be able to ask the app to end one is still open.
+- [ ] **Household use.** A household member signs in at
+  `home.<sign-in domain>`, finds their apps and uses one. Check a second
+  account without the grant, then sign out and verify access ends.
+- [ ] **Internet access.** Exercise each [documented way in](../apps/net.klso.kelso-gw.klso/README.md#the-lan-and-the-internet)
+  from outside the LAN. For direct connections, Bouncer and Cloudflare
+  Tunnel, check a signed-in visit, a private hostname and turning access
+  back off. Document the observed limits, including where TLS ends,
+  visitor addresses, relay CAA requirements, password-only sign-in and
+  [direct access to app ports on the LAN](security.md#your-network-can-reach-your-apps-directly).
+- [ ] **Release instructions agree.** Compare the [README](../README.md),
+  installer, public guides, shipped agent help and release notes. Check
+  the version and commands against the candidate, including which build
+  supplies the relay.
 
-## Rest of 0.6
+Once all ten checks pass, follow the [release checklist](releases.md)
+to cut 0.6 and verify the published install.
 
-Smaller 0.6 work, roughly by priority.
+## LAN access
 
-- **`kelso cron run <app> <job> --wait` and `kelso cron runs <app>`.** Run a
-  scheduled job now; read past runs and their output.
-- **Routes guide.** Start with a LAN-only app on a real domain with a
-  trusted certificate. Show how to add gateway sign-in, then pass a user
-  name to the app. Cover the Cloudflare token, its permissions and the
-  tunnel path separately. Then cover Nginx Proxy Manager, Pangolin,
-  `route_address`, and assigning and checking routes. One sentence on
-  Tailscale: installed on the host, it already reaches apps by address and
-  port.
-- **Count out-of-memory kills.** kelsod listens to `docker events` for `oom`
-  and records `oom_kills/<app>`, shown beside the app's memory; `kelso doctor`
-  names an app that keeps being killed and says to raise its `mem_limit`.
-  Only the event stream works: the kernel's per-container count and docker's
-  `OOMKilled` reset when the container restarts.
-- **Notices in kelso-gw.** The admin page flags a route with no gateway sign-in
-  getting a lot of traffic, so an app published by accident is noticed. The
-  gateway already counts requests per route.
+The gateway has one LAN. Add trusted IPv4 or IPv6 ranges, such as a
+Tailnet subnet, with `extra_lan_subnets` in `kelso config kelso-gw --edit`.
+Those visitors share the same Local grants as everyone else on the LAN.
+There are no per-subnet grants. Check a direct visit from an added subnet
+with Internet off and confirm an outside visitor still cannot get in.
+The [request rules](sign-in.md#the-lan-and-the-internet) explain how
+the gateway treats forwarded traffic.
 
-## Direction after the first handoff
+## Follow-ups outside the release checklist
 
-Timing is open.
+- **App examples.** Keep [demos](../demo-apps/README.md) focused on one
+  feature each. Add restricted starting points for FastAPI, Rails and
+  static sites where they save authors work. Make downloads explicit.
+- **Jellyfin clients.** Infuse and Swiftfin on iOS have worked. Swiftfin
+  fetches item images without a token, so `/items/*/images` is open.
+  Check playback after reopening Roku and Android TV clients, static API
+  keys and a client outside the LAN. Show where to end an app-owned
+  session from the gateway's Status page.
+- **Routes guide.** Walk from LAN HTTPS through sign-in and passing a
+  username to an app. Cover route assignment, `route_address` and other
+  proxies including Nginx Proxy Manager and Pangolin.
+- **Operations.** Show missed backups, unusual traffic on routes without
+  sign-in and repeated out-of-memory kills. Count refused DNS questions
+  separately from connections. Let operators run an individual cron job
+  and read its past output.
+- **Publishing.** Report backup and route outcomes separately from
+  container health. Show who can reach each app from home and outside.
+- **Project listing.** Keep the GitHub description and topics in sync
+  with the README.
 
-- **A home page at `home.<domain>`.** The app list is there, with
-  icons and a direct link to each app's main route. Show the operator who can get in from home and from the internet.
-- **Simpler sign-in.** Keep one section per route. Explain who vouches for
-  whom and let a shared page grow into an app that reads `Remote-User`.
-  Keep client-specific work in the bundle.
-- **Restricted networking.** Show what is allowed after operator changes.
-  Count DNS questions refused by kproxy separately from connections.
-- **Operations.** Surface missed backups and changes that need attention,
-  with operator notifications to follow.
+1.0 comes after a security review of Kelso and kelso-gw.
 
 ## Future ideas
 
@@ -146,7 +136,6 @@ Parked post-0.6 reminders, not committed specs.
 - **`postgres` connection.** A manifest declares a `postgres` connection that
   kelso fills with a managed Postgres unit inside the app and generated
   credentials, keeping app and database backups whole.
-- **Private-network gateway provider.** Tailscale or similar.
 - **Host setup from the workstation.** `kelso host setup <host>` with a
   workstation-side host list, and a cloud-init `user-data` file.
 - **An internal domain with a certificate kelso-gw makes itself.** A step
@@ -192,14 +181,10 @@ Parked post-0.6 reminders, not committed specs.
 - **`kelso config <app> --edit` breaks on a long form.** A form with more rows
   than the terminal runs off the bottom.
 - **Fix edit mode.**
-- **Full loaded-manifest viewer on the app page.** Open the complete loaded
-  manifest in `kelso-ui`, not only the summary.
 - **"What kelso does to your containers" reference.** Document everything kelso
   adds beyond the manifest: `/etc/localtime`, log rotation (10 MB x 3),
   `restart: on-failure` and `kelso up` at boot, per-app private network,
   `kelso.*` labels, `KLSO_*` variables, and the `port_base` host port range.
-- **Release hygiene.** A changelog or release notes per tag, and a GitHub
-  description and topics that match the README.
 - **Provide stable (host) x (app) identifier.** Something like
   `${klso.app_uuid}`, derived from the host's master key and the app id.
 - **Support User UUIDs in sign_in protocol.** For services that identify users
