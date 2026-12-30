@@ -4,7 +4,7 @@ from kelso.lib import backup
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import Restic
-from kelso.operations.run import start, stop
+from kelso.operations.run import capture_running_pins, start, stop
 
 
 def backup_app(
@@ -50,6 +50,7 @@ def backup_app(
       with ctx.kelso_lock(by):
         running = bool(ctx.run_state(app).running_count)
         if running:
+          capture_running_pins(app, ctx)
           stop(app, ctx)
     try:
       restic.backup(

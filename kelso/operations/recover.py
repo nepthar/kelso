@@ -66,6 +66,7 @@ class RecoverResult:
   kelso_id: str
   restored: list[str] = field(default_factory=list)
   failed: list[str] = field(default_factory=list)
+  unpinned: dict[str, tuple[str, ...]] = field(default_factory=dict)
   linked: bool = False
   mirrored: list[str] = field(default_factory=list)
   unmirrored: list[str] = field(default_factory=list)
@@ -211,8 +212,10 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
   for app, backup in sorted(newest.items()):
     try:
       plan = restore_plan(app, backup.id, ctx, restic)
-      restore(plan, ctx, restic, backup_first=False)
+      restored = restore(plan, ctx, restic, backup_first=False)
       result.restored.append(str(app))
+      if restored.mutable_images:
+        result.unpinned[str(app)] = restored.mutable_images
     except Exception as e:
       logger.error("could not restore %s: %s", app, e)
       result.failed.append(f"{app}: {e}")

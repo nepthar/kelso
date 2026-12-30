@@ -19,7 +19,7 @@ from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
 from kelso.operations.backup import backup_app
 from kelso.operations.load import load
-from kelso.operations.run import start, stop
+from kelso.operations.run import capture_running_pins, start, stop
 from kelso.operations.updown import DEFAULT_WAIT, ensure_ready, go_back
 
 
@@ -116,7 +116,13 @@ def update(
       if running or start_after:
         _check_settings(spec, source, ctx)
       if running:
+        capture_running_pins(app, ctx, allow_unverified=True)
         stop(app, ctx)
+    old_pins = (
+      load_valid_pins(store.get_meta(IMAGE_PINS_META), old_spec)
+      if old_spec is not None
+      else {}
+    )
     name = None
     if backup:
       try:

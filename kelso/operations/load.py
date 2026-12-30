@@ -20,10 +20,9 @@ from kelso.lib.image_pins import (
   IMAGE_PINS_META,
   ImagePin,
   ensure_pins_for_spec,
-  explicit_pin_for,
   serialize_pins,
-  unit_platform,
   validate_pins_for_spec,
+  with_explicit_pins,
 )
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.logtab import LogTab
@@ -576,12 +575,7 @@ def load(
       if not version_change:
         _refuse_version_change(previous, spec)
       if image_pins is not None:
-        next_pins = validate_pins_for_spec(image_pins, spec)
-        for unit_name, unit in spec.run_units.items():
-          if unit_name not in next_pins and (
-            pin := explicit_pin_for(unit.image, unit_platform(unit))
-          ):
-            next_pins[unit_name] = pin
+        next_pins = with_explicit_pins(validate_pins_for_spec(image_pins, spec), spec)
       else:
         next_pins = ensure_pins_for_spec(spec, existing_pins, allow_pull=False)
       serialized_pins = serialize_pins(next_pins)

@@ -11,16 +11,22 @@ from kelso.lib.docker import (
   DockerError,
   DockerTimeout,
   KelsoRunUnitStatus,
+  container_image_id,
   docker_run_command,
   image_exists,
+  image_id,
   server_major,
 )
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.image_pins import (
   IMAGE_PINS_META,
+  cached_pin_for,
   ensure_pins_for_spec,
+  explicit_pin_for,
   load_valid_pins,
   serialize_pins,
+  unit_never_pulls,
+  unit_platform,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
@@ -107,7 +113,9 @@ def _ensure_start_pins(
   return run_data
 
 
-def _capture_running_pins(app: AppID, ctx: KelsoCtx) -> None:
+def capture_running_pins(
+  app: AppID, ctx: KelsoCtx, *, allow_unverified: bool = False
+) -> None:
   spec = ctx.readable_spec(app)
   store = ctx.existing_app_store(app) if spec is not None else None
   if spec is None or store is None:
@@ -122,6 +130,43 @@ def _capture_running_pins(app: AppID, ctx: KelsoCtx) -> None:
   pins = ensure_pins_for_spec(
     spec, existing_raw, running_containers=running, allow_pull=False
   )
+  unverified: list[str] = []
+  for unit_name, cid in sorted(running.items()):
+    unit = spec.run_units.get(unit_name)
+    if (
+      unit is None
+      or unit_name in pins
+      or explicit_pin_for(unit.image) is not None
+      or unit_never_pulls(unit)
+    ):
+      continue
+    platform = unit_platform(unit)
+    cid_img = container_image_id(cid)
+    resolved_cid_img = (
+      image_id(cid_img, platform=platform) if (cid_img and platform) else cid_img
+    )
+    tag_img = image_id(unit.image, platform=platform)
+    would_switch = (
+      cached_pin_for(unit.image, platform) is not None
+      or not image_exists(unit.image, platform=platform)
+      or (bool(tag_img) and resolved_cid_img != tag_img)
+    )
+    if would_switch:
+      unverified.append(f"{unit_name} ({unit.image})")
+  if unverified:
+    listed = ", ".join(unverified)
+    if allow_unverified:
+      logger.warning(
+        "Could not establish running image pin for %s (%s); continuing explicit update.",
+        app,
+        listed,
+      )
+    else:
+      raise ValueError(
+        f"Cannot establish the running image digest for {app} ({listed}); "
+        f"refusing to stop and risk switching builds. Run `kelso update {app}` "
+        f"to establish image pins explicitly."
+      )
   serialized = serialize_pins(pins)
   if serialized != existing_raw:
     store.set_meta(IMAGE_PINS_META, serialized)
@@ -284,7 +329,7 @@ def restart(app: AppID, ctx: KelsoCtx) -> LoadResult:
   with ctx.locked(f"restart {app}", app):
     refuse_restart(app, ctx)
     if ctx.run_state(app).running_count:
-      _capture_running_pins(app, ctx)
+      capture_running_pins(app, ctx)
       stop(app, ctx)
     return start(app, ctx)
 
@@ -387,7 +432,7 @@ def reload_app(
 
     check_same_version(app, bundle, ctx)
     if running:
-      _capture_running_pins(app, ctx)
+      capture_running_pins(app, ctx)
       stop(app, ctx)
     result = load(app, bundle, ctx, dev=dev)
     if running:

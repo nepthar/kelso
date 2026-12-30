@@ -31,6 +31,7 @@ from kelso.lib.image_pins import (
   load_valid_pins,
   parse_pins,
   read_pins_from_logtab,
+  with_explicit_pins,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest_diff import format_change, manifest_diff_view
@@ -445,7 +446,10 @@ def restore_preview(
       )
     if raw_config is not None:
       try:
-        saved_pins = parse_pins(read_pins_from_logtab(raw_config), spec=backup_spec)
+        saved_pins = with_explicit_pins(
+          parse_pins(read_pins_from_logtab(raw_config), spec=backup_spec),
+          backup_spec,
+        )
       except ValueError as e:
         backup_errors.append(f"Saved image pins in backup {backup.id} are invalid: {e}")
 
@@ -591,7 +595,9 @@ def _restore_from(
   saved_pins: dict[str, ImagePin] = {}
   if spec is not None:
     try:
-      saved_pins = parse_pins(read_pins_from_logtab(tree / "config.logtab"), spec=spec)
+      saved_pins = with_explicit_pins(
+        parse_pins(read_pins_from_logtab(tree / "config.logtab"), spec=spec), spec
+      )
     except ValueError as e:
       raise ValueError(
         f"Backup {plan.backup.id} of {app} has invalid image pins; "

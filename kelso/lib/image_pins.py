@@ -247,11 +247,25 @@ def explicit_pin_for(image: str, platform: str | None = None) -> ImagePin | None
   return ImagePin(declared=image, resolved=f"{repo}@{digest}", platform=platform)
 
 
-def local_matching_digests(declared: str, target: str | None = None) -> list[str]:
+def with_explicit_pins(
+  pins: Mapping[str, ImagePin], spec: AppSpec
+) -> dict[str, ImagePin]:
+  complete = dict(pins)
+  for unit_name, unit in spec.run_units.items():
+    if unit_name not in complete and (
+      pin := explicit_pin_for(unit.image, unit_platform(unit))
+    ):
+      complete[unit_name] = pin
+  return complete
+
+
+def local_matching_digests(
+  declared: str, target: str | None = None, *, platform: str | None = None
+) -> list[str]:
   decl_repo, _, _ = split_image_ref(declared)
   want = canonical_repo(decl_repo)
   found: list[str] = []
-  for ref in local_repo_digests(target or declared):
+  for ref in local_repo_digests(target or declared, platform=platform):
     key = canonical_ref_key(ref)
     if key is not None and key[0] == want and key[1] not in found:
       found.append(key[1])
@@ -264,7 +278,7 @@ def _pin_from_local(
   if explicit := explicit_pin_for(declared, platform):
     return explicit
   repo, _, _ = split_image_ref(declared)
-  digests = local_matching_digests(declared, target)
+  digests = local_matching_digests(declared, target, platform=platform)
   if len(digests) != 1:
     return None
   return ImagePin(declared=declared, resolved=f"{repo}@{digests[0]}", platform=platform)
@@ -282,15 +296,18 @@ def container_pin_for(
 
 
 def _verify_local_pin(pin: ImagePin) -> None:
-  if image_id(pin.resolved) is None:
-    raise ValueError(f"Pulled {pin.resolved}, but Docker could not verify it locally")
+  if image_id(pin.resolved, platform=pin.platform) is None:
+    plat = f" for platform {pin.platform}" if pin.platform else ""
+    raise ValueError(
+      f"Pulled {pin.resolved}{plat}, but Docker could not verify it locally"
+    )
 
 
 def resolve_and_pull_pin(
   image: str, platform: str | None = None, *, force_pull: bool = False
 ) -> ImagePin | None:
   if explicit := explicit_pin_for(image, platform):
-    if force_pull or image_id(explicit.resolved) is None:
+    if force_pull or image_id(explicit.resolved, platform=platform) is None:
       logger.info("Pulling %s", explicit.resolved)
       pull_image(explicit.resolved, platform=platform)
       _verify_local_pin(explicit)
@@ -309,7 +326,7 @@ def resolve_and_pull_pin(
 
   logger.info("Pulling %s", image)
   pulled_digest = pull_image(image, platform=platform)
-  digests = local_matching_digests(image)
+  digests = local_matching_digests(image, platform=platform)
   if is_valid_digest(pulled_digest):
     assert pulled_digest is not None
     pin = ImagePin(
@@ -398,7 +415,7 @@ def ensure_pins_for_spec(
     if pin := cached_pin_for(unit.image, platform):
       pins[unit_name] = pin
       continue
-    if not allow_pull or image_exists(unit.image):
+    if not allow_pull or image_exists(unit.image, platform=platform):
       continue
     if pin := pull_once(unit.image, platform):
       pins[unit_name] = pin
@@ -408,13 +425,14 @@ def ensure_pins_for_spec(
 def ensure_restored_pins(spec: AppSpec, pins: Mapping[str, ImagePin]) -> None:
   fetched: set[tuple[str, str | None]] = set()
   for unit_name, pin in sorted(pins.items()):
-    if image_id(pin.resolved) is not None:
+    if image_id(pin.resolved, platform=pin.platform) is not None:
       continue
+    plat = f" ({pin.platform})" if pin.platform else ""
     unit = spec.run_units[unit_name]
     if unit_never_pulls(unit):
       raise ValueError(
         f"Cannot restore {spec.app}: unit {unit_name!r} requires pinned image "
-        f"{pin.resolved}, which is not present locally and cannot be pulled."
+        f"{pin.resolved}{plat}, which is not present locally and cannot be pulled."
       )
     key = (pin.resolved, pin.platform)
     if key in fetched:
@@ -425,7 +443,7 @@ def ensure_restored_pins(spec: AppSpec, pins: Mapping[str, ImagePin]) -> None:
     except DockerError as e:
       raise ValueError(
         f"Cannot restore {spec.app}: unit {unit_name!r} needs pinned image "
-        f"{pin.resolved}, which could not be fetched from the registry. "
+        f"{pin.resolved}{plat}, which could not be fetched from the registry. "
         f"Nothing was changed.\n{e}"
       ) from e
     _verify_local_pin(pin)

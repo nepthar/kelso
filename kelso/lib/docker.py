@@ -200,8 +200,15 @@ def pull_image(image: str, *, platform: str | None = None) -> str | None:
   return found.group(1) if found else None
 
 
-def local_repo_digests(image: str) -> list[str]:
-  cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
+def local_repo_digests(image: str, *, platform: str | None = None) -> list[str]:
+  cmd = [
+    "image",
+    "inspect",
+    *(("--platform", platform) if platform else ()),
+    "--format",
+    "{{json .RepoDigests}}",
+    image,
+  ]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
     return []
@@ -209,8 +216,15 @@ def local_repo_digests(image: str) -> list[str]:
   return [str(ref) for ref in refs if isinstance(ref, str) and "@" in ref]
 
 
-def image_id(image: str) -> str | None:
-  cmd = ["image", "inspect", "--format", "{{.Id}}", image]
+def image_id(image: str, *, platform: str | None = None) -> str | None:
+  cmd = [
+    "image",
+    "inspect",
+    *(("--platform", platform) if platform else ()),
+    "--format",
+    "{{.Id}}",
+    image,
+  ]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
     return None
@@ -388,5 +402,11 @@ def server_major() -> int | None:
   return int(found[1]) if found else None
 
 
-def image_exists(tag: str) -> bool:
-  return docker_run_command(["image", "inspect", tag], check=False).returncode == 0
+def image_exists(tag: str, *, platform: str | None = None) -> bool:
+  cmd = [
+    "image",
+    "inspect",
+    *(("--platform", platform) if platform else ()),
+    tag,
+  ]
+  return docker_run_command(cmd, check=False).returncode == 0
