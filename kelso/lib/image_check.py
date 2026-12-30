@@ -3,14 +3,14 @@ is pulled: what an app runs stays as it was until `kelso update` pulls it.
 """
 
 import logging
-import subprocess
 
 from kelso.lib.apps import AppID
-from kelso.lib.docker import DockerError, has_buildx, registry_digest
+from kelso.lib.docker import DockerError, DockerTimeout, registry_digest
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.resolved_images import (
   image_digest,
+  is_valid_digest,
   load_resolved_images,
   unit_never_pulls,
 )
@@ -21,14 +21,6 @@ logger = logging.getLogger("kelso.image_check")
 
 
 def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
-  if not has_buildx():
-    logger.warning(
-      "Skipped checking images for newer builds: docker buildx is not "
-      "installed. Install docker's buildx plugin (`docker-buildx-plugin`, or "
-      "`docker-buildx` alongside Ubuntu's `docker.io`)."
-    )
-    return {}
-
   loaded: list[tuple[AppID, AppSpec, AppStore, dict[str, str]]] = []
   for app in sorted(ctx.inventory.loaded):
     try:
@@ -76,7 +68,11 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
 
 def _remote_digest(image: str) -> str | None:
   try:
-    return registry_digest(image)
-  except (DockerError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+    digest = registry_digest(image)
+  except (DockerError, DockerTimeout, OSError, ValueError) as e:
     logger.warning("Could not check %s for a newer build: %s", image, e)
     return None
+  if not is_valid_digest(digest):
+    logger.warning("Registry returned an invalid digest for %s: %r", image, digest)
+    return None
+  return digest

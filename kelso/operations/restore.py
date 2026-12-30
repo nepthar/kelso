@@ -422,15 +422,16 @@ def restore_preview(
 
   current_store = ctx.existing_app_store(app)
   current_resolved = (
-    load_resolved_images(current_store.list_resolved_images(), current_spec)
+    with_explicit_digests(
+      load_resolved_images(current_store.list_resolved_images(), current_spec),
+      current_spec,
+    )
     if current_spec is not None and current_store is not None
     else {}
   )
   image_changes = (
     diff_resolved_images(current_resolved, saved_resolved)
-    if backup_spec is not None
-    and saved_resolved is not None
-    and (current_resolved or saved_resolved)
+    if backup_spec is not None and saved_resolved is not None
     else ()
   )
 

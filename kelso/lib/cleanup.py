@@ -135,12 +135,14 @@ def _recorded_temp_sizes(ctx: KelsoCtx) -> dict[str, int]:
 
 
 def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
-  # Kelso's own: the root-filesystem helper, restic (which `image ls` names by
-  # tag even though kelso pins it by digest), and the current kproxy image.
+  # Kelso's own: the root-filesystem helper, restic (pulled by digest, so
+  # `image ls` may show it untagged with its digest), and the current kproxy image.
   named = {_normal(ROOTFS_IMAGE), _normal(RESTIC_IMAGE.partition("@")[0])}
   if (source := kproxy.source_dir()) is not None:
     named.add(_normal(kproxy.image_tag(source)))
   resolved_keys: set[tuple[str, str]] = set()
+  if restic_key := canonical_ref_key(RESTIC_IMAGE):
+    resolved_keys.add(restic_key)
   for raw_id in ctx.config.run_root.iterdir() if ctx.config.run_root.is_dir() else ():
     spec = ctx.loaded_spec(raw_id.name)
     if spec is None:
@@ -160,12 +162,10 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
   used = container_images()
   resolved_keys |= {k for ref in used if (k := canonical_ref_key(ref)) is not None}
   keep = named | {_normal(ref) for ref in used}
-  # A reference pinned by digest keeps every tag of its repository.
-  pinned = {ref.split("@")[0] for ref in keep if "@" in ref}
 
   unused = []
   for image in list_images():
-    if any(ref in keep or ref.rpartition(":")[0] in pinned for ref in image.refs):
+    if any(ref in keep for ref in image.refs):
       continue
     if any(canonical_ref_key(d) in resolved_keys for d in image.digests):
       continue

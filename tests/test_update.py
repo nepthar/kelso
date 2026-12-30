@@ -197,7 +197,6 @@ def test_update_refuses_a_source_that_no_longer_parses(kelso_env):
 def test_an_update_to_the_same_version_says_it_reloaded(kelso_env):
   write_bundle(kelso_env, "1.0")
   assert kelso_env.run("load", APP).returncode == 0
-  assert kelso_env.run("update", APP, "--no-backup").returncode == 0
   path = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
   path.write_text(path.read_text() + 'env = { NOTE = "edited" }\n')
   updated = kelso_env.run("update", APP)

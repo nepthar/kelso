@@ -510,6 +510,148 @@ def test_restore_verifies_explicit_manifest_digests_without_saved_metadata(kelso
   assert db.read_text() == "current"
 
 
+def test_reload_pull_failure_keeps_running_app_and_load_holds_only_app_lock(
+  kelso_env, monkeypatch
+):
+  import kelso.lib.resolved_images as ri
+
+  bundle = _write_bundle(kelso_env, "lock-app", _demo_manifest())
+  kelso_env.set_registry(_registry(DIGEST_A, ID_A))
+
+  # Verify load holds app_lock but NOT global kelso_lock while pulling over the network.
+  lock_states: list[tuple[bool, bool]] = []
+  real_resolve = ri.resolve_images_for_load
+  ctx = _ctx(kelso_env)
+
+  def spy_resolve(*args, **kwargs):
+    lock_states.append(
+      (ctx._app_filelock("lock-app").is_locked, ctx._kelso_lock.is_locked)
+    )
+    return real_resolve(*args, **kwargs)
+
+  monkeypatch.setattr(load_ops, "resolve_images_for_load", spy_resolve)
+  load("lock-app", bundle, ctx)
+  assert lock_states == [(True, False)]
+
+  assert kelso_env.run("start", "lock-app").returncode == 0
+  assert len(_containers(kelso_env)) == 1
+
+  # Change manifest image while registry is offline: reload fails BEFORE stopping the app.
+  (bundle / "manifest.toml").write_text(_demo_manifest(image=f"{REPO}:v2"))
+  kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
+  failed = kelso_env.run("reload", "lock-app")
+  assert failed.returncode == 1
+  assert len(_containers(kelso_env)) == 1
+  assert _ctx(kelso_env).app_store("lock-app").list_resolved_images() == {
+    "main": f"{IMG}@{DIGEST_A}"
+  }
+
+
+def test_incomplete_resolved_images_and_never_pull_explicit_digest(kelso_env):
+  two_units = f"""\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "{IMG}"
+
+[run.worker]
+image = "{IMG}"
+"""
+  bundle = _write_bundle(kelso_env, "partial", two_units)
+  kelso_env.set_registry(_registry(DIGEST_A, ID_A))
+  with pytest.raises(ValueError, match="Missing resolved image"):
+    load(
+      "partial",
+      bundle,
+      _ctx(kelso_env),
+      resolved_images={"main": f"{IMG}@{DIGEST_A}"},
+    )
+  assert not _ctx(kelso_env).is_loaded("partial")
+
+  # pull_policy = "never" with an explicit digest stays empty across load, update, and restore preview.
+  explicit_never = _demo_manifest(
+    image=f"{REPO}:v1@{DIGEST_A}",
+    extra='[run.main.compose]\npull_policy = "never"\n',
+  )
+  _write_bundle(kelso_env, "never-exp", explicit_never)
+  assert kelso_env.run("load", "never-exp").returncode == 0
+  assert _ctx(kelso_env).app_store("never-exp").list_resolved_images() == {}
+  taken = kelso_env.run("backup", "run", "never-exp")
+  assert taken.returncode == 0, taken.stderr
+  bid = taken.stdout.split("Backup ")[1].split()[0]
+
+  updated = kelso_env.run("update", "never-exp", "--no-backup")
+  assert updated.returncode == 0, updated.stderr
+  assert _ctx(kelso_env).app_store("never-exp").list_resolved_images() == {}
+  assert "newer image build" not in updated.stdout
+
+  preview = kelso_env.run("restore", "never-exp", bid, input="n\n", tty=True).stdout
+  assert "Image digests" not in preview
+
+
+def test_cleanup_preserves_untagged_restic_and_reclaims_unused_tags_beside_digest(
+  kelso_env,
+):
+  from kelso.lib.restic import RESTIC_IMAGE
+
+  restic_repo, _, restic_digest = split_image_ref(RESTIC_IMAGE)
+  kelso_env.set_images(
+    [
+      {
+        "ID": "sha256:" + "7" * 64,
+        "Repository": restic_repo,
+        "Tag": "<none>",
+        "Digest": restic_digest,
+        "Size": "20MB",
+      },
+      {
+        "ID": "sha256:" + "5" * 64,
+        "Repository": "alpine",
+        "Tag": "<none>",
+        "Digest": DIGEST_A,
+        "Size": "8MB",
+      },
+      {
+        "ID": "sha256:" + "6" * 64,
+        "Repository": "alpine",
+        "Tag": "3.18",
+        "Digest": DIGEST_B,
+        "Size": "8MB",
+      },
+    ]
+  )
+  kelso_env.set_containers(
+    [
+      {
+        "app_id": "",
+        "run_unit": "",
+        "id": "c-tagless",
+        "state": "running",
+        "image": f"alpine@{DIGEST_A}",
+      }
+    ]
+  )
+  shown = kelso_env.run("cleanup").stdout
+  assert "7" * 12 not in shown
+  assert "5" * 12 not in shown
+  assert "alpine:3.18" in shown
+
+
+def test_registry_digest_timeout_raises_docker_timeout(monkeypatch):
+  import subprocess
+
+  import kelso.lib.docker as docker_lib
+
+  def slow(*args, **kwargs):
+    raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs["timeout"])
+
+  monkeypatch.setattr(docker_lib.subprocess, "run", slow)
+  with pytest.raises(docker_lib.DockerTimeout, match="still running"):
+    docker_lib.registry_digest("alpine:latest", timeout=5)
+
+
 def _wait_for_registry(port: int, timeout: float = 15.0) -> None:
   import time
   import urllib.request

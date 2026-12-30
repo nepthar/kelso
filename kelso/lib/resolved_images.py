@@ -81,6 +81,10 @@ class ImageChange:
   def format(self) -> str:
     old = _short_digest(self.before) if self.before else "(unresolved)"
     new = _short_digest(self.after) if self.after else "(unresolved)"
+    if self.before and self.after and old == new:
+      old_decl = self.before.partition("@")[0]
+      new_decl = self.after.partition("@")[0]
+      return f"~ {self.unit}: {old_decl} → {new_decl} ({new})"
     return f"~ {self.unit} ({self.declared}): {old} → {new}"
 
 
@@ -128,28 +132,12 @@ def _validate_resolved_ref(unit: str, raw: object) -> str:
   return raw
 
 
-def validate_resolved_for_spec(
-  resolved: Mapping[str, str], spec: AppSpec
-) -> dict[str, str]:
-  validated: dict[str, str] = {}
-  for unit, raw in resolved.items():
-    ref = _validate_resolved_ref(unit, raw)
-    run_unit = spec.run_units.get(unit)
-    if run_unit is None:
-      raise ValueError(
-        f"Resolved image for unit {unit!r} does not match any run unit in {spec.app}"
-      )
-    if not _matches_declared(ref, run_unit.image):
-      raise ValueError(
-        f"Resolved image for unit {unit!r} ({ref}) does not match "
-        f"manifest image {run_unit.image!r}"
-      )
-    validated[unit] = ref
-  return validated
-
-
 def parse_resolved_images(
-  raw: object, *, spec: AppSpec | None = None, strict: bool = True
+  raw: object,
+  *,
+  spec: AppSpec | None = None,
+  strict: bool = True,
+  require_complete: bool = False,
 ) -> dict[str, str]:
   if raw is None:
     return {}
@@ -171,12 +159,45 @@ def parse_resolved_images(
       continue
     if spec is not None:
       run_unit = spec.run_units.get(unit)
-      if run_unit is None or not _matches_declared(ref, run_unit.image):
+      if run_unit is None:
         if strict:
-          validate_resolved_for_spec({unit: ref}, spec)
+          raise ValueError(
+            f"Resolved image for unit {unit!r} does not match any run unit in "
+            f"{spec.app}"
+          )
+        continue
+      if unit_never_pulls(run_unit):
+        if strict:
+          raise ValueError(
+            f"Unit {unit!r} in {spec.app} does not pull images and cannot have a "
+            f"resolved image"
+          )
+        continue
+      if not _matches_declared(ref, run_unit.image):
+        if strict:
+          raise ValueError(
+            f"Resolved image for unit {unit!r} ({ref}) does not match "
+            f"manifest image {run_unit.image!r}"
+          )
         continue
     parsed[unit] = ref
+  if spec is not None and require_complete:
+    missing = [
+      name
+      for name, run_unit in sorted(spec.run_units.items())
+      if not unit_never_pulls(run_unit) and name not in parsed
+    ]
+    if missing:
+      raise ValueError(
+        f"Missing resolved image(s) for {spec.app}: {', '.join(missing)}"
+      )
   return parsed
+
+
+def validate_resolved_for_spec(
+  resolved: Mapping[str, str], spec: AppSpec
+) -> dict[str, str]:
+  return parse_resolved_images(resolved, spec=spec, strict=True, require_complete=True)
 
 
 def load_resolved_images(raw: object, spec: AppSpec) -> dict[str, str]:
@@ -210,7 +231,9 @@ def explicit_digest_ref(image: str) -> str | None:
 def with_explicit_digests(resolved: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
   complete = dict(resolved)
   for unit_name, unit in spec.run_units.items():
-    if unit_name not in complete and (ref := explicit_digest_ref(unit.image)):
+    if unit_never_pulls(unit) or unit_name in complete:
+      continue
+    if ref := explicit_digest_ref(unit.image):
       complete[unit_name] = ref
   return complete
 
@@ -220,21 +243,17 @@ def _verify_local_image(ref: str) -> None:
     raise ValueError(f"Pulled {ref}, but Docker could not verify it locally")
 
 
-def resolve_and_pull_image(image: str, *, force_pull: bool = False) -> str:
-  if explicit := explicit_digest_ref(image):
-    if force_pull or image_id(explicit) is None:
-      logger.info("Pulling %s", explicit)
-      pull_image(explicit)
-      _verify_local_image(explicit)
-    return explicit
-
-  digest = registry_digest(image)
-  if not is_valid_digest(digest):
-    raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
-  resolved = f"{image}@{digest}"
-  logger.info("Pulling %s", resolved)
-  pull_image(resolved)
-  _verify_local_image(resolved)
+def resolve_and_pull_image(image: str) -> str:
+  resolved = explicit_digest_ref(image)
+  if resolved is None:
+    digest = registry_digest(image)
+    if not is_valid_digest(digest):
+      raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
+    resolved = f"{image}@{digest}"
+  if image_id(resolved) is None:
+    logger.info("Pulling %s", resolved)
+    pull_image(resolved)
+    _verify_local_image(resolved)
   return resolved
 
 

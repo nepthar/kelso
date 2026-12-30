@@ -98,10 +98,9 @@ def update(
   if start_after or ctx.run_state(app).running_count:
     _check_settings(spec, source, ctx)
 
-  candidate_images = resolve_images_for_load(spec, refresh=True)
-
   by = f"update {app}"
   with ctx.app_lock(app, by):
+    candidate_images = resolve_images_for_load(spec, refresh=True)
     store = ctx.app_store(app)
     previous = store.get_meta("loaded_version")
     old_spec = ctx.readable_spec(app)
@@ -161,8 +160,7 @@ def update(
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
         try:
-          started = start(app, ctx)
-          new_resolved = started.run_data.resolved_images
+          start(app, ctx)
         except (ValueError, RuntimeError) as e:
           if name is None:
             raise

@@ -180,17 +180,15 @@ def image_id(image: str) -> str | None:
   return found or None
 
 
-def has_buildx() -> bool:
-  result = subprocess.run([DOCKER, "buildx", "version"], capture_output=True)
-  return result.returncode == 0
-
-
 def registry_digest(image: str, timeout: float = 60) -> str:
   cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
   cmd.append(image)
-  result = subprocess.run(
-    [DOCKER, *cmd], capture_output=True, text=True, timeout=timeout
-  )
+  try:
+    result = subprocess.run(
+      [DOCKER, *cmd], capture_output=True, text=True, timeout=timeout
+    )
+  except subprocess.TimeoutExpired:
+    raise _timed_out(cmd, timeout) from None
   if result.returncode != 0:
     raise DockerError(cmd, result.returncode, result.stderr)
   return json.loads(result.stdout)

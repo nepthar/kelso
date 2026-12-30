@@ -45,6 +45,23 @@ class FakeDocker:
   def registry_path(self) -> Path:
     return self.state.with_name("fake-registry.json")
 
+  @property
+  def pulled_path(self) -> Path:
+    return self.state.with_name("fake-pulled.json")
+
+  def _pulled_keys(self) -> set[tuple[str, str]]:
+    if not self.pulled_path.exists():
+      return set()
+    return {tuple(pair) for pair in json.loads(self.pulled_path.read_text())}
+
+  def _mark_pulled_key(self, ref: str) -> None:
+    if (key := canonical_ref_key(ref)) is None:
+      return
+    keys = self._pulled_keys()
+    if key not in keys:
+      keys.add(key)
+      self.pulled_path.write_text(json.dumps(sorted(keys)))
+
   def _images(self) -> list[dict]:
     path = self.images_path
     return json.loads(path.read_text()) if path.exists() else []
@@ -240,28 +257,12 @@ class FakeDocker:
         if self._registry() is None:
           if fmt in (None, "json"):
             return 0, "", ""
-          if fmt == "{{.Id}}" and canonical_ref_key(target) is not None:
+          if fmt == "{{.Id}}" and canonical_ref_key(target) in self._pulled_keys():
             return 0, "sha256:" + hashlib.sha256(target.encode()).hexdigest() + "\n", ""
         return 1, "", f"Error: No such image: {target}\n"
-      if fmt == "{{json .RepoDigests}}":
-        return 0, json.dumps(found.get("RepoDigests") or []) + "\n", ""
       if fmt == "{{.Id}}":
         return 0, found["ID"] + "\n", ""
       return 0, json.dumps([found]) + "\n", ""
-    elif args[:1] == ["inspect"] and "--format" in args:
-      fmt = args[args.index("--format") + 1]
-      target = args[-1]
-      found_c = next((c for c in containers if c.get("id") == target), None)
-      if found_c is None:
-        return 1, "", f"Error: No such object: {target}\n"
-      if fmt == "{{.Image}}":
-        return 0, found_c.get("image_id", "") + "\n", ""
-      return 0, json.dumps([found_c]) + "\n", ""
-    elif args[:2] == ["buildx", "version"]:
-      reg = self._registry()
-      if reg is not None and reg.get("buildx", True):
-        return 0, "github.com/docker/buildx v0.18.0\n", ""
-      return 1, "", "docker: 'buildx' is not a docker command.\n"
     elif args[:3] == ["buildx", "imagetools", "inspect"]:
       reg = self._registry()
       target = args[-1]
@@ -277,6 +278,7 @@ class FakeDocker:
     elif args[:1] == ["pull"]:
       reg = self._registry()
       if reg is None:
+        self._mark_pulled_key(args[-1])
         return 0, "", ""
       target = args[-1]
       if reg.get("offline"):

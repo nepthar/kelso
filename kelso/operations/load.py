@@ -21,7 +21,6 @@ from kelso.lib.options import validate_option
 from kelso.lib.resolved_images import (
   resolve_images_for_load,
   validate_resolved_for_spec,
-  with_explicit_digests,
 )
 from kelso.lib.rootfs import show_to_docker
 from kelso.lib.run_layout import (
@@ -513,12 +512,13 @@ def _refuse_version_change(loaded: AppSpec | None, spec: AppSpec) -> None:
     )
 
 
-def check_same_version(app: AppID, bundle: Path, ctx: KelsoCtx) -> None:
+def check_same_version(app: AppID, bundle: Path, ctx: KelsoCtx) -> AppSpec | None:
   try:
     spec = load_bundle(bundle).app_spec()
   except ValueError:
-    return
+    return None
   _refuse_version_change(ctx.readable_spec(app), spec)
+  return spec
 
 
 def load(
@@ -530,7 +530,8 @@ def load(
   dev: bool = False,
   resolved_images: Mapping[str, str] | None = None,
 ) -> LoadResult:
-  with ctx.locked(f"load {app}", app):
+  by = f"load {app}"
+  with ctx.app_lock(app, by):
     if dev:
       refuse_dev_load(bundle, ctx)
     paths = ctx.loaded_paths(app)
@@ -570,49 +571,54 @@ def load(
       if not version_change:
         _refuse_version_change(previous, spec)
       if resolved_images is not None:
-        next_resolved = with_explicit_digests(
-          validate_resolved_for_spec(resolved_images, spec), spec
-        )
+        next_resolved = validate_resolved_for_spec(resolved_images, spec)
       else:
+        # Resolve and pull under app_lock only; never hold kelso_lock across network I/O.
         next_resolved = resolve_images_for_load(spec, existing_resolved)
     except Exception:
       _discard_incoming(run_path)
       raise
-    _commit_incoming(paths, incoming)
 
-    store = ctx.app_store(app)
-    store.clear_flags(ROUTES_UNPUBLISHED)
-    store.set_meta("origin", str(bundle))
-    store.set_meta("dev", dev or None)
-    store.set_resolved_images(next_resolved)
-    store.set_meta(
-      "loaded_by",
-      {
-        "version": kelso.RELEASE,
-        "channel": kelso.INSTALLED_REF or "",
-        "commit": kelso.INSTALLED_COMMIT or "",
-        "source": kelso.INSTALLED_FROM or "",
-      },
-    )
+    with ctx.kelso_lock(by):
+      try:
+        _commit_incoming(paths, incoming)
+      except Exception:
+        _discard_incoming(run_path)
+        raise
 
-    # On the way down: routes are re-derived below, and may come back under a
-    # different name, so what was published goes first.
-    if was_loaded:
-      take_down_routes(app, ctx)
+      store = ctx.app_store(app)
+      store.clear_flags(ROUTES_UNPUBLISHED)
+      store.set_meta("origin", str(bundle))
+      store.set_meta("dev", dev or None)
+      store.set_resolved_images(next_resolved)
+      store.set_meta(
+        "loaded_by",
+        {
+          "version": kelso.RELEASE,
+          "channel": kelso.INSTALLED_REF or "",
+          "commit": kelso.INSTALLED_COMMIT or "",
+          "source": kelso.INSTALLED_FROM or "",
+        },
+      )
 
-    generate_missing_config(spec, ctx.app_store(spec.app))
-    if not dev:
-      _apply_default_route_assignments(spec, ctx)
+      # On the way down: routes are re-derived below, and may come back under a
+      # different name, so what was published goes first.
+      if was_loaded:
+        take_down_routes(app, ctx)
 
-    try:
-      run_data = materialize(spec, ctx)
-    except Exception:
-      record_app_status("load-failed", app, ctx)
-      raise
+      generate_missing_config(spec, ctx.app_store(spec.app))
+      if not dev:
+        _apply_default_route_assignments(spec, ctx)
 
-    if previous:
-      _warn_dropped_volumes(previous, spec)
-    store.set_meta("loaded_at", now_ts())
-    store.set_meta("loaded_version", spec.version)
-    record_app_status("loaded", app, ctx, version=spec.version)
-    return LoadResult(spec, run_data)
+      try:
+        run_data = materialize(spec, ctx)
+      except Exception:
+        record_app_status("load-failed", app, ctx)
+        raise
+
+      if previous:
+        _warn_dropped_volumes(previous, spec)
+      store.set_meta("loaded_at", now_ts())
+      store.set_meta("loaded_version", spec.version)
+      record_app_status("loaded", app, ctx, version=spec.version)
+      return LoadResult(spec, run_data)
