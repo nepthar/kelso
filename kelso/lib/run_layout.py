@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 import yaml
 
@@ -16,6 +16,7 @@ from kelso.lib.connections import (
   CONN_KEY_PREFIX,
   HttpConnection,
   MountConnection,
+  WebConnection,
   guest_path,
   network_connections,
   web_rules,
@@ -260,29 +261,30 @@ def _load_connections(
 ) -> dict[str, ResolvedConnection]:
   resolved = {}
   for name, conn in spec.connections.items():
-    if not isinstance(conn, MountConnection):
-      properties = {}
-      if isinstance(conn, HttpConnection):
+    match conn:
+      case WebConnection():
+        resolved[name] = ResolvedConnection(None, "", {})
+      case HttpConnection():
         # Without kproxy nothing answers the name, so the app gets the address.
         reached = name if mode in PROXIED_MODES else addresses.get(name, "")
-        properties = conn.properties(reached)
-      resolved[name] = ResolvedConnection(None, "", properties)
-      continue
-    kind = conn.kind
-    host_path = kind.host_path(config)
-    if not host_path.exists():
-      issues.append(
-        ConfigIssue(
-          f"connection {name}: {kind.name} needs {host_path}, which does not exist",
-          f"Make {host_path} available on this machine, or drop the connection",
-          load_blocking=True,
+        resolved[name] = ResolvedConnection(None, "", conn.properties(reached))
+      case MountConnection(kind=kind):
+        host_path = kind.host_path(config)
+        if not host_path.exists():
+          issues.append(
+            ConfigIssue(
+              f"connection {name}: {kind.name} needs {host_path}, which does not exist",
+              f"Make {host_path} available on this machine, or drop the connection",
+              load_blocking=True,
+            )
+          )
+          continue
+        mounted = guest_path(name)
+        resolved[name] = ResolvedConnection(
+          host_path, mounted, kind.properties(config, mounted)
         )
-      )
-      continue
-    mounted = guest_path(name)
-    resolved[name] = ResolvedConnection(
-      host_path, mounted, kind.properties(config, mounted)
-    )
+      case _:
+        assert_never(conn)
   return resolved
 
 

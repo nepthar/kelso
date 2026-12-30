@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, assert_never
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
@@ -89,6 +89,8 @@ def start(
       if entry_path:
         result["entry_path"] = entry_path
       return result
+    case other:
+      assert_never(other)
 
 
 def end(ctx: KelsoCtx, app: AppID, route: str, session_id: str | None) -> dict:

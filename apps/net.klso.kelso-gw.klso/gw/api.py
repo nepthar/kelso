@@ -41,7 +41,7 @@ def needs(method: str, path: str) -> str:
 
 def refusal(e: Exception) -> JSONResponse:
   match e:
-    case rules.NotFound() | LookupError():
+    case LookupError():
       status = 404
     case rules.Conflict():
       status = 409

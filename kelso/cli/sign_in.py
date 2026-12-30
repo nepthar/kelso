@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+from typing import assert_never
 
 from kelso.daemon.sign_in import answer
 from kelso.lib.kelso import KelsoCtx
@@ -62,3 +63,5 @@ def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     case HeaderSignIn(headers=headers, secret_headers=secret):
       for name, value in headers.items():
         print(f"{name}: {SECRET_SHOWN if name in secret else value}")
+    case other:
+      assert_never(other)
