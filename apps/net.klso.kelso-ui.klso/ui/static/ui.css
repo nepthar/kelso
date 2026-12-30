@@ -16,6 +16,9 @@
 .cfg-form .cfg-actions { display: none; gap: 6px; margin: 0; padding: 7px 12px; }
 .cfg-form.is-dirty .cfg-actions, .cfg-form .cfg-actions.form-buttons { display: flex; }
 .cfg-form td.field :is(input, select) { width: 16em; max-width: 100%; }
+.unset { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; }
+.unset .mdi { width: 16px; height: 16px; }
+.unset input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .multi-pick { position: relative; width: 12em; max-width: 100%; }
 .multi-pick summary {
   position: relative; display: flex; align-items: center; height: 24px; padding: 0 22px 0 10px;
@@ -38,6 +41,11 @@
 .multi-pick summary::after { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
 .multi-pick-menu { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; }
 .multi-pick-menu label:hover { background: var(--strip); }
+.unset { border-radius: 3px; color: var(--off); }
+label.unset { color: var(--ink-2); }
+label.unset:hover { background: var(--strip); }
+label.unset:has(:checked) { color: var(--panel); background: var(--ink); }
+label.unset:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; }
 .cfg-form .cfg-actions, .net-actions { border-top: 1px solid var(--strip); }
 .routes-pick td.field select { width: 22em; }
 .net-stamp { margin: 0; }

@@ -29,13 +29,15 @@
 {%- endif %}
 {%- endmacro %}
 
-{#- Where an app config value comes from, and a box that puts it back to the
-  manifest's default: checked, it posts `unset=<name>`. -#}
+{#- One icon for where an app config value comes from. On a value that can go
+  back to the manifest's default it is a checkbox: checked, it posts
+  `unset=<name>` with Save. -#}
 {% macro _source(f) -%}
-{%- set words = {'default': 'default', 'set': 'set by you', 'generated': 'generated', 'published': 'kept while published'} %}
-{{ words.get(f.get('source'), '') }}
+{%- set words = {'default': 'Default', 'generated': 'Generated', 'published': 'Kept while published'} %}
 {%- if f.get('can_unset') %}
-<label title="Put it back to the manifest's default"><input type="checkbox" name="unset" value="{{ f.name }}"> unset</label>
+<label class="unset" title="Unset"><input type="checkbox" name="unset" value="{{ f.name }}" aria-label="Unset {{ f.name }}">{{ mdi('undo') }}</label>
+{%- elif f.get('source') in words %}
+<span class="unset" title="{{ words[f.source] }}" role="img" aria-label="{{ words[f.source] }}">{{ mdi('undo') }}</span>
 {%- endif %}
 {%- endmacro %}
 
@@ -47,7 +49,7 @@
   {%- if f.name in missing %}<span class="req" title="Required, not set">required</span>{% endif %}</td>
   <td class="field">{{ _control(f) }}</td>
   {%- if sourced %}
-  <td class="muted">{{ _source(f) }}</td>
+  <td>{{ _source(f) }}</td>
   {%- endif %}
   <td class="muted wrap">{{ f.get('desc') or '' }}</td></tr>
 {% endfor %}

@@ -352,10 +352,10 @@ def test_config_form(client, fake):
   assert 'name="set.route.main"' not in basic
   assert '<input type="hidden" name="action" value="config">' in form
   subdomain = options.split('name="set.subdomain"')[1].split("</tr>")[0]
-  assert "set by you" in subdomain
-  assert '<input type="checkbox" name="unset" value="subdomain">' in subdomain
+  assert '<label class="unset" title="Unset">' in subdomain
+  assert '<input type="checkbox" name="unset" value="subdomain"' in subdomain
   debug = advanced.split('name="set.debug"')[1].split("</tr>")[0]
-  assert "default" in debug and 'name="unset"' not in debug
+  assert '<span class="unset" title="Default"' in debug and 'name="unset"' not in debug
 
 
 def test_routes_tab_picks_providers_and_a_primary_url(client, fake):
@@ -483,6 +483,8 @@ def test_app_volumes_biggest_first(client, fake):
   sizes = re.findall(r'<td class="muted">([^<]*)</td>\s*<td class="act">', table)
   # 601653 B, 864 B, 0 B, then the one not measured yet.
   assert sizes == ["587.6 KB", "864.0 B", "0.0 B", ""]
+  assert "<th>Backed Up?</th>" in table
+  assert re.findall(r"<td>(yes|)</td>", table) == ["yes", "yes", "", "yes"]
 
 
 def test_only_an_orphaned_volume_is_flagged_and_deletable(client, fake):
@@ -536,6 +538,19 @@ def test_backups_page_shows_the_last_run_and_each_backup(client, fake):
   rows = text.split("<tbody>")[-1].split("<tr>")[1:]
   assert len(rows) == 2
   assert '"backup": "20260923-030000"' in rows[0] or "20260923-030000" in rows[0]
+
+
+def test_backups_page_says_once_that_a_run_did_not_finish(client, fake, monkeypatch):
+  cut = {**fakekelsod.BACKUPS["last_scheduled"], "finished": False, "failed": []}
+  monkeypatch.setitem(fakekelsod.BACKUPS, "last_run", cut)
+  monkeypatch.setitem(fakekelsod.BACKUPS, "last_scheduled", cut)
+  monkeypatch.setitem(fakekelsod.BACKUPS, "scheduled_failures", ["it did not finish"])
+  text = client.get("/backups").text
+  last_run = text.split("Last run</td>")[1].split("</tr>")[0]
+  assert '<span class="tag">scheduled</span>' in last_run
+  assert "did not finish</span>" in last_run
+  assert "it did not finish" not in text
+  assert text.count("Kelso stopped before a run ended") == 1
 
 
 def test_backups_page_marks_an_overdue_schedule(client, fake, monkeypatch):
@@ -1262,10 +1277,10 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "<div>main:/app</div>" in rows["ui"] and "&lt;i" in rows["ui"]
   assert "<div>main:/tls</div>" in rows["tls"]
   assert "not bound" in rows["conn"]
-  assert "<th>Next backup</th>" in card
-  assert "Included" in rows["ui"] and "Loaded bundle" in rows["ui"]
-  assert "Excluded" in rows["media"] and "Host folder" in rows["media"]
-  assert "Included" not in rows["tls"] and "Excluded" not in rows["tls"]
+  assert "<th>Backed Up?</th>" in card
+  assert '<td title="Loaded bundle">yes</td>' in rows["ui"]
+  assert ">yes<" not in rows["media"] and "Host folder" in rows["media"]
+  assert ">yes<" not in rows["tls"]
   assert fakekelsod.APP_DETAIL["backup_note"] in card
   units = text.split('id="units">')[1].split("</details>")[0]
   assert "<h3>Volumes</h3>" not in units
