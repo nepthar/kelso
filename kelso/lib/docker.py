@@ -4,7 +4,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -18,6 +18,7 @@ from kelso.lib.spec import KELSO_APP_ID_LABEL, KELSO_RUN_UNIT_LABEL
 logger = getLogger("kelso.docker")
 
 DOCKER = "docker"
+MIN_DOCKER = 28
 
 _output_sink: ContextVar[TextIOBase | None] = ContextVar(
   "docker_output_sink", default=None
@@ -164,10 +165,7 @@ def container_images() -> set[str]:
 
 
 def remove_image(image: DockerImage) -> None:
-  cmd = ["image", "rm", *(image.refs or (image.id,))]
-  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
-  if result.returncode != 0:
-    raise DockerError(cmd, result.returncode, result.stderr)
+  docker_output(["image", "rm", *(image.refs or (image.id,))])
 
 
 def pull_image(image: str) -> None:
@@ -187,16 +185,7 @@ def is_valid_digest(raw: str) -> bool:
 
 def registry_digest(image: str, timeout: float = 60) -> str:
   cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
-  cmd.append(image)
-  try:
-    result = subprocess.run(
-      [DOCKER, *cmd], capture_output=True, text=True, timeout=timeout
-    )
-  except subprocess.TimeoutExpired:
-    raise _timed_out(cmd, timeout) from None
-  if result.returncode != 0:
-    raise DockerError(cmd, result.returncode, result.stderr)
-  digest = json.loads(result.stdout)
+  digest = json.loads(docker_output([*cmd, image], timeout=timeout))
   if not isinstance(digest, str) or not is_valid_digest(digest):
     raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
   return digest
@@ -317,9 +306,9 @@ def docker_run_command(
 def docker_output(
   cmd: list[str],
   *,
-  cwd: Path,
-  env: dict[str, str],
-  timeout: float,
+  cwd: Path | None = None,
+  env: Mapping[str, str] = {},
+  timeout: float | None = None,
 ) -> str:
   try:
     result = subprocess.run(
@@ -337,11 +326,6 @@ def docker_output(
   return result.stdout
 
 
-def server_major() -> int | None:
-  try:
-    data = docker_run_command(["version"]).data
-  except (DockerError, OSError):
-    return None
-  server = data[0].get("Server") if data and isinstance(data[0], dict) else None
-  found = re.match(r"(\d+)\.", (server or {}).get("Version", ""))
-  return int(found[1]) if found else None
+def docker_info() -> dict:
+  data = docker_run_command(["info"]).data
+  return data[0] if data else {}

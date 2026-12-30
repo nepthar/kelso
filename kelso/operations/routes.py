@@ -50,6 +50,8 @@ def preflight_app_routes(routes: list[tuple[str, RouteSpec]], ctx: KelsoCtx) -> 
 
 
 def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
+  if not run_data.routes:
+    return
   holders = ctx.kelso_db.subdomain_holders()
   running = running_apps()
   app = run_data.app

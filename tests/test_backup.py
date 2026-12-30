@@ -410,7 +410,7 @@ def test_backup_run_reports_when_the_repository_fails_its_check(kelso_env):
   (kelso_env.root / "backups" / "corrupt").touch()
   checked = kelso_env.run("backup", "run", BASIC)
   assert checked.returncode == 1
-  assert "repository contains errors" in checked.stderr
+  assert checked.stderr.count("repository contains errors") == 1
 
 
 def test_update_skips_full_repository_check(kelso_env):
@@ -940,11 +940,13 @@ def test_restore_refuses_if_app_starts_after_plan(kelso_env, backup_first):
   assert marker.read_text() == "current"
 
 
-def test_restore_does_not_ignore_container_state_errors(kelso_env, monkeypatch):
+def test_container_state_errors_leave_the_loaded_app_intact(kelso_env, monkeypatch):
   import subprocess
 
   import kelso.lib.docker as docker_lib
+  from kelso.operations.recover import purge
   from kelso.operations.restore import restore_preview
+  from kelso.operations.run import reload_app
 
   app_id = AppID("ports-demo")
   assert kelso_env.run("load", app_id).returncode == 0
@@ -963,18 +965,21 @@ def test_restore_does_not_ignore_container_state_errors(kelso_env, monkeypatch):
     return real_run(argv, *args, **kwargs)
 
   monkeypatch.setattr(docker_lib.subprocess, "run", failing_ps)
-  with pytest.raises(
-    docker_lib.DockerError, match="Cannot connect to the Docker daemon"
+  marker = ctx.loaded_paths(app_id).bundle_path_in_run / "marker"
+  marker.write_text("original")
+  bundle = ctx.inventory.bundle(app_id).path
+  for operation in (
+    lambda: restore_plan(app_id, backup_id, ctx, restic),
+    lambda: restore_preview(app_id, backup_id, ctx, restic),
+    lambda: restore(plan, ctx, restic),
+    lambda: reload_app(app_id, bundle, ctx),
+    lambda: purge(ctx),
   ):
-    restore_plan(app_id, backup_id, ctx, restic)
-  with pytest.raises(
-    docker_lib.DockerError, match="Cannot connect to the Docker daemon"
-  ):
-    restore_preview(app_id, backup_id, ctx, restic)
-  with pytest.raises(
-    docker_lib.DockerError, match="Cannot connect to the Docker daemon"
-  ):
-    restore(plan, ctx, restic)
+    with pytest.raises(
+      docker_lib.DockerError, match="Cannot connect to the Docker daemon"
+    ):
+      operation()
+    assert marker.read_text() == "original"
 
 
 def test_restore_safety_backup_preserves_excluded_bulk_being_replaced(

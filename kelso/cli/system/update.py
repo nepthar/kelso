@@ -1,5 +1,4 @@
 import argparse
-import shutil
 import subprocess
 
 import kelso
@@ -38,10 +37,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       '  uv tool install --force "git+https://github.com/nepthar/kelso@latest"\n'
       "  kelso system update --post"
     )
-  uv = shutil.which("uv")
-  if uv is None:
-    raise RuntimeError("uv is not on PATH, and kelso is installed with it.")
-
   if release.pinned():
     print(
       f"kelso {kelso.VERSION} is pinned to {kelso.INSTALLED_REF}. To follow "
@@ -62,7 +57,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   # Its output is the terminal's. From here this process is the old kelso, with
   # the new one's files under it, so the new one does the rest.
   source = f"git+{kelso.INSTALLED_FROM}@{update.ref}"
-  if subprocess.run([uv, "tool", "install", "--force", source]).returncode:
+  if subprocess.run(["uv", "tool", "install", "--force", source]).returncode:
     raise RuntimeError("uv could not install it; see its output above.")
   kelso_bin = str(service.kelsod_path().with_name("kelso"))
   post = [kelso_bin, "system", "update", "--post"]

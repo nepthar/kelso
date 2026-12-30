@@ -1,4 +1,5 @@
 import re
+import shutil
 import socket
 import time
 from dataclasses import dataclass
@@ -11,10 +12,15 @@ from kelso.lib.backup import (
   shares_kelso_disk,
   stamp,
 )
-from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_major
+from kelso.lib.docker import (
+  DOCKER,
+  MIN_DOCKER,
+  DockerError,
+  docker_info,
+  docker_output,
+)
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.kproxy import docker_too_old
 from kelso.lib.observations import DEGRADED, DOWN, AppObservation
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
@@ -38,15 +44,18 @@ class DoctorPrognosis:
 
 
 def diagnose(ctx: KelsoCtx) -> DoctorPrognosis:
-  return diagnose_host(ctx, ctx.observations(), backup_health(ctx))
+  tools, info = check_tools()
+  apps = ctx.observations() if info else ()
+  host = diagnose_host(ctx, apps, backup_health(ctx))
+  return DoctorPrognosis(
+    (*tools, *host.problems), (*host.warnings, *_docker_warnings(info))
+  )
 
 
 def diagnose_host(
   ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
 ) -> DoctorPrognosis:
-  tools, info = _check_tools()
   problems = [
-    *tools,
     *kelsod_problems(ctx),
     *_volume_problems(ctx),
     *_catalog_problems(ctx),
@@ -57,7 +66,6 @@ def diagnose_host(
   warnings = [
     *_repo_warnings(ctx),
     *_backup_warnings(ctx, health),
-    *_docker_warnings(info),
   ]
   for observation in apps:
     subject = observation.app_id
@@ -96,21 +104,23 @@ def _secret_problems(ctx: KelsoCtx) -> list[Finding]:
 MIN_GIT = (2, 25)
 
 
-def tool_problems() -> list[Finding]:
-  problems, _ = _check_tools()
-  return problems
-
-
-def _check_tools() -> tuple[list[Finding], list[dict]]:
-  info = []
+def check_tools() -> tuple[list[Finding], dict]:
   findings = []
+  if shutil.which("uv") is None:
+    findings.append(
+      Finding("uv", "Install uv and put it on PATH so kelso can update itself.")
+    )
   try:
     version = git("--version")
   except RuntimeError as e:
     findings.append(Finding("git", f"{e}. Kelso mirrors repos with it."))
   else:
     found = re.search(r"(\d+)\.(\d+)", version)
-    if found and (int(found[1]), int(found[2])) < MIN_GIT:
+    if not found:
+      findings.append(
+        Finding("git", f"Cannot determine the git version from {version!r}")
+      )
+    elif (int(found[1]), int(found[2])) < MIN_GIT:
       findings.append(
         Finding(
           "git",
@@ -120,33 +130,57 @@ def _check_tools() -> tuple[list[Finding], list[dict]]:
       )
 
   try:
-    info = docker_run_command(["info"]).data
+    info = docker_info()
   except DockerError as e:
     findings.append(Finding("the docker daemon", _docker_unreachable(e.stderr)))
+    info = {}
   except OSError:
-    findings.append(Finding("the docker daemon", "docker is not installed."))
+    return [*findings, Finding("the docker daemon", "docker is not installed.")], {}
   else:
-    if _rootless(info):
+    findings.extend(_engine_problems(info))
+
+  for plugin in ("compose", "buildx"):
+    try:
+      docker_output([plugin, "version"])
+    except DockerError:
       findings.append(
         Finding(
-          "the docker daemon",
-          "docker is running rootless, which kelso does not support yet: "
-          "backups and restores read volume files as root and would "
-          "silently miss them. Use rootful docker, with this user in the "
-          "docker group.",
+          f"docker {plugin}",
+          f"`{DOCKER} {plugin} version` failed. Install the docker {plugin} plugin.",
         )
       )
+  return findings, info
 
-  try:
-    docker_run_command(["compose", "version"])
-  except (DockerError, OSError):
+
+def _engine_problems(info: dict) -> list[Finding]:
+  findings = []
+  version = info.get("ServerVersion") or ""
+  major = version.partition(".")[0]
+  if not major.isdecimal():
     findings.append(
       Finding(
-        "docker compose",
-        f"`{DOCKER} compose version` failed. Install the docker compose plugin.",
+        "the docker daemon",
+        f"cannot determine the Docker server version from {version!r}",
       )
     )
-  return findings, info
+  elif int(major) < MIN_DOCKER:
+    findings.append(
+      Finding(
+        "the docker daemon",
+        f"docker {major} is older than {MIN_DOCKER}. Upgrade Docker Engine.",
+      )
+    )
+  if any("name=rootless" in option for option in info.get("SecurityOptions") or []):
+    findings.append(
+      Finding(
+        "the docker daemon",
+        "docker is running rootless, which kelso does not support yet: "
+        "backups and restores read volume files as root and would "
+        "silently miss them. Use rootful docker, with this user in the "
+        "docker group.",
+      )
+    )
+  return findings
 
 
 def _docker_unreachable(stderr: str) -> str:
@@ -159,11 +193,6 @@ def _docker_unreachable(stderr: str) -> str:
     )
   detail = stderr.strip().splitlines()[-1] if stderr.strip() else "no output"
   return f"`{DOCKER} info` failed ({detail}). Is docker installed and running?"
-
-
-def _rootless(info: list[dict]) -> bool:
-  options = (info[0].get("SecurityOptions") or []) if info else []
-  return any("name=rootless" in option for option in options)
 
 
 # kelsod records host metrics when it starts and every 5 minutes after.
@@ -237,11 +266,9 @@ def _next_scheduled(health: BackupHealth) -> str:
   return f"Another was due at {at}" if health.overdue else f"The next runs at {at}"
 
 
-def _docker_warnings(info: list[dict]) -> list[Finding]:
-  major = server_major()
-  problem = docker_too_old(major) if major is not None else None
-  findings = [Finding("the docker daemon", problem)] if problem else []
-  if info and info[0].get("MemoryLimit") is False:
+def _docker_warnings(info: dict) -> list[Finding]:
+  findings = []
+  if info.get("MemoryLimit") is False:
     findings.append(
       Finding(
         "memory limits",

@@ -46,10 +46,6 @@ PROXIED_MODES = {"restrict": "deny", "ask": "ask", "watch": "allow"}
 VolumeKind = Literal["app", "data", "temp", "bulk", "logs", "host"]
 
 
-class ConfigError(ValueError):
-  pass
-
-
 class AppSection(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -474,15 +470,15 @@ def parse_manifest(data: bytes, app: AppID, source: Path) -> Manifest:
   try:
     manifest = Manifest.model_validate(tomllib.loads(data.decode()))
   except UnicodeDecodeError as e:
-    raise ConfigError(f"manifest {source}: not valid UTF-8") from e
+    raise ValueError(f"manifest {source}: not valid UTF-8") from e
   except tomllib.TOMLDecodeError as e:
-    raise ConfigError(f"manifest {source}: not valid TOML") from e
+    raise ValueError(f"manifest {source}: not valid TOML") from e
   except ValidationError as e:
-    raise ConfigError(_fmt_validation_error(e, source)) from e
+    raise ValueError(_fmt_validation_error(e, source)) from e
 
   errors = _validate_manifest(app, manifest)
   if errors:
-    raise ConfigError(
+    raise ValueError(
       f"manifest {source}: not a valid manifest for {app}\n  " + "\n  ".join(errors)
     )
   return manifest

@@ -306,10 +306,9 @@ What running behind kproxy costs the app:
 - **A unit can't be named `kproxy`,** and its `compose` table can't set `dns`
   or `networks`. This holds in every mode but `host`, since any such app can be
   put behind kproxy.
-- **Docker 27 or newer is required:** older versions ignore the option that
-  keeps the app's network from having an address on the host, so the app could
-  reach the host's own services. `kelso start` refuses on an older docker, and
-  `kelso doctor` notes it.
+- **Docker Engine 28 or newer is required.** Older engines can reject or
+  ignore the `isolated` gateway mode that keeps the app from reaching host
+  services. Kelso checks the engine during setup and when you run `kelso doctor`.
 
 kproxy's source ships inside kelso; docker builds it the first time an app
 starts behind it (about a minute), and later starts reuse the image. See

@@ -4,7 +4,6 @@ import pytest
 
 from kelso.lib.access import access_card
 from kelso.lib.manifest import (
-  ConfigError,
   HeaderBrowserSignIn,
   SessionBrowserSignIn,
 )
@@ -159,7 +158,7 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
 def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
   tmp_path, sign_in, error
 ):
-  with pytest.raises(ConfigError) as raised:
+  with pytest.raises(ValueError) as raised:
     spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert error in str(raised.value)
 
@@ -192,7 +191,7 @@ def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
 @pytest.mark.parametrize("key", ["open_paths", "login_paths"])
 def test_an_open_path_that_is_not_a_plain_prefix_is_refused(tmp_path, path, key):
   sign_in = f'kind = "session"\n{key} = [{path!r}]\n[sign_in.main.commands]\nsession = "sign-in"'
-  with pytest.raises(ConfigError) as raised:
+  with pytest.raises(ValueError) as raised:
     spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert f"{key} entry" in str(raised.value)
   assert "must be a path prefix" in str(raised.value)
@@ -204,7 +203,7 @@ def test_an_open_path_in_upper_case_is_refused(tmp_path, key):
     f'kind = "session"\n{key} = ["/Users/Login"]\n'
     '[sign_in.main.commands]\nsession = "sign-in"'
   )
-  with pytest.raises(ConfigError) as raised:
+  with pytest.raises(ValueError) as raised:
     spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert "matches paths in lower case: write '/users/login'" in str(raised.value)
 
@@ -266,7 +265,7 @@ def test_open_and_login_paths_alone_need_no_kind(tmp_path, paths, card):
   ],
 )
 def test_a_sign_in_section_without_a_level_holds_only_paths(tmp_path, sign_in, error):
-  with pytest.raises(ConfigError) as raised:
+  with pytest.raises(ValueError) as raised:
     spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert error in str(raised.value)
 

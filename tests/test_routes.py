@@ -31,7 +31,7 @@ from kelso.lib.gateways import (
   get_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import ConfigError, Manifest, Scheme, _validate_routes
+from kelso.lib.manifest import Manifest, Scheme, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.route_address import RouteAddress
 from kelso.lib.run_layout import (
@@ -313,7 +313,7 @@ def test_host_network_mode_forbids_routes():
   ],
 )
 def test_a_bad_manifest_never_reaches_a_spec(manifest, match):
-  with pytest.raises(ConfigError, match=match):
+  with pytest.raises(ValueError, match=match):
     _spec(manifest)
 
 

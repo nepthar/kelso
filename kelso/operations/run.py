@@ -5,13 +5,12 @@ from kelso.lib import kproxy
 from kelso.lib.activity import Detached, capture_docker_output
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_status
-from kelso.lib.compose import blank_env, compose_env
+from kelso.lib.compose import blank_env
 from kelso.lib.docker import (
   DockerError,
   DockerTimeout,
   docker_run_command,
   image_exists,
-  server_major,
 )
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
@@ -90,15 +89,6 @@ def start_loaded(
   if run_data.start_blockers:
     raise ValueError("\n".join(recovery_lines(app, run_data.start_blockers)))
   refuse_taken_subdomains(run_data, ctx)
-  if run_data.restricted is not None:
-    major = server_major()
-    if major is None:
-      raise RuntimeError("Unable to communicate with the docker daemon. Is it running?")
-    if problem := kproxy.docker_too_old(major):
-      raise RuntimeError(
-        f"{app} runs behind kproxy ({run_data.network_mode}), and {problem}"
-      )
-
   if refresh_files and not ctx.loaded_paths(app).compose_path.is_file():
     raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
 
@@ -110,39 +100,11 @@ def start_loaded(
     preflight_app_routes(routes, ctx)
   except GatewayProviderUnreachable as e:
     unreachable = e
-  except GatewayProviderError as e:
+  except GatewayProviderError:
     _start_failed(app, ctx)
-    raise ValueError(str(e)) from e
+    raise
 
-  if refresh_files:
-    write_run_files(spec, run_data, ctx)
-  # Host binds belong to the run, so a change since loading takes effect now.
-  link_host_volumes(spec, run_data)
-  if run_data.restricted is not None and not image_exists(
-    kproxy.image_tag(run_data.restricted.source)
-  ):
-    logger.info(
-      "Building kproxy, the proxy apps behind kproxy reach the network through. "
-      "This happens once per kelso version and takes about a minute."
-    )
-
-  env = {**blank_env(run_data.run_path), **run_data.config_env()}
-  awaited = spec.awaited_unit
-  if awaited is not None:
-    was_running = bool(ctx.run_state(app).running_count)
-    _run_awaited(app, awaited, run_data.run_path, env, ctx, was_running=was_running)
-  others = [unit for unit in spec.run_units if unit != awaited]
-  try:
-    docker_run_command(
-      ["compose", "up", "-d", *(others if awaited else ())],
-      cwd=run_data.run_path,
-      json_output=False,
-      check=True,
-      env=env,
-    )
-  except DockerError as e:
-    _start_failed(app, ctx)
-    raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
+  _start_containers(result, ctx, refresh_files)
 
   try:
     if unreachable is None:
@@ -172,6 +134,33 @@ def start_loaded(
   return result
 
 
+def _start_containers(result: LoadResult, ctx: KelsoCtx, refresh_files: bool) -> None:
+  spec, run_data = result.spec, result.run_data
+  app = spec.app
+  if refresh_files:
+    write_run_files(spec, run_data, ctx)
+  # Host binds belong to the run, so a change since loading takes effect now.
+  link_host_volumes(spec, run_data)
+  if run_data.restricted is not None and not image_exists(
+    kproxy.image_tag(run_data.restricted.source)
+  ):
+    logger.info(
+      f"Building kproxy for {app} ({run_data.network_mode}). "
+      "This happens once per kelso version and takes about a minute."
+    )
+
+  env = {**blank_env(run_data.run_path), **run_data.config_env()}
+  command = ["compose", "up", "-d"]
+  if awaited := spec.awaited_unit:
+    _run_awaited(app, awaited, run_data.run_path, env, ctx)
+    command.extend(unit for unit in spec.run_units if unit != awaited)
+  try:
+    docker_run_command(command, cwd=run_data.run_path, json_output=False, env=env)
+  except DockerError as e:
+    _start_failed(app, ctx)
+    raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
+
+
 # Attached, so its output reaches the console and the activity log as it runs.
 # Its finished container stays, which `kelso ps` counts as a done one-shot.
 def _run_awaited(
@@ -180,9 +169,8 @@ def _run_awaited(
   run_path: Path,
   env: dict[str, str],
   ctx: KelsoCtx,
-  *,
-  was_running: bool,
 ) -> None:
+  was_running = bool(ctx.run_state(app).running_count)
   logger.info("Running %s before the rest of %s", unit, app)
   with capture_docker_output():
     result = docker_run_command(
@@ -192,20 +180,21 @@ def _run_awaited(
       check=False,
       env=env,
     )
-  if result.returncode != 0:
-    # Up started what the unit depends on, kproxy included, which has no kelso
-    # label: kelso would not see it to stop it. `stop` keeps the failed
-    # container for `kelso logs`.
-    if not was_running:
-      docker_run_command(
-        ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env
-      )
-    _start_failed(app, ctx)
-    rest = "left running as it was" if was_running else "not started"
-    raise ValueError(
-      f"{unit} exited with code {result.returncode}, so the rest of {app} was "
-      f"{rest}. Its output is above and in `kelso logs {app} {unit}`."
+  if result.returncode == 0:
+    return
+  # Up started what the unit depends on, kproxy included, which has no kelso
+  # label: kelso would not see it to stop it. `stop` keeps the failed
+  # container for `kelso logs`.
+  if not was_running:
+    docker_run_command(
+      ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env
     )
+  _start_failed(app, ctx)
+  rest = "left running as it was" if was_running else "not started"
+  raise ValueError(
+    f"{unit} exited with code {result.returncode}, so the rest of {app} was "
+    f"{rest}. Its output is above and in `kelso logs {app} {unit}`."
+  )
 
 
 def refuse_restart(app: AppID, ctx: KelsoCtx) -> None:
@@ -250,38 +239,27 @@ def run_command(
 
     running = {c.run_unit for c in state.containers if c.state.lower() == "running"}
     argv = command_argv(spec.run_units[entry.run_unit], entry, args)
-    env = compose_env(app_id, ctx)
+    run_data = load_run_data(spec, ctx)
+    env = {**blank_env(state.run_path), **run_data.config_env()}
+    command = ["exec"] if entry.run_unit in running else ["run", "--rm", "--no-deps"]
 
+    # A one-off needs temporary host binds when the whole app is stopped.
+    if not running:
+      link_host_volumes(spec, run_data)
     try:
-      if entry.run_unit in running:
-        return docker_run_command(
-          ["compose", "exec", entry.run_unit, *argv],
-          cwd=state.run_path,
-          json_output=False,
-          check=False,
-          env=env,
-          timeout=WATCH_SECONDS,
-        ).returncode
-
-      # Host binds are only linked while an app runs; restore them for the one-off
-      # so compose mounts resolve, then tear them down again if nothing else is up.
-      was_fully_stopped = state.running_count == 0
-      if was_fully_stopped:
-        link_host_volumes(spec, load_run_data(spec, ctx))
-      try:
-        return docker_run_command(
-          ["compose", "run", "--rm", "--no-deps", entry.run_unit, *argv],
-          cwd=state.run_path,
-          json_output=False,
-          check=False,
-          env=env,
-          timeout=WATCH_SECONDS,
-        ).returncode
-      finally:
-        if was_fully_stopped:
-          unlink_host_volumes(state.run_path)
+      return docker_run_command(
+        ["compose", *command, entry.run_unit, *argv],
+        cwd=state.run_path,
+        json_output=False,
+        check=False,
+        env=env,
+        timeout=WATCH_SECONDS,
+      ).returncode
     except DockerTimeout as e:
       raise Detached(f"{cmd_name!r} is still running after {WATCH_SECONDS}s") from e
+    finally:
+      if not running:
+        unlink_host_volumes(state.run_path)
 
 
 @dataclass(frozen=True)
@@ -304,10 +282,7 @@ def reload_app(
       refuse_dev_load(bundle, ctx)
     candidate_images = reload_images(app, bundle, ctx)
     with ctx.kelso_lock(by):
-      try:
-        running = bool(ctx.run_state(app).running_count)
-      except ValueError:
-        running = False
+      running = bool(ctx.run_state(app).running_count)
       if running:
         stop(app, ctx)
       result = load(app, bundle, ctx, dev=dev, resolved_images=candidate_images)
@@ -344,12 +319,13 @@ def stop(
         check=True,
         env=blank_env(state.run_path),
       )
-      unlink_host_volumes(state.run_path)
-      store = ctx.app_store(app_id)
-      store.clear_flags(FAILURE, ROUTES_UNPUBLISHED)
-      if keep_stopped:
-        store.set_meta(STOPPED_BY_OPERATOR, True)
-      record_app_status(action, app_id, ctx)
-    except DockerError as e:
+    except DockerError:
       record_app_status("stop-failed", app_id, ctx)
-      raise ValueError(str(e)) from e
+      raise
+
+    unlink_host_volumes(state.run_path)
+    store = ctx.app_store(app_id)
+    store.clear_flags(FAILURE, ROUTES_UNPUBLISHED)
+    if keep_stopped:
+      store.set_meta(STOPPED_BY_OPERATOR, True)
+    record_app_status(action, app_id, ctx)

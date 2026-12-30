@@ -8,7 +8,7 @@ from kelso.lib import kproxy
 from kelso.lib.app_config import ConfigSource, ResolvedValue
 from kelso.lib.apps import AppID
 from kelso.lib.config import PLACEHOLDER_DOMAIN
-from kelso.lib.manifest import ConfigError, parse_manifest
+from kelso.lib.manifest import parse_manifest
 from kelso.lib.run_layout import (
   LOCALTIME_PATH,
   AppRunData,
@@ -392,13 +392,13 @@ def test_a_units_limits_reach_its_service_and_no_other(tmp_path):
   "line", ['mem_limit = "lots"', 'mem_limit = "0m"', "cpus = 0", 'cpus = "half"']
 )
 def test_a_limit_docker_would_not_take_is_refused(line):
-  with pytest.raises(ConfigError, match="mem_limit|cpus"):
+  with pytest.raises(ValueError, match="mem_limit|cpus"):
     parse_manifest((LIMITED % line).encode(), AppID("limited"), Path("m.toml"))
 
 
 def test_limits_set_as_compose_options_are_pointed_at_the_fields():
   manifest = LIMITED % 'compose = { mem_limit = "256m", cpus = 1 }'
-  with pytest.raises(ConfigError, match="kelso manages these.*cpus, mem_limit"):
+  with pytest.raises(ValueError, match="kelso manages these.*cpus, mem_limit"):
     parse_manifest(manifest.encode(), AppID("limited"), Path("m.toml"))
 
 
@@ -499,7 +499,7 @@ image = "alpine"
 compose = { image = "other", healthcheck = { disable = true } }
 """
 
-  with pytest.raises(ConfigError, match="kelso manages these service keys"):
+  with pytest.raises(ValueError, match="kelso manages these service keys"):
     parse_manifest(manifest, AppID("demo"), Path("manifest.toml"))
 
 
@@ -801,7 +801,7 @@ def test_a_command_runs_in_its_units_shell_with_arguments_as_typed(tmp_path):
 
 @pytest.mark.parametrize("target", ["/kelso", "/kelso/conn", "/kelso/../kelso/x"])
 def test_nothing_may_be_mounted_under_kelso(tmp_path, target):
-  with pytest.raises(ConfigError, match="/kelso is reserved for kelso"):
+  with pytest.raises(ValueError, match="/kelso is reserved for kelso"):
     spec_of(
       tmp_path,
       f"""\

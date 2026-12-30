@@ -64,7 +64,6 @@ def _registry(
   tag_id: str,
   *,
   digests: dict[str, dict[str, str]] | None = None,
-  buildx: bool = True,
   offline: bool = False,
   extra_tags: dict[str, dict[str, str]] | None = None,
 ) -> dict:
@@ -75,7 +74,6 @@ def _registry(
   if digests is not None:
     all_digests = digests
   return {
-    "buildx": buildx,
     "offline": offline,
     "tags": {IMG: {"digest": tag_digest, "id": tag_id}, **(extra_tags or {})},
     "digests": all_digests,

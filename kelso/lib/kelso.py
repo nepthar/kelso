@@ -252,11 +252,9 @@ class KelsoCtx:
       return False
     return source.read_bytes() != paths.manifest_path.read_bytes()
 
-  def run_state(self, app: AppID, *, check: bool = False) -> RunState:
+  def run_state(self, app: AppID) -> RunState:
     paths = self.loaded_paths(app)
-    statuses = (
-      load_kelso_run_unit_status(check=True) if check else load_kelso_run_unit_status()
-    )
+    statuses = load_kelso_run_unit_status(check=True)
     return RunState(
       app_id=app,
       run_path=paths.run_path,
