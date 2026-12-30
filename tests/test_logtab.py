@@ -461,3 +461,89 @@ def test_logtab_files_are_owner_only(tmp_path):
   tab.write("a", "1")
   tab.compact(0)
   assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_snapshot_reads_once_and_ignores_later_disk_writes(tmp_path):
+  path = tmp_path / "t.logtab"
+  tab = LogTab(path)
+  tab.write("a/1", "x")
+  tab.write("b/1", "y")
+
+  snap = tab.snapshot()
+  tab.write("a/1", "changed")
+  tab.write("c/1", "new")
+
+  assert snap.read("a/1").value == "x"
+  assert snap.read("c/1") is None
+  assert _values(snap.scan("a/")) == {"a/1": "x"}
+  assert _values(snap.load()) == {"a/1": "x", "b/1": "y"}
+
+
+def test_json_store_caches_snapshot_writes_through_and_reloads(tmp_path, monkeypatch):
+  from kelso.lib.store import JsonLogtabStore
+
+  path = tmp_path / "store.logtab"
+  store = JsonLogtabStore(path)
+  store.write("a/1", "one")
+  store.write("a/2", "two")
+  store.write("b/1", "three")
+
+  loads = 0
+  real_snapshot = LogTab.snapshot
+
+  def counting_snapshot(self, at=None):
+    nonlocal loads
+    loads += 1
+    return real_snapshot(self, at)
+
+  monkeypatch.setattr(LogTab, "snapshot", counting_snapshot)
+
+  assert store.read("a/1") == "one"
+  assert store.scan("a/") == {"1": "one", "2": "two"}
+  assert loads == 1
+
+  store.write("a/1", "updated")
+  store.delete("a/2")
+  assert store.read("a/1") == "updated"
+  assert store.read("a/2") is None
+  store.clear("a/")
+  assert store.scan("a/") == {}
+  assert store.read("b/1") == "three"
+  assert loads == 1
+
+  LogTab(path).write("b/1", '"external"')
+  assert store.read("b/1") == "three"
+  store.reload()
+  assert store.read("b/1") == "external"
+  assert loads == 2
+
+
+def test_ctx_caches_stores_and_reloads_on_lock_and_reload(kelso_env):
+  from kelso.lib.config import load_config_file
+  from kelso.lib.kelso import KelsoCtx
+
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  store = ctx.app_store("demo")
+  store.set_meta("x", "before")
+  assert ctx.app_store("demo") is store
+  assert store.get_meta("x") == "before"
+
+  LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"from-outside"')
+  assert store.get_meta("x") == "before"
+
+  with ctx.app_lock("demo", "test"):
+    assert store.get_meta("x") == "from-outside"
+
+  ctx.kelso_db.set_subnet("demo", "10.0.0.0/24")
+  assert ctx.kelso_db.get_subnet("demo") == "10.0.0.0/24"
+  LogTab(kelso_env.db_path).write("subnets/demo", '"10.0.1.0/24"')
+  assert ctx.kelso_db.get_subnet("demo") == "10.0.0.0/24"
+
+  with ctx.kelso_lock("test"):
+    assert ctx.kelso_db.get_subnet("demo") == "10.0.1.0/24"
+
+  LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"after-reload"')
+  ctx.reload()
+  assert ctx.app_store("demo") is not store
+  assert ctx.app_store("demo").get_meta("x") == "after-reload"
+  assert store.get_meta("x") == "after-reload"

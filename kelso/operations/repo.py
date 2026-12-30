@@ -2,7 +2,6 @@ import shutil
 from dataclasses import dataclass
 
 from kelso.lib import git
-from kelso.lib.config import load_config_file
 from kelso.lib.config_edit import add_repo, remove_repo
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import (
@@ -49,13 +48,12 @@ def add(ctx: KelsoCtx, location: str, *, name: str = "") -> AddResult:
 
   with ctx.locked(f"repo add {name}"):
     add_repo(ctx, name, url=location) if remote else add_repo(ctx, name, path=location)
-    # `ctx.config` predates the entry just written.
-    fresh = KelsoCtx(load_config_file(ctx.config.config_path))
-    repo = fresh.config.repos[name]
-    mirrored = mirror(repo, fresh) if remote else None
+    ctx.reload()
+    repo = ctx.config.repos[name]
+    mirrored = mirror(repo, ctx) if remote else None
     if not remote and repo.path.is_dir() and git.adopt(repo.path.resolve()):
       logger.info("put %s under git, so its apps can be edited", repo.path)
-  _warn_contested(fresh)
+  _warn_contested(ctx)
   return AddResult(repo, mirrored)
 
 
@@ -67,7 +65,8 @@ def update(ctx: KelsoCtx, name: str = "") -> tuple[MirrorResult, ...]:
   with ctx.locked("repo update"):
     results = tuple(mirror(repo, ctx) for repo in mirrored)
   if results:
-    _warn_contested(KelsoCtx(load_config_file(ctx.config.config_path)))
+    ctx.reload()
+    _warn_contested(ctx)
   return results
 
 

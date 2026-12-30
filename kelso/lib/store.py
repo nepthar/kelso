@@ -14,7 +14,7 @@ from kelso.lib.config import Config
 
 from . import kproxy
 from .crypto import CryptoEngine, crypto_from_config
-from .logtab import LogTab
+from .logtab import LogTab, LogTabSnapshot
 
 logger = logging.getLogger("kelso.store")
 
@@ -47,25 +47,40 @@ class JsonLogtabStore:
   def __init__(self, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     self._table = LogTab(path, auto_compact_size_bytes=STORE_MAX_BYTES)
+    self._snapshot: LogTabSnapshot | None = None
+
+  def _snap(self) -> LogTabSnapshot:
+    if self._snapshot is None:
+      self._snapshot = self._table.snapshot()
+    return self._snapshot
+
+  def reload(self) -> None:
+    self._snapshot = None
 
   def write(self, key: str, value: Any) -> None:
-    self._table.write(key, json.dumps(value, separators=(",", ":")))
+    entry = self._table.write(key, json.dumps(value, separators=(",", ":")))
+    if self._snapshot is not None:
+      self._snapshot.apply("set", key, entry)
 
   def read(self, key: str) -> Any:
-    entry = self._table.read(key)
+    entry = self._snap().read(key)
     return json.loads(entry.value) if entry is not None else None
 
   def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Any]:
-    matches = self._table.scan(prefix=prefix, suffix=suffix)
+    matches = self._snap().scan(prefix=prefix, suffix=suffix)
     return {k.removeprefix(prefix): json.loads(v.value) for k, v in matches.items()}
 
   def clear(self, prefix_or_key: str) -> None:
     if not prefix_or_key.endswith("/"):
       raise ValueError("Prefix for clear should end with /")
     self._table.clear(prefix_or_key)
+    if self._snapshot is not None:
+      self._snapshot.apply("clr", prefix_or_key)
 
   def delete(self, key: str) -> None:
     self._table.delete(key)
+    if self._snapshot is not None:
+      self._snapshot.apply("del", key)
 
 
 def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
@@ -93,6 +108,9 @@ class KelsoStore:
     self._crypto = crypto
     self._port_base = port_base
     self._subnet_pool = subnet_pool
+
+  def reload(self) -> None:
+    self._store.reload()
 
   # Routes stay central: a host port is contended for between apps.
   def list_routes(self, app_id: str) -> dict[str, dict[str, Any]]:
@@ -285,6 +303,9 @@ class AppStore:
   def __init__(self, store: JsonLogtabStore, crypto: CryptoEngine) -> None:
     self._store = store
     self._crypto = crypto
+
+  def reload(self) -> None:
+    self._store.reload()
 
   def set_config(
     self,

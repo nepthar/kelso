@@ -112,6 +112,7 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
 
     if plan.config_path is not None and plan.config_path.is_file():
       plan.config_path.unlink()
+      ctx.reload_app_store(app_id)
       logger.info("Removed config %s", plan.config_path)
 
     if plan.empties:

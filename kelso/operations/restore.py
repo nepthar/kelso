@@ -543,6 +543,7 @@ def _restore_from(
     config_path = ctx.config.app_config_path(app)
     config_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(tree / "config.logtab", config_path)
+    ctx.reload_app_store(app)
     ctx.app_store(app).clear_flags(ROUTES_UNPUBLISHED)
     # Taken before a rekey, its secrets are under the key current then: append
     # them again under today's.

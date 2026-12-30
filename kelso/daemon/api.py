@@ -18,7 +18,6 @@ from kelso.lib import backup as backup_lib
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
-from kelso.lib.config import load_config_file
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import app_config_request
 from kelso.lib.configflow.gateway_provider import (
@@ -119,10 +118,6 @@ def _started_by_refusal(started_by: str) -> str | None:
   except ValueError as e:
     return f"started_by: {e}"
   return None
-
-
-def _ctx_again(ctx: KelsoCtx) -> KelsoCtx:
-  return KelsoCtx(load_config_file(ctx.config.config_path))
 
 
 def create_app(jobs: JobRunner) -> FastAPI:
@@ -287,7 +282,8 @@ def create_app(jobs: JobRunner) -> FastAPI:
       apply_gateway_provider_config(
         tag, provider, ConfigResponse(values=body.values), ctx
       )
-    return {"gateway_providers": views.gateway_providers_view(_ctx_again(ctx))}
+    ctx.reload()
+    return {"gateway_providers": views.gateway_providers_view(ctx)}
 
   @app.get("/gateway-providers/{tag}/routes", tags=["routes"])
   def list_published_routes(tag: str, ctx: Ctx) -> dict:
@@ -353,7 +349,8 @@ def create_app(jobs: JobRunner) -> FastAPI:
         readonly=body.readonly,
         require_mount=body.require_mount,
       )
-    return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
+    ctx.reload()
+    return {"host_volumes": views.host_volumes_view(ctx)}
 
   @app.put("/host-volumes/{tag}", tags=["host volumes"])
   def replace_host_volume(tag: str, body: HostVolumeBody, ctx: Ctx) -> dict:
@@ -367,7 +364,8 @@ def create_app(jobs: JobRunner) -> FastAPI:
         readonly=body.readonly,
         require_mount=body.require_mount,
       )
-    return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
+    ctx.reload()
+    return {"host_volumes": views.host_volumes_view(ctx)}
 
   @app.delete("/host-volumes/{tag}", tags=["host volumes"])
   def delete_host_volume(tag: str, ctx: Ctx) -> dict:
@@ -375,7 +373,8 @@ def create_app(jobs: JobRunner) -> FastAPI:
       raise HTTPException(404, f"No host volume {tag!r}")
     with _http_errors(400):
       remove_host_volume(ctx, tag)
-    return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
+    ctx.reload()
+    return {"host_volumes": views.host_volumes_view(ctx)}
 
   @app.get("/cron", tags=["cron"])
   def list_cron(ctx: Ctx) -> dict:

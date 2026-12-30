@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import os
 import re
@@ -46,10 +48,11 @@ class LogTab:
   @staticmethod
   def write_entry(
     path: Path, key: str, operation: Literal["set", "del", "clr"], value: str = ""
-  ) -> None:
+  ) -> LogTab.Entry:
     LogTab.validate_key(key)
     LogTab.validate_value(value)
-    line = LogTab.FS.join((now_ts(), operation, key, value))
+    ts = now_ts()
+    line = LogTab.FS.join((ts, operation, key, value))
 
     data = (line + "\n").encode()
     data_len = len(data)
@@ -72,6 +75,7 @@ class LogTab:
         line,
         path,
       )
+    return LogTab.Entry(ts=ts, value=value)
 
   def __init__(
     self,
@@ -123,36 +127,52 @@ class LogTab:
       yield from LogTab._iter_records(f, source=str(self.path), at=at)
 
   @staticmethod
-  def parse_lines(lines: Iterable[str]) -> dict[str, "LogTab.Entry"]:
+  def parse_lines(lines: Iterable[str]) -> dict[str, LogTab.Entry]:
     return LogTab._replay(LogTab._iter_records(lines, source="<text>"))
 
   @staticmethod
-  def _replay(records: Iterable[list[str]]) -> dict[str, "LogTab.Entry"]:
+  def _apply(
+    results: dict[str, LogTab.Entry],
+    operation: str,
+    key: str,
+    entry: LogTab.Entry | None = None,
+  ) -> None:
+    match operation:
+      case "set":
+        if entry is None:
+          raise ValueError("set operation requires an entry")
+        results[key] = entry
+      case "del":
+        results.pop(key, None)
+      case "clr":
+        for k in [k for k in results if k.startswith(key)]:
+          results.pop(k)
+
+  @staticmethod
+  def _replay(records: Iterable[list[str]]) -> dict[str, LogTab.Entry]:
     results: dict[str, LogTab.Entry] = {}
     for ts, operation, key, value in records:
-      match operation:
-        case "set":
-          results[key] = LogTab.Entry(ts=ts, value=value)
-        case "del":
-          results.pop(key, None)
-        case "clr":
-          for k in [k for k in results if k.startswith(key)]:
-            results.pop(k)
+      entry = LogTab.Entry(ts=ts, value=value) if operation == "set" else None
+      LogTab._apply(results, operation, key, entry)
     return results
 
   def load(self, at: str | None = None) -> dict[str, Entry]:
     return self._replay(self._records(at))
 
+  def snapshot(self, at: str | None = None) -> LogTabSnapshot:
+    return LogTabSnapshot(self.load(at))
+
   def _maybe_compact(self) -> None:
     if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:
       self.compact(self._compact_history)
 
-  def write(self, key: str, value: str):
-    LogTab.write_entry(self.path, key, "set", value)
+  def write(self, key: str, value: str) -> Entry:
+    entry = LogTab.write_entry(self.path, key, "set", value)
     self._maybe_compact()
+    return entry
 
   def read(self, key: str) -> Entry | None:
-    return self.load().get(key)
+    return self.snapshot().read(key)
 
   def clear(self, prefix: str, comment: str = "") -> None:
     LogTab.write_entry(self.path, prefix, "clr", comment)
@@ -222,12 +242,34 @@ class LogTab:
     os.replace(compact_path, self.path)
 
   def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Entry]:
+    return self.snapshot().scan(prefix, suffix)
+
+
+class LogTabSnapshot:
+  def __init__(self, entries: dict[str, LogTab.Entry]) -> None:
+    self._entries = entries
+
+  def load(self) -> dict[str, LogTab.Entry]:
+    return dict(self._entries)
+
+  def read(self, key: str) -> LogTab.Entry | None:
+    return self._entries.get(key)
+
+  def scan(self, prefix: str = "", suffix: str = "") -> dict[str, LogTab.Entry]:
     if prefix:
       LogTab.validate_key(prefix)
     if suffix:
       LogTab.validate_key(suffix)
-
-    data = self.load()
     return {
-      k: v for k, v in data.items() if k.startswith(prefix) and k.endswith(suffix)
+      k: v
+      for k, v in self._entries.items()
+      if k.startswith(prefix) and k.endswith(suffix)
     }
+
+  def apply(
+    self,
+    operation: Literal["set", "del", "clr"],
+    key: str,
+    entry: LogTab.Entry | None = None,
+  ) -> None:
+    LogTab._apply(self._entries, operation, key, entry)

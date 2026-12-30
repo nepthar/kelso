@@ -13,7 +13,7 @@ from filelock import FileLock, Timeout
 from kelso.lib.app_inventory import Inventory, build_inventory, no_bundle_message
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
-from kelso.lib.config import Config
+from kelso.lib.config import Config, load_config_file
 from kelso.lib.crypto import crypto_from_config
 from kelso.lib.docker import load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
@@ -97,6 +97,7 @@ class KelsoCtx:
     self.config.lock_root.mkdir(parents=True, exist_ok=True)
     self._kelso_lock = FileLock(self.config.kelso_lockfile_path)
     self._app_locks: dict[str, FileLock] = {}
+    self._app_stores: dict[str, AppStore] = {}
 
     self.activity_log = LogTab(
       config.activity_log,
@@ -132,13 +133,18 @@ class KelsoCtx:
   @contextmanager
   def kelso_lock(self, by: str) -> Generator[None]:
     with self._acquire(self._kelso_lock, self.config.kelso_lockfile_path, by, "kelso"):
+      if self._kelso_lock.lock_counter == 1:
+        self._reload_kelso_db()
       yield
 
   # Always acquire before the kelso lock.
   @contextmanager
   def app_lock(self, app: str, by: str) -> Generator[None]:
     path = self.config.app_lockfile_path(app)
-    with self._acquire(self._app_filelock(app), path, by, f"app {app}"):
+    lock = self._app_filelock(app)
+    with self._acquire(lock, path, by, f"app {app}"):
+      if lock.lock_counter == 1:
+        self.reload_app_store(app)
       yield
 
   @contextmanager
@@ -215,13 +221,42 @@ class KelsoCtx:
       raise ValueError(no_bundle_message(app))
     return load_bundle(entry.path).app_spec()
 
+  def _reload_kelso_db(self) -> None:
+    if "kelso_db" in self.__dict__:
+      self.kelso_db.reload()
+
+  def reload_app_store(self, app: str | None = None) -> None:
+    if app is None:
+      for store in self._app_stores.values():
+        store.reload()
+      self._app_stores.clear()
+      return
+    store = self._app_stores.get(app)
+    if store is not None:
+      store.reload()
+    if not self.config.app_config_path(app).is_file():
+      self._app_stores.pop(app, None)
+
+  def reload(self) -> None:
+    self.config = load_config_file(self.config.config_path)
+    self.__dict__.pop("inventory", None)
+    if "kelso_db" in self.__dict__:
+      self.kelso_db.reload()
+      self.__dict__.pop("kelso_db", None)
+    self.reload_app_store()
+
   def app_store(self, app: str) -> AppStore:
-    return AppStore.from_path(
-      self.config.app_config_path(app), crypto_from_config(self.config)
-    )
+    store = self._app_stores.get(app)
+    if store is None:
+      store = AppStore.from_path(
+        self.config.app_config_path(app), crypto_from_config(self.config)
+      )
+      self._app_stores[app] = store
+    return store
 
   def existing_app_store(self, app: str) -> AppStore | None:
     if not self.config.app_config_path(app).is_file():
+      self._app_stores.pop(app, None)
       return None
     return self.app_store(app)
 
