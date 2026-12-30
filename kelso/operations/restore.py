@@ -24,6 +24,15 @@ from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest_diff import format_change, manifest_diff_view
 from kelso.lib.recovery import master_key_at
+from kelso.lib.resolved_images import (
+  ImageChange,
+  diff_resolved_images,
+  ensure_restored_images,
+  load_resolved_images,
+  read_resolved_from_logtab,
+  validate_resolved_images,
+  with_explicit_digests,
+)
 from kelso.lib.restic import Restic, ResticError
 from kelso.lib.rootfs import run_as_root
 from kelso.lib.spec import AppSpec
@@ -74,7 +83,7 @@ class RestorePreview:
   safety: SafetyBackupPlan
   manifest_diff: dict[str, Any] | None
   manifest_diff_note: str | None
-  mutable_images: tuple[str, ...] = ()
+  image_changes: tuple[ImageChange, ...] = ()
   backup_errors: tuple[str, ...] = ()
   preview_warnings: tuple[str, ...] = ()
 
@@ -122,20 +131,16 @@ class RestorePreview:
       ),
       ("Safety backup", self.safety.note),
     ]
-    if self.mutable_images:
-      rows.append(
-        (
-          "Images",
-          f"unpinned ({', '.join(self.mutable_images)}); "
-          "may pull or run a different build than when backed up",
-        )
-      )
     lines = [
       f"Restore {self.app_id} from {self.backup.id} ({self.backup.time}{reason})",
       "",
       *(f"  {label:<16} {value}" for label, value in rows),
       "",
     ]
+    if self.image_changes:
+      lines.append("  Image digests")
+      lines.extend(f"    {change.format()}" for change in self.image_changes)
+      lines.append("")
     if self.manifest_diff is not None:
       if self.manifest_diff["changes"]:
         lines.append("  Manifest changes")
@@ -170,7 +175,15 @@ class RestorePreview:
       "safety_backup_note": self.safety.note,
       "manifest_diff": self.manifest_diff,
       "manifest_diff_note": self.manifest_diff_note,
-      "mutable_images": list(self.mutable_images),
+      "image_changes": [
+        {
+          "unit": c.unit,
+          "declared": c.declared,
+          "before": c.before,
+          "after": c.after,
+        }
+        for c in self.image_changes
+      ],
       "blockers": list(self.blockers),
       "text": self.format(),
     }
@@ -182,7 +195,6 @@ class RestoreResult:
   backup: Backup
   safety_backup_id: str | None
   loaded: bool
-  mutable_images: tuple[str, ...] = ()
   safety_backup_unloaded: bool = False
 
   def summary(self) -> str:
@@ -205,13 +217,6 @@ class RestoreResult:
         f"config are restored, and it remains unloaded. Load it with "
         f"`kelso load {self.app_id}`."
       )
-    if self.mutable_images:
-      listed = ", ".join(self.mutable_images)
-      verb = "is" if len(self.mutable_images) == 1 else "are"
-      lines.append(
-        f"Note: {listed} {verb} not digest-pinned, so starting may run a "
-        f"different image build than when this backup was taken."
-      )
     if self.safety_backup_id:
       if self.safety_backup_unloaded:
         lines.append(
@@ -232,14 +237,6 @@ def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
       f"App {app} has {running_count} running Kelso-labeled container(s); "
       f"run `kelso stop {app}` first"
     )
-
-
-def _mutable_images(spec: AppSpec) -> tuple[str, ...]:
-  return tuple(
-    dict.fromkeys(
-      unit.image for unit in spec.run_units.values() if "@sha256:" not in unit.image
-    )
-  )
 
 
 def _volume_dir_names(path: Path) -> tuple[str, ...]:
@@ -398,7 +395,43 @@ def restore_preview(
   target_version = (
     backup_spec.version if backup_spec is not None else (backup.version or None)
   )
-  mutable_images = _mutable_images(backup_spec) if backup_spec is not None else ()
+  saved_resolved: dict[str, str] | None = None
+  if backup_spec is not None and backup.has_config and DATA in backup.snapshots:
+    config_path = f"{APP_ROOT}/{app}/config.logtab"
+    raw_config: str | None = None
+    try:
+      raw_config = restic.dump(
+        backup.snapshots[DATA], config_path, what=f"read {app}'s saved resolved images"
+      )
+    except ResticError as e:
+      preview_warnings.append(
+        f"Could not preview saved resolved images in backup {backup.id}: {e}"
+      )
+    if raw_config is not None:
+      try:
+        saved_resolved = with_explicit_digests(
+          validate_resolved_images(read_resolved_from_logtab(raw_config), backup_spec),
+          backup_spec,
+        )
+      except ValueError as e:
+        backup_errors.append(
+          f"Saved resolved images in backup {backup.id} are invalid: {e}"
+        )
+
+  current_store = ctx.existing_app_store(app)
+  current_resolved = (
+    with_explicit_digests(
+      load_resolved_images(current_store.list_resolved_images(), current_spec),
+      current_spec,
+    )
+    if current_spec is not None and current_store is not None
+    else {}
+  )
+  image_changes = (
+    diff_resolved_images(current_resolved, saved_resolved)
+    if backup_spec is not None and saved_resolved is not None
+    else ()
+  )
 
   manifest_diff: dict[str, Any] | None = None
   manifest_diff_note: str | None = None
@@ -434,7 +467,7 @@ def restore_preview(
     safety=safety,
     manifest_diff=manifest_diff,
     manifest_diff_note=manifest_diff_note,
-    mutable_images=mutable_images,
+    image_changes=image_changes,
     backup_errors=tuple(backup_errors),
     preview_warnings=tuple(preview_warnings),
   )
@@ -512,6 +545,21 @@ def _restore_from(
       f"nothing was changed.\n{e}"
     ) from e
 
+  saved_resolved: dict[str, str] = {}
+  if spec is not None:
+    try:
+      saved_resolved = with_explicit_digests(
+        validate_resolved_images(
+          read_resolved_from_logtab(tree / "config.logtab"), spec
+        ),
+        spec,
+      )
+    except ValueError as e:
+      raise ValueError(
+        f"Backup {plan.backup.id} of {app} has invalid resolved images; "
+        f"nothing was changed.\n{e}"
+      ) from e
+
   safety = _safety_backup_plan(
     app,
     plan.backup.id,
@@ -525,6 +573,9 @@ def _restore_from(
   )
   if safety.status == "blocked":
     raise ValueError(f"Cannot restore {app}; nothing was changed. {safety.note}")
+
+  if spec is not None:
+    ensure_restored_images(spec, saved_resolved)
 
   pre: str | None = None
   safety_unloaded = False
@@ -602,6 +653,5 @@ def _restore_from(
       backup=plan.backup,
       safety_backup_id=pre,
       loaded=True,
-      mutable_images=_mutable_images(spec),
       safety_backup_unloaded=safety_unloaded,
     )

@@ -120,6 +120,7 @@ class DockerImage:
   id: str
   refs: tuple[str, ...]
   size: int
+  digests: tuple[str, ...] = ()
 
 
 _SIZE_UNITS = {"B": 1, "kB": 10**3, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
@@ -132,15 +133,27 @@ def _size_bytes(human: str) -> int:
 
 def list_images() -> list[DockerImage]:
   refs: dict[str, list[str]] = {}
+  digests: dict[str, list[str]] = {}
   sizes: dict[str, int] = {}
-  for row in docker_run_command(["image", "ls"]).data:
+  for row in docker_run_command(["image", "ls", "--digests"]).data:
     image_id = row.get("ID", "")
-    repo, tag = row.get("Repository", ""), row.get("Tag", "")
+    repo, tag, digest = (
+      row.get("Repository", ""),
+      row.get("Tag", ""),
+      row.get("Digest", ""),
+    )
     refs.setdefault(image_id, [])
+    digests.setdefault(image_id, [])
     if "<none>" not in (repo, tag):
-      refs[image_id].append(f"{repo}:{tag}")
+      ref = f"{repo}:{tag}"
+      if ref not in refs[image_id]:
+        refs[image_id].append(ref)
+    if repo and repo != "<none>" and digest and digest != "<none>":
+      dref = f"{repo}@{digest}"
+      if dref not in digests[image_id]:
+        digests[image_id].append(dref)
     sizes[image_id] = _size_bytes(row.get("Size", ""))
-  return [DockerImage(i, tuple(refs[i]), sizes[i]) for i in refs]
+  return [DockerImage(i, tuple(refs[i]), sizes[i], tuple(digests[i])) for i in refs]
 
 
 def container_images() -> set[str]:
@@ -158,26 +171,24 @@ def pull_image(image: str) -> None:
   docker_run_command(["pull", image], json_output=False)
 
 
-def local_digests(image: str) -> set[str]:
-  cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
+def image_id(image: str) -> str | None:
+  cmd = ["image", "inspect", "--format", "{{.Id}}", image]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
-    return set()
-  refs = json.loads(result.stdout or "null") or []
-  return {ref.split("@", 1)[1] for ref in refs if "@" in ref}
-
-
-def has_buildx() -> bool:
-  result = subprocess.run([DOCKER, "buildx", "version"], capture_output=True)
-  return result.returncode == 0
+    return None
+  found = result.stdout.strip()
+  return found or None
 
 
 def registry_digest(image: str, timeout: float = 60) -> str:
   cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
   cmd.append(image)
-  result = subprocess.run(
-    [DOCKER, *cmd], capture_output=True, text=True, timeout=timeout
-  )
+  try:
+    result = subprocess.run(
+      [DOCKER, *cmd], capture_output=True, text=True, timeout=timeout
+    )
+  except subprocess.TimeoutExpired:
+    raise _timed_out(cmd, timeout) from None
   if result.returncode != 0:
     raise DockerError(cmd, result.returncode, result.stderr)
   return json.loads(result.stdout)

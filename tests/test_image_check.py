@@ -8,6 +8,10 @@ from kelso.lib.kelso import KelsoCtx
 APP = "img-app"
 
 
+OLD = "sha256:" + "0" * 64
+NEW = "sha256:" + "1" * 64
+
+
 @pytest.fixture
 def app(kelso_env, monkeypatch):
   bundle = kelso_env.local_repo / f"{APP}.klso"
@@ -15,9 +19,16 @@ def app(kelso_env, monkeypatch):
   (bundle / "manifest.toml").write_text(
     '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine:latest"\n'
   )
+  kelso_env.set_registry(
+    {
+      "tags": {"alpine:latest": {"digest": OLD, "id": "sha256:" + "a" * 64}},
+      "digests": {
+        f"alpine@{OLD}": {"id": "sha256:" + "a" * 64},
+        f"alpine@{NEW}": {"id": "sha256:" + "b" * 64},
+      },
+    }
+  )
   assert kelso_env.run("load", APP).returncode == 0
-  monkeypatch.setattr(image_check, "has_buildx", lambda: True)
-  monkeypatch.setattr(image_check, "local_digests", lambda image: {"sha256:old"})
   return lambda: image_check.check_images(KelsoCtx(load_config_file(kelso_env.config)))
 
 
@@ -31,11 +42,11 @@ def registry_says(monkeypatch, digest: str | None) -> None:
 
 
 def test_a_newer_build_shows_until_update_pulls_it(kelso_env, monkeypatch, app):
-  registry_says(monkeypatch, "sha256:old")
+  registry_says(monkeypatch, OLD)
   assert app() == {}
   assert "newer image" not in kelso_env.run("ps").stdout
 
-  registry_says(monkeypatch, "sha256:new")
+  registry_says(monkeypatch, NEW)
   assert app() == {APP: ["alpine:latest"]}
   assert "1.0 (newer image)" in kelso_env.run("ps").stdout
 
@@ -44,7 +55,7 @@ def test_a_newer_build_shows_until_update_pulls_it(kelso_env, monkeypatch, app):
 
 
 def test_an_unreachable_registry_keeps_what_was_found(kelso_env, monkeypatch, app):
-  registry_says(monkeypatch, "sha256:new")
+  registry_says(monkeypatch, NEW)
   app()
   registry_says(monkeypatch, None)
   assert app() == {APP: ["alpine:latest"]}

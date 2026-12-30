@@ -438,6 +438,18 @@ class AppStore:
   def get_meta(self, name: str) -> Any:
     return self._store.read(f"meta/{name}")
 
+  def list_resolved_images(self) -> dict[str, str]:
+    raw = self._store.scan("meta/images/")
+    return {unit: ref for unit, ref in raw.items() if isinstance(ref, str)}
+
+  def set_resolved_images(self, resolved: Mapping[str, str]) -> None:
+    current = self.list_resolved_images()
+    for unit in sorted(current.keys() - resolved.keys()):
+      self._store.delete(f"meta/images/{unit}")
+    for unit, ref in sorted(resolved.items()):
+      if current.get(unit) != ref:
+        self._store.write(f"meta/images/{unit}", ref)
+
 
 def _fitted(run: dict[str, Any]) -> dict[str, Any]:
   failed: list[str] = run["failed"]

@@ -12,6 +12,10 @@ from kelso.lib.docker import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import AppObservation
+from kelso.lib.resolved_images import (
+  canonical_ref_key,
+  load_resolved_images,
+)
 from kelso.lib.restic import RESTIC_IMAGE
 from kelso.lib.rootfs import ROOTFS_IMAGE
 
@@ -131,25 +135,42 @@ def _recorded_temp_sizes(ctx: KelsoCtx) -> dict[str, int]:
 
 
 def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
-  # Kelso's own: the root-filesystem helper, restic (which `image ls` names by
-  # tag even though kelso pins it by digest), and the current kproxy image.
+  # Kelso's own: the root-filesystem helper, restic (pulled by digest, so
+  # `image ls` may show it untagged with its digest), and the current kproxy image.
   named = {_normal(ROOTFS_IMAGE), _normal(RESTIC_IMAGE.partition("@")[0])}
   if (source := kproxy.source_dir()) is not None:
     named.add(_normal(kproxy.image_tag(source)))
+  resolved_keys: set[tuple[str, str]] = set()
+  if restic_key := canonical_ref_key(RESTIC_IMAGE):
+    resolved_keys.add(restic_key)
   for raw_id in ctx.config.run_root.iterdir() if ctx.config.run_root.is_dir() else ():
     spec = ctx.loaded_spec(raw_id.name)
-    if spec is not None:
-      named |= {_normal(unit.image) for unit in spec.run_units.values()}
+    if spec is None:
+      continue
+    store = ctx.existing_app_store(spec.app)
+    resolved = (
+      load_resolved_images(store.list_resolved_images(), spec)
+      if store is not None
+      else {}
+    )
+    for unit_name, unit in spec.run_units.items():
+      if ref := resolved.get(unit_name):
+        if key := canonical_ref_key(ref):
+          resolved_keys.add(key)
+      else:
+        named.add(_normal(unit.image))
   used = container_images()
+  resolved_keys |= {k for ref in used if (k := canonical_ref_key(ref)) is not None}
   keep = named | {_normal(ref) for ref in used}
-  # A reference pinned by digest keeps every tag of its repository.
-  pinned = {ref.split("@")[0] for ref in keep if "@" in ref}
 
   unused = []
   for image in list_images():
-    if any(ref in keep or ref.rpartition(":")[0] in pinned for ref in image.refs):
+    if any(ref in keep for ref in image.refs):
       continue
-    if any(ref.removeprefix("sha256:")[:12] == image.id[:12] for ref in used):
+    if any(canonical_ref_key(d) in resolved_keys for d in image.digests):
+      continue
+    short_id = image.id.removeprefix("sha256:")[:12]
+    if any(ref.removeprefix("sha256:")[:12] == short_id for ref in used):
       continue
     unused.append(image)
   return unused

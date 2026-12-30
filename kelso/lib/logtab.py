@@ -1,7 +1,7 @@
 import logging
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -110,30 +110,51 @@ class LogTab:
     else:
       logger.error(errmsg)
 
+  @staticmethod
+  def _iter_records(
+    lines: Iterable[str], *, source: str, on_error=None
+  ) -> Iterator[tuple[datetime, list[str]]]:
+    for line_number, line in enumerate(lines, start=1):
+      if line.startswith("#") or not line.strip():
+        continue
+      try:
+        split = line.strip("\n").split(LogTab.FS, 3)
+        if len(split) != 4 or split[1] not in LogTab.OPERATIONS:
+          raise ValueError
+        ts_dt = datetime.fromisoformat(split[0])
+      except ValueError:
+        errmsg = (
+          f"Skipping malformed logtab record at {source}:{line_number}: "
+          f"{line.rstrip('\n')!r}"
+        )
+        if on_error is not None:
+          on_error(errmsg)
+        else:
+          logger.error(errmsg)
+        continue
+      yield ts_dt, split
+
   def _records(self) -> Iterator[list[str]]:
     with open(self.path) as f:
-      for line_number, line in enumerate(f, start=1):
-        if line.startswith("#") or not line.strip():
-          continue
-        try:
-          split = line.strip("\n").split(LogTab.FS, 3)
-          if len(split) != 4 or split[1] not in LogTab.OPERATIONS:
-            raise ValueError
-          datetime.fromisoformat(split[0])
-        except ValueError:
-          errmsg = (
-            f"Skipping malformed logtab record at {self.path}:{line_number}: "
-            f"{line.rstrip('\n')!r}"
-          )
-          self._value_err(errmsg)
-          continue
+      for _, split in LogTab._iter_records(
+        f, source=str(self.path), on_error=self._value_err
+      ):
         yield split
 
-  def load(self, at: str | None = None) -> dict[str, Entry]:
+  @staticmethod
+  def parse_lines(
+    lines: Iterable[str],
+    *,
+    at: str | None = None,
+    source: str = "<text>",
+    on_error=None,
+  ) -> dict[str, "LogTab.Entry"]:
     until = datetime.fromisoformat(at) if at is not None else None
     results: dict[str, LogTab.Entry] = {}
-    for ts, operation, key, value in self._records():
-      if until is not None and datetime.fromisoformat(ts) > until:
+    for ts_dt, (ts, operation, key, value) in LogTab._iter_records(
+      lines, source=source, on_error=on_error
+    ):
+      if until is not None and ts_dt > until:
         break
       match operation:
         case "set":
@@ -141,10 +162,15 @@ class LogTab:
         case "del":
           results.pop(key, None)
         case "clr":
-          to_delete = [k for k in results if k.startswith(key)]
-          for k in to_delete:
+          for k in [k for k in results if k.startswith(key)]:
             results.pop(k)
     return results
+
+  def load(self, at: str | None = None) -> dict[str, Entry]:
+    with open(self.path) as f:
+      return LogTab.parse_lines(
+        f, at=at, source=str(self.path), on_error=self._value_err
+      )
 
   def _maybe_compact(self) -> None:
     if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:

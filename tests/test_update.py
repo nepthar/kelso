@@ -44,7 +44,11 @@ def test_update_pulls_first_then_backs_up_and_restarts(kelso_env):
   assert "Restarted upd-app" in updated.stdout
 
   calls = docker_calls(kelso_env)
-  pull = calls.index(["pull", "alpine:3.20"])
+  pull = next(
+    i
+    for i, c in enumerate(calls)
+    if c[:1] == ["pull"] and c[1].startswith("alpine:3.20@sha256:")
+  )
   down = next(i for i, c in enumerate(calls) if c[:2] == ["compose", "down"])
   assert pull < down
   compose = [c for c in calls if c[0] == "compose"]
@@ -193,7 +197,8 @@ def test_update_refuses_a_source_that_no_longer_parses(kelso_env):
 def test_an_update_to_the_same_version_says_it_reloaded(kelso_env):
   write_bundle(kelso_env, "1.0")
   assert kelso_env.run("load", APP).returncode == 0
-  write_bundle(kelso_env, "1.0", tag="3.20")
+  path = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  path.write_text(path.read_text() + 'env = { NOTE = "edited" }\n')
   updated = kelso_env.run("update", APP)
   assert updated.returncode == 0, updated.stderr
   assert "Reloaded upd-app at 1.0: its source changed without a new" in updated.stdout

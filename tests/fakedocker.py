@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -7,6 +8,11 @@ from pathlib import Path
 
 import yaml
 
+from kelso.lib.resolved_images import (
+  canonical_ref_key,
+  canonical_repo,
+  split_image_ref,
+)
 from kelso.lib.restic import RESTIC_IMAGE
 
 _YAML = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -35,9 +41,114 @@ class FakeDocker:
   def images_path(self) -> Path:
     return self.state.with_name("docker-images")
 
+  @property
+  def registry_path(self) -> Path:
+    return self.state.with_name("fake-registry.json")
+
+  @property
+  def pulled_path(self) -> Path:
+    return self.state.with_name("fake-pulled.json")
+
+  def _pulled_keys(self) -> set[tuple[str, str]]:
+    if not self.pulled_path.exists():
+      return set()
+    return {tuple(pair) for pair in json.loads(self.pulled_path.read_text())}
+
+  def _mark_pulled_key(self, ref: str) -> None:
+    if (key := canonical_ref_key(ref)) is None:
+      return
+    keys = self._pulled_keys()
+    if key not in keys:
+      keys.add(key)
+      self.pulled_path.write_text(json.dumps(sorted(keys)))
+
   def _images(self) -> list[dict]:
     path = self.images_path
     return json.loads(path.read_text()) if path.exists() else []
+
+  def _registry(self) -> dict | None:
+    path = self.registry_path
+    return json.loads(path.read_text()) if path.exists() else None
+
+  def _canon_tag(self, ref: str) -> tuple[str, str] | None:
+    repo, tag, _ = split_image_ref(ref)
+    return (canonical_repo(repo), tag or "latest") if repo else None
+
+  def _find_image(self, ref: str) -> dict | None:
+    images = self._images()
+    want_key = canonical_ref_key(ref)
+    req_canon = self._canon_tag(ref)
+    for img in images:
+      img_id = img.get("ID", "")
+      if img_id and (
+        ref == img_id or ref.removeprefix("sha256:") == img_id.removeprefix("sha256:")
+      ):
+        return img
+      if want_key is not None:
+        for rd in img.get("RepoDigests") or ():
+          if canonical_ref_key(rd) == want_key:
+            return img
+        repo, digest = img.get("Repository", ""), img.get("Digest", "")
+        if repo and digest and canonical_ref_key(f"{repo}@{digest}") == want_key:
+          return img
+      elif req_canon is not None:
+        repo, tag = img.get("Repository", ""), img.get("Tag", "")
+        if repo and tag and "<none>" not in (repo, tag):
+          if (canonical_repo(repo), tag) == req_canon:
+            return img
+    return None
+
+  def _record_pulled(self, ref: str, digest: str, img_id: str) -> None:
+    repo, tag, ref_digest = split_image_ref(ref)
+    # Pulling by digest (including repo:tag@sha256:...) leaves tags untouched.
+    effective_tag = None if ref_digest else tag
+    images = self._images()
+    if effective_tag is not None:
+      want = self._canon_tag(ref)
+      for img in images:
+        if (
+          img.get("Repository")
+          and img.get("Tag") not in (None, "", "<none>")
+          and (canonical_repo(img["Repository"]), img["Tag"]) == want
+          and img.get("ID") != img_id
+        ):
+          img["Tag"] = "<none>"
+    existing = next((i for i in images if i.get("ID") == img_id), None)
+    dref = f"{repo}@{digest}"
+    if existing is None:
+      images.append(
+        {
+          "ID": img_id,
+          "Repository": repo,
+          "Tag": effective_tag or "<none>",
+          "Digest": digest,
+          "RepoDigests": [dref],
+          "Size": "10MB",
+        }
+      )
+    else:
+      if effective_tag is not None:
+        existing["Repository"] = repo
+        existing["Tag"] = effective_tag
+      existing["Digest"] = digest
+      rds = list(existing.get("RepoDigests") or [])
+      if dref not in rds:
+        rds.append(dref)
+      existing["RepoDigests"] = rds
+    self.images_path.write_text(json.dumps(images))
+
+  def _lookup_registry(self, ref: str, reg: dict) -> tuple[str, str] | None:
+    key = canonical_ref_key(ref)
+    if key is not None:
+      for k, entry in (reg.get("digests") or {}).items():
+        if canonical_ref_key(k) == key:
+          return key[1], entry["id"]
+      return None
+    want = self._canon_tag(ref)
+    for k, entry in (reg.get("tags") or {}).items():
+      if self._canon_tag(k) == want:
+        return entry["digest"], entry["id"]
+    return None
 
   def call(self, args: list[str], cwd: Path, stdout=None, stderr=None, env=None):
     app_volumes = cwd / "volumes" / "app"
@@ -56,8 +167,10 @@ class FakeDocker:
     containers = self._containers()
     out: list[str] = []
     if args[:3] == ["compose", "up", "-d"]:
-      app_id, project = _compose_app(cwd)
+      app_id, project, services = _compose_app(cwd)
       containers = [c for c in containers if c["app_id"] != app_id]
+      img_ref = services.get("main", {}).get("image", "")
+      found_img = self._find_image(img_ref) if img_ref else None
       containers.append(
         {
           "app_id": app_id,
@@ -65,6 +178,8 @@ class FakeDocker:
           "id": "fake-container",
           "state": "running",
           "project": project,
+          "image": img_ref,
+          "image_id": found_img["ID"] if found_img else "",
         }
       )
       self.state.write_text(json.dumps(containers))
@@ -79,7 +194,7 @@ class FakeDocker:
       if args[1] == "-p":
         containers = [c for c in containers if c.get("project") != args[2]]
       else:
-        app_id, _ = _compose_app(cwd)
+        app_id, _, _ = _compose_app(cwd)
         # kproxy writes what it saw as it stops; canned under "stats-file".
         canned = (
           json.loads(self.kproxy_path.read_text()) if self.kproxy_path.exists() else {}
@@ -94,7 +209,7 @@ class FakeDocker:
       else:
         self.state.unlink(missing_ok=True)
     elif args[:2] == ["compose", "logs"]:
-      app_id, _ = _compose_app(cwd)
+      app_id, _, _ = _compose_app(cwd)
       for container in containers:
         if container["app_id"] == app_id:
           out.append(f"{container['run_unit']}-1  | hello from {container['run_unit']}")
@@ -129,6 +244,51 @@ class FakeDocker:
         )
     elif args[:2] == ["image", "ls"]:
       out += [json.dumps(image) for image in self._images()]
+    elif args[:2] == ["image", "inspect"]:
+      fmt = args[args.index("--format") + 1] if "--format" in args else None
+      rest = args[2:]
+      target = next(
+        a
+        for i, a in enumerate(rest)
+        if a != "--format" and (i == 0 or rest[i - 1] != "--format")
+      )
+      found = self._find_image(target)
+      if found is None:
+        if self._registry() is None:
+          if fmt in (None, "json"):
+            return 0, "", ""
+          if fmt == "{{.Id}}" and canonical_ref_key(target) in self._pulled_keys():
+            return 0, "sha256:" + hashlib.sha256(target.encode()).hexdigest() + "\n", ""
+        return 1, "", f"Error: No such image: {target}\n"
+      if fmt == "{{.Id}}":
+        return 0, found["ID"] + "\n", ""
+      return 0, json.dumps([found]) + "\n", ""
+    elif args[:3] == ["buildx", "imagetools", "inspect"]:
+      reg = self._registry()
+      target = args[-1]
+      if reg is None:
+        digest = "sha256:" + hashlib.sha256(target.encode()).hexdigest()
+        return 0, json.dumps(digest) + "\n", ""
+      if reg.get("offline"):
+        return 1, "", f"ERROR: registry unreachable for {target}\n"
+      resolved = self._lookup_registry(target, reg)
+      if resolved is None:
+        return 1, "", f"ERROR: {target}: not found\n"
+      return 0, json.dumps(resolved[0]) + "\n", ""
+    elif args[:1] == ["pull"]:
+      reg = self._registry()
+      if reg is None:
+        self._mark_pulled_key(args[-1])
+        return 0, "", ""
+      target = args[-1]
+      if reg.get("offline"):
+        return 1, "", f"Error response from daemon: registry unreachable for {target}\n"
+      resolved = self._lookup_registry(target, reg)
+      if resolved is None:
+        return 1, "", f"Error response from daemon: manifest for {target} not found\n"
+      digest, img_id = resolved
+      self._record_pulled(target, digest, img_id)
+      return 0, f"Digest: {digest}\nStatus: Downloaded image for {target}\n", ""
     elif args[:2] == ["image", "rm"]:
       names = set(args[2:])
       images = self._images()
@@ -169,12 +329,12 @@ class FakeDocker:
     return 0, "".join(line + "\n" for line in out), ""
 
 
-def _compose_app(cwd: Path) -> tuple[str, str]:
+def _compose_app(cwd: Path) -> tuple[str, str, dict]:
   compose = cwd / "compose.yml"
   doc = (
     (yaml.load(compose.read_text(), Loader=_YAML) or {}) if compose.is_file() else {}
   )
-  return cwd.name, str(doc.get("name") or "")
+  return cwd.name, str(doc.get("name") or ""), dict(doc.get("services") or {})
 
 
 # Logs each call: with check=False a refusal looks just like "no containers".

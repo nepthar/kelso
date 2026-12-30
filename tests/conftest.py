@@ -209,6 +209,9 @@ class KelsoEnv:
   def set_images(self, images: list[dict[str, str]]) -> None:
     self.docker_state.with_name("docker-images").write_text(json.dumps(images))
 
+  def set_registry(self, registry: dict[str, Any]) -> None:
+    self.docker_state.with_name("fake-registry.json").write_text(json.dumps(registry))
+
 
 # The executable twin of `GuardDocker`, first on PATH, for anything that runs
 # `docker` without going through the modules `use_fake_docker` patches.

@@ -101,7 +101,7 @@ RESTORE_PREVIEW = {
   "safety_backup_note": "taken before restore",
   "manifest_diff": MANIFEST_DIFF,
   "manifest_diff_note": None,
-  "mutable_images": [],
+  "image_changes": [],
   "blockers": [],
   "text": "Restore kelso-ui from 20260923-030000 (2026-09-23T03:00:00Z, scheduled)",
 }
