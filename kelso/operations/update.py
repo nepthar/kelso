@@ -6,12 +6,17 @@ from kelso.lib.apps import AppID, record_app_status
 from kelso.lib.backup import UPDATE
 from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow.app import app_config_request
-from kelso.lib.docker import pull_image
+from kelso.lib.image_pins import (
+  IMAGE_PINS_META,
+  ImageChange,
+  diff_image_pins,
+  load_valid_pins,
+  prepare_update_pins,
+)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
-from kelso.operations._common import logger
 from kelso.operations.backup import backup_app
 from kelso.operations.load import load
 from kelso.operations.run import start, stop
@@ -25,19 +30,24 @@ class UpdateResult:
   backup: str | None
   was_running: bool
   started: bool = False
+  image_changes: tuple[ImageChange, ...] = ()
 
   def summary(self, app: AppID) -> str:
     if self.previous == self.version:
-      first = (
-        f"Reloaded {app} at {self.version}: its source changed without a new "
-        f"version number"
-      )
+      if self.image_changes:
+        first = f"Updated {app} at {self.version}: newer image build(s)"
+      else:
+        first = (
+          f"Reloaded {app} at {self.version}: its source changed without a new "
+          f"version number"
+        )
     else:
       first = (
         f"Updated {app} from {self.previous or 'an unrecorded version'} to "
         f"{self.version}"
       )
     lines = [first]
+    lines.extend(f"  {change.format()}" for change in self.image_changes)
     if self.backup:
       lines.append(f"  backup {self.backup} holds the version it replaced")
     if self.was_running:
@@ -89,12 +99,17 @@ def update(
   if start_after or ctx.run_state(app).running_count:
     _check_settings(spec, source, ctx)
 
-  for image in sorted({unit.image for unit in spec.run_units.values()}):
-    logger.info("Pulling %s", image)
-    pull_image(image)
+  candidate_pins = prepare_update_pins(spec)
 
   by = f"update {app}"
-  previous = ctx.app_store(app).get_meta("loaded_version")
+  store = ctx.app_store(app)
+  previous = store.get_meta("loaded_version")
+  old_spec = ctx.readable_spec(app)
+  old_pins = (
+    load_valid_pins(store.get_meta(IMAGE_PINS_META), old_spec)
+    if old_spec is not None
+    else {}
+  )
   with ctx.app_lock(app, by):
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
@@ -118,7 +133,7 @@ def update(
     should_start = running or start_after
     with ctx.kelso_lock(by):
       try:
-        load(app, source, ctx, version_change=True)
+        load(app, source, ctx, version_change=True, image_pins=candidate_pins)
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
@@ -151,4 +166,12 @@ def update(
           raise RuntimeError(f"{e}\n{go_back(app, name)}") from e
     if should_start:
       ensure_ready(app, wait=wait, backup=name)
-  return UpdateResult(previous, spec.version, name, running, should_start)
+  new_pins = load_valid_pins(ctx.app_store(app).get_meta(IMAGE_PINS_META), spec)
+  return UpdateResult(
+    previous,
+    spec.version,
+    name,
+    running,
+    should_start,
+    image_changes=diff_image_pins(old_pins, new_pins),
+  )

@@ -1,5 +1,6 @@
 import os
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -14,6 +15,15 @@ from kelso.lib.config import (
   parse_gateway_providers,
 )
 from kelso.lib.icon import drop_icon
+from kelso.lib.image_pins import (
+  IMAGE_PINS_META,
+  ImagePin,
+  ensure_pins_for_spec,
+  explicit_pin_for,
+  parse_pins,
+  serialize_pins,
+  unit_platform,
+)
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
@@ -522,6 +532,7 @@ def load(
   *,
   version_change: bool = False,
   dev: bool = False,
+  image_pins: Mapping[str, ImagePin] | None = None,
 ) -> LoadResult:
   with ctx.locked(f"load {app}", app):
     if dev:
@@ -558,6 +569,11 @@ def load(
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(previous, spec)
+      validated_candidates = (
+        parse_pins({u: p.to_record() for u, p in image_pins.items()}, spec=spec)
+        if image_pins is not None
+        else None
+      )
     except Exception:
       _discard_incoming(run_path)
       raise
@@ -567,6 +583,18 @@ def load(
     store.clear_flags(ROUTES_UNPUBLISHED)
     store.set_meta("origin", str(bundle))
     store.set_meta("dev", dev or None)
+    if validated_candidates is not None:
+      next_pins = dict(validated_candidates)
+      for unit_name, unit in spec.run_units.items():
+        if unit_name not in next_pins and (
+          pin := explicit_pin_for(unit.image, unit_platform(unit))
+        ):
+          next_pins[unit_name] = pin
+    else:
+      next_pins = ensure_pins_for_spec(
+        spec, store.get_meta(IMAGE_PINS_META), allow_pull=False
+      )
+    store.set_meta(IMAGE_PINS_META, serialize_pins(next_pins))
     store.set_meta(
       "loaded_by",
       {

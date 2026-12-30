@@ -14,9 +14,15 @@ from kelso.lib.docker import (
   server_major,
 )
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
+from kelso.lib.image_pins import (
+  IMAGE_PINS_META,
+  ensure_pins_for_spec,
+  serialize_pins,
+)
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
 from kelso.lib.run_layout import (
+  AppRunData,
   ConfigIssue,
   command_argv,
   load_run_data,
@@ -59,6 +65,26 @@ def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
   record_app_status("start-failed", app, ctx)
 
 
+def _ensure_start_pins(
+  spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx
+) -> AppRunData:
+  store = ctx.app_store(spec.app)
+  existing_raw = store.get_meta(IMAGE_PINS_META)
+  running = {
+    c.run_unit: c.container_id
+    for c in ctx.run_state(spec.app).containers
+    if c.state.lower() == "running" and c.run_unit and c.container_id
+  }
+  pins = ensure_pins_for_spec(
+    spec, existing_raw, running_containers=running, allow_pull=True
+  )
+  serialized = serialize_pins(pins)
+  if serialized != existing_raw:
+    store.set_meta(IMAGE_PINS_META, serialized)
+    return load_run_data(spec, ctx)
+  return run_data
+
+
 def start(
   app: AppID, ctx: KelsoCtx, bundle: Path | None = None, *, dev: bool = False
 ) -> LoadResult:
@@ -98,6 +124,8 @@ def start(
 
     if not paths.compose_path.is_file():
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
+    run_data = _ensure_start_pins(spec, run_data, ctx)
+    result = LoadResult(spec, run_data)
     write_compose(spec, run_data, ctx)
 
     store = ctx.app_store(app)
@@ -263,8 +291,13 @@ def run_command(
       # Host binds are only linked while an app runs; restore them for the one-off
       # so compose mounts resolve, then tear them down again if nothing else is up.
       was_fully_stopped = state.running_count == 0
+      run_data = load_run_data(spec, ctx)
+      updated = _ensure_start_pins(spec, run_data, ctx)
+      if updated is not run_data:
+        write_compose(spec, updated, ctx)
+        run_data = updated
       if was_fully_stopped:
-        link_host_volumes(spec, load_run_data(spec, ctx))
+        link_host_volumes(spec, run_data)
       try:
         return docker_run_command(
           ["compose", "run", "--rm", "--no-deps", entry.run_unit, *argv],

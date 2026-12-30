@@ -120,6 +120,7 @@ class DockerImage:
   id: str
   refs: tuple[str, ...]
   size: int
+  digests: tuple[str, ...] = ()
 
 
 _SIZE_UNITS = {"B": 1, "kB": 10**3, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
@@ -132,15 +133,27 @@ def _size_bytes(human: str) -> int:
 
 def list_images() -> list[DockerImage]:
   refs: dict[str, list[str]] = {}
+  digests: dict[str, list[str]] = {}
   sizes: dict[str, int] = {}
-  for row in docker_run_command(["image", "ls"]).data:
+  for row in docker_run_command(["image", "ls", "--digests"]).data:
     image_id = row.get("ID", "")
-    repo, tag = row.get("Repository", ""), row.get("Tag", "")
+    repo, tag, digest = (
+      row.get("Repository", ""),
+      row.get("Tag", ""),
+      row.get("Digest", ""),
+    )
     refs.setdefault(image_id, [])
+    digests.setdefault(image_id, [])
     if "<none>" not in (repo, tag):
-      refs[image_id].append(f"{repo}:{tag}")
+      ref = f"{repo}:{tag}"
+      if ref not in refs[image_id]:
+        refs[image_id].append(ref)
+    if repo and repo != "<none>" and digest and digest != "<none>":
+      dref = f"{repo}@{digest}"
+      if dref not in digests[image_id]:
+        digests[image_id].append(dref)
     sizes[image_id] = _size_bytes(row.get("Size", ""))
-  return [DockerImage(i, tuple(refs[i]), sizes[i]) for i in refs]
+  return [DockerImage(i, tuple(refs[i]), sizes[i], tuple(digests[i])) for i in refs]
 
 
 def container_images() -> set[str]:
@@ -154,17 +167,54 @@ def remove_image(image: DockerImage) -> None:
     raise DockerError(cmd, result.returncode, result.stderr)
 
 
-def pull_image(image: str) -> None:
-  docker_run_command(["pull", image], json_output=False)
+_PULL_DIGEST = re.compile(r"^Digest:\s*(sha256:[0-9a-f]{64})\s*$", re.M)
 
 
-def local_digests(image: str) -> set[str]:
+def pull_image(image: str, *, platform: str | None = None) -> str | None:
+  cmd = ["pull"]
+  if platform:
+    cmd += ["--platform", platform]
+  cmd.append(image)
+  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
+  sink = _output_sink.get()
+  if sink is not None and result.stdout:
+    sink.write(result.stdout)
+    sink.flush()
+  if result.returncode != 0:
+    raise DockerError(cmd, result.returncode, result.stderr or result.stdout)
+  found = _PULL_DIGEST.search(result.stdout)
+  return found.group(1) if found else None
+
+
+def local_repo_digests(image: str) -> list[str]:
   cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
-    return set()
+    return []
   refs = json.loads(result.stdout or "null") or []
-  return {ref.split("@", 1)[1] for ref in refs if "@" in ref}
+  return [str(ref) for ref in refs if isinstance(ref, str) and "@" in ref]
+
+
+def local_digests(image: str) -> set[str]:
+  return {ref.split("@", 1)[1] for ref in local_repo_digests(image)}
+
+
+def image_id(image: str) -> str | None:
+  cmd = ["image", "inspect", "--format", "{{.Id}}", image]
+  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
+  if result.returncode != 0:
+    return None
+  found = result.stdout.strip()
+  return found or None
+
+
+def container_image_id(container_id: str) -> str | None:
+  cmd = ["inspect", "--format", "{{.Image}}", container_id]
+  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
+  if result.returncode != 0:
+    return None
+  found = result.stdout.strip()
+  return found or None
 
 
 def has_buildx() -> bool:
