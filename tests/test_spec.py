@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from kelso.lib.manifest import ConfigError, VolumeEntry
+from kelso.lib.manifest import VolumeEntry
 from kelso.lib.options import APP_OPTIONS
 from kelso.lib.spec import (
   KELSO_APP_ID_LABEL,
@@ -95,7 +95,7 @@ env = { USER = "${admin_user}", PASS = "${admin_pass}", PORT = "${port}", PLAIN 
 
 def test_undeclared_env_reference_is_refused(tmp_path):
   with pytest.raises(
-    ConfigError, match="UNKNOWN references \\$\\{nope\\}, which is not declared"
+    ValueError, match="UNKNOWN references \\$\\{nope\\}, which is not declared"
   ):
     spec_of(
       tmp_path,
@@ -206,7 +206,7 @@ image = "alpine"
   ],
 )
 def test_a_shadowed_app_option_is_still_checked(tmp_path, entry, error):
-  with pytest.raises(ConfigError, match=error):
+  with pytest.raises(ValueError, match=error):
     spec_of(
       tmp_path,
       f"""\
@@ -224,7 +224,7 @@ image = "alpine"
 
 
 def test_app_url_must_be_http(tmp_path):
-  with pytest.raises(ConfigError, match="must start with https://"):
+  with pytest.raises(ValueError, match="must start with https://"):
     spec_of(
       tmp_path,
       """\
@@ -240,7 +240,7 @@ image = "alpine"
 
 
 def test_a_name_in_both_config_sections_is_refused(tmp_path):
-  with pytest.raises(ConfigError, match="already declared in \\[config\\]"):
+  with pytest.raises(ValueError, match="already declared in \\[config\\]"):
     spec_of(
       tmp_path,
       """\
@@ -423,7 +423,7 @@ desc = "Rebuild the search index"
 
 
 def test_a_command_is_a_string(tmp_path):
-  with pytest.raises(ConfigError, match="cmd"):
+  with pytest.raises(ValueError, match="cmd"):
     spec_of(
       tmp_path,
       """\
@@ -441,7 +441,7 @@ cmd = ["python", "manage.py", "reindex"]
 
 
 def test_command_targeting_unknown_run_unit_is_rejected(tmp_path):
-  with pytest.raises(ConfigError, match="run_unit 'missing' is not declared"):
+  with pytest.raises(ValueError, match="run_unit 'missing' is not declared"):
     spec_of(
       tmp_path,
       """\
@@ -496,7 +496,7 @@ def test_a_port_may_say_it_speaks_prometheus(tmp_path):
   [("9090", "statsd", "prometheus"), ("9090/udp", "prometheus", "is TCP")],
 )
 def test_a_port_type_is_refused_unless_prometheus_on_tcp(tmp_path, port, type, error):
-  with pytest.raises(ConfigError, match=error):
+  with pytest.raises(ValueError, match=error):
     spec_of(tmp_path, PORT_TYPE_MANIFEST.format(port=port, type=type))
 
 
@@ -504,7 +504,7 @@ def test_an_app_has_one_prometheus_port_at_most(tmp_path):
   two = PORT_TYPE_MANIFEST.format(port="9090", type="prometheus") + (
     'more = { port = "9091", type = "prometheus" }\n'
   )
-  with pytest.raises(ConfigError, match="one prometheus port at most"):
+  with pytest.raises(ValueError, match="one prometheus port at most"):
     spec_of(tmp_path, two)
 
 
@@ -531,5 +531,5 @@ def test_one_unit_other_than_main_may_be_awaited(tmp_path, units, error):
     assert spec.run_units["build"].restart == "no"
     assert "build" in spec.one_shots
   else:
-    with pytest.raises(ConfigError, match=error):
+    with pytest.raises(ValueError, match=error):
       spec_of(tmp_path, text)

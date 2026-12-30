@@ -254,9 +254,7 @@ class KelsoCtx:
 
   def run_state(self, app: AppID, *, check: bool = False) -> RunState:
     paths = self.loaded_paths(app)
-    statuses = (
-      load_kelso_run_unit_status(check=True) if check else load_kelso_run_unit_status()
-    )
+    statuses = load_kelso_run_unit_status(check=check)
     return RunState(
       app_id=app,
       run_path=paths.run_path,

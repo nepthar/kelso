@@ -6,7 +6,8 @@ preview without the host's address, an account on it or anyone's SSH key.
 ## Install the tool
 
 Check `kelso --version` first. If installed, run `kelso agent-help` and
-skip the installation. Otherwise check for Git, uv and Docker with Compose.
+skip the installation. Otherwise check for Git 2.25+, uv and Docker Engine 28+
+with Compose and Buildx.
 On a Mac, start Docker Desktop first. On Ubuntu, follow the prerequisites
 in `kelso agent-help install`, or in `docs/install.md` of the Kelso repository
 if kelso is not installed yet. The host installer sets up
@@ -19,6 +20,7 @@ major or minor release on the host.
 ```bash
 docker info
 docker compose version
+docker buildx version
 uv tool install "git+https://github.com/nepthar/kelso@latest"
 kelso --version
 kelso agent-help
@@ -34,7 +36,7 @@ service. On a Mac the CLI can preview an app without kelsod or the web UI.
 
 With the workstation owner's approval, enable `dev_mode = true` at the top
 level of `$(kelso root)/config.toml` (above the first table). Run
-`kelso doctor` for local setup problems. Restricted apps require Docker 27 or newer.
+`kelso doctor` for local setup problems.
 Enable this only on the workstation. It pauses scheduled backups for the
 whole host. Manual backups still work for ordinary apps. Kelso never backs
 up apps loaded with `--dev`.

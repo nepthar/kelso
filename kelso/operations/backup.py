@@ -143,7 +143,6 @@ def run_backups(
       if backup_app(app, ctx, restic, reason=reason, run=result.run):
         result.backed_up.append(str(app))
     except Exception as e:
-      backup.logger.error("could not back up %s: %s", app, e)
       result.failed.append(f"{app}: {e}")
 
   if everything:
@@ -154,7 +153,6 @@ def run_backups(
       backup_state(ctx, restic, reason=reason, run=result.run)
       result.state_backed_up = True
     except Exception as e:
-      backup.logger.error("could not back up kelso's state: %s", e)
       result.failed.append(f"kelso's state: {e}")
   for what, step in (
     ("forget expired backups", lambda: backup.forget_expired(ctx, restic)),
@@ -163,7 +161,6 @@ def run_backups(
     try:
       step()
     except Exception as e:
-      backup.logger.error("%s failed: %s", what, e)
       result.failed.append(f"{what}: {e}")
   record(finished=True)
   return result

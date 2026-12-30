@@ -410,7 +410,7 @@ def test_backup_run_reports_when_the_repository_fails_its_check(kelso_env):
   (kelso_env.root / "backups" / "corrupt").touch()
   checked = kelso_env.run("backup", "run", BASIC)
   assert checked.returncode == 1
-  assert "repository contains errors" in checked.stderr
+  assert checked.stderr.count("repository contains errors") == 1
 
 
 def test_update_skips_full_repository_check(kelso_env):

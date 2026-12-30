@@ -52,7 +52,7 @@ Kelso shows you what an app asks for before it loads.
 - **You can confine an app.** `kelso config <app> network.mode=restrict` lets
   it reach only the destinations its manifest lists. `ask` holds anything
   unlisted until you decide, and `watch` allows everything and logs each host.
-  These need docker 27 or newer. Some apps misbehave when confined; see
+  These need docker 28 or newer. Some apps misbehave when confined; see
   [the manifest reference](manifest.md).
 - **Apps are kept apart, as far as docker keeps them apart.** Each app has its
   own private network and its own folders. That is docker's isolation and no

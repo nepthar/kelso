@@ -295,8 +295,8 @@ class FakeDocker:
       answer = canned.get(cwd.name, {}).get(f"{method} {path}")
       if answer is not None:
         out.append(json.dumps(answer))
-    elif args[0] == "version":
-      out.append(json.dumps({"Server": {"Version": "29.0.0"}}))
+    elif args[0] == "info":
+      out.append(json.dumps({"ServerVersion": "28.0.0"}))
     elif args[0] == "stats":
       for c in containers:
         if c.get("state") != "running":

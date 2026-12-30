@@ -6,7 +6,6 @@ from typing import Any, Literal
 from kelso.lib.apps import AppID
 from kelso.lib.connections import Connection
 from kelso.lib.manifest import (
-  ConfigError,
   Manifest,
   PortType,
   RunEntry,
@@ -182,7 +181,7 @@ class AppSpec:
     try:
       data = manifest_path.read_bytes()
     except OSError as e:
-      raise ConfigError(f"cannot read manifest {manifest_path}: {e}") from e
+      raise ValueError(f"cannot read manifest {manifest_path}: {e}") from e
     return cls.from_bytes(data, app_id, manifest_path)
 
   @property

@@ -21,7 +21,7 @@ from kelso.lib import activity, recovery
 from kelso.lib.apps import AppID, read_app_status, read_app_statuses
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
-from kelso.lib.docker import DockerError, DockerReturn
+from kelso.lib.docker import DockerError
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
@@ -1266,16 +1266,39 @@ def test_doctor_json_on_a_healthy_host_is_two_empty_lists(kelso_env):
 
 
 def _docker_info(monkeypatch, info: dict | Exception) -> None:
-  real = kelso.lib.doctor.docker_run_command
+  if isinstance(info, Exception):
+    probe = Mock(side_effect=info)
+  else:
+    probe = Mock(return_value={"ServerVersion": "28.0.0", **info})
+  monkeypatch.setattr(kelso.lib.doctor, "docker_info", probe)
 
-  def docker(cmd, **kwargs):
-    if cmd != ["info"]:
-      return real(cmd, **kwargs)
-    if isinstance(info, Exception):
-      raise info
-    return DockerReturn(returncode=0, data=[info])
 
-  monkeypatch.setattr(kelso.lib.doctor, "docker_run_command", docker)
+@pytest.mark.parametrize(
+  "version, message",
+  [("27.5.1", "docker 27 is older than 28"), ("unknown", "cannot determine")],
+)
+def test_unsupported_docker(kelso_env, fresh, monkeypatch, version, message):
+  _docker_info(monkeypatch, {"ServerVersion": version})
+  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  assert result.returncode == 1
+  assert message in result.stderr
+  assert not fresh.exists()
+  shown = kelso_env.run("doctor")
+  assert shown.returncode == 1
+  assert message in shown.stdout
+
+
+@pytest.mark.parametrize("plugin", ["compose", "buildx"])
+def test_init_requires_docker_plugins(kelso_env, fresh, monkeypatch, plugin):
+  def probe(cmd):
+    if cmd == [plugin, "version"]:
+      raise DockerError(cmd, 1, "missing plugin")
+
+  monkeypatch.setattr(kelso.lib.doctor, "docker_output", probe)
+  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  assert result.returncode == 1
+  assert f"Install the docker {plugin} plugin" in result.stderr
+  assert not fresh.exists()
 
 
 def test_doctor_warns_when_the_host_cannot_enforce_a_memory_limit(
@@ -1433,7 +1456,9 @@ def stub_provider(monkeypatch):
       "kelso.operations.routes.get_gateway_provider",
       lambda ctx, tag: provider,
     )
-    monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
+    monkeypatch.setattr(
+      "kelso.lib.kelso.load_kelso_run_unit_status", lambda **kwargs: {}
+    )
     return provider
 
   return load
@@ -1460,7 +1485,7 @@ def test_duplicate_fqdn_is_rejected_before_compose_up(
   load.load(app, ctx.inventory.bundle(app).path, ctx)
 
   start_ctx = KelsoCtx(load_config_file(kelso_env.config))
-  with pytest.raises(ValueError, match="api-photos.*already owned"):
+  with pytest.raises(GatewayProviderError, match="api-photos.*already owned"):
     run.start(app, start_ctx, start_ctx.inventory.bundle(app).path)
   provider.route_owners.assert_called_once_with()
   assert provider.registered == []
@@ -1641,7 +1666,7 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   monkeypatch.setattr(
     "kelso.operations.routes.get_gateway_provider", lambda ctx, tag: providers[tag]
   )
-  monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
+  monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda **kwargs: {})
   _record_lifecycle_docker(monkeypatch)
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
@@ -1756,13 +1781,19 @@ def test_init_schedules_nightly_backups(kelso_env, fresh):
   assert load_config_file(fresh / "config.toml").backup.schedule == "0 3 * * *"
 
 
-def test_init_refuses_without_git_and_writes_nothing(kelso_env, fresh, monkeypatch):
-  monkeypatch.setattr(kelso.lib.git, "GIT", "no-such-git")
+@pytest.mark.parametrize(
+  "tool, message", [("git", "git is not installed"), ("uv", "Install uv")]
+)
+def test_init_refuses_missing_tools(kelso_env, fresh, monkeypatch, tool, message):
+  if tool == "git":
+    monkeypatch.setattr(kelso.lib.git, "GIT", "no-such-git")
+  else:
+    monkeypatch.setattr(shutil, "which", lambda name: None)
 
   result = run_at(kelso_env, fresh, "system", "init", input="\n")
 
   assert result.returncode == 1
-  assert "git: git is not installed" in result.stderr
+  assert message in result.stderr
   assert not fresh.exists()
 
 

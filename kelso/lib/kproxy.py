@@ -31,20 +31,6 @@ RULES_ENV = "KELSO_KPROXY_RULES"
 _LABEL = re.compile(r"[a-z0-9_-]+")
 
 
-# Docker 27 added the gateway mode option that keeps a kproxy app's network
-# from having an address on the host; an older docker ignores it silently.
-MIN_DOCKER = 27
-
-
-def docker_too_old(major: int) -> str | None:
-  if major >= MIN_DOCKER:
-    return None
-  return (
-    f"docker {major} is older than {MIN_DOCKER}, which apps behind kproxy need to "
-    "keep their network apart from the host. Upgrade docker."
-  )
-
-
 def endpoint_name(value: str) -> str:
   name = value.strip().lower().removesuffix(".")
   try:

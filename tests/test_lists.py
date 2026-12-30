@@ -7,7 +7,6 @@ import pytest
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import listed
-from kelso.lib.manifest import ConfigError
 from kelso.operations import updown
 from tests.test_spec import spec_of
 
@@ -53,7 +52,7 @@ image = "alpine"
 
 
 def test_the_manifest_refuses_a_run_group_that_does_not_exist(tmp_path):
-  with pytest.raises(ConfigError, match="run_group"):
+  with pytest.raises(ValueError, match="run_group"):
     spec_of(
       tmp_path,
       '[app]\nversion = "1"\nnetwork_mode = "open"\nrun_group = "4"\n'

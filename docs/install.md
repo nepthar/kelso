@@ -30,10 +30,10 @@ curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | b
 
 The rest of this section is the same steps by hand.
 
-Kelso needs `git`, `docker` with the compose plugin, and `uv`; `kelso system
-init --web` also needs `openssl`. Docker must run as root, with your user in
-the `docker` group: rootless docker and podman are not supported yet. `kelso
-system init` refuses to run until all of this holds.
+Before writing files, `kelso system init` checks for Git 2.25+, `uv` on
+your PATH, access to a rootful Docker Engine 28+ and working `docker compose
+version` and `docker buildx version` commands. Use `--web` on a systemd
+host with OpenSSL installed. Rootless Docker and Podman are unsupported.
 
 ## Prerequisites on a fresh Ubuntu Server
 ```bash

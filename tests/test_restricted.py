@@ -8,7 +8,6 @@ from kelso.lib import kproxy
 from kelso.lib.access import access_card
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import ConfigError
 from kelso.lib.run_layout import Restricted, load_run_data, make_compose_dict
 from tests.conftest import spec_of
 from tests.test_compose import run_data
@@ -126,7 +125,7 @@ def test_restricted_manifest_mistakes_are_refused(tmp_path, change, message):
   manifest = RESTRICTED.replace(*change)
   if "host" in change[1]:
     manifest = manifest.replace(manifest[manifest.index("[run.main.routes]") :], "")
-  with pytest.raises(ConfigError, match=message):
+  with pytest.raises(ValueError, match=message):
     spec_of(tmp_path, manifest)
 
 
@@ -162,7 +161,7 @@ def test_a_forward_takes_its_target_from_config(tmp_path):
   ],
 )
 def test_forward_mistakes_are_refused(tmp_path, change, message):
-  with pytest.raises(ConfigError, match=message):
+  with pytest.raises(ValueError, match=message):
     spec_of(tmp_path, FORWARD.replace(*change))
 
 
@@ -317,12 +316,14 @@ def test_the_card_says_what_a_restricted_app_may_reach(kelso_env):
 
 
 def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch):
-  monkeypatch.setattr("kelso.operations.run.server_major", lambda: 26)
+  monkeypatch.setattr(
+    "kelso.operations.run.docker_info", lambda: {"ServerVersion": "27.5.1"}
+  )
   _write(kelso_env, RESTRICTED)
   refused = kelso_env.run("start", "restricted-demo")
   assert refused.returncode == 1
   assert (
-    "restricted-demo runs behind kproxy (restrict), and docker 26 is older than 27"
+    "restricted-demo needs host isolation behind kproxy (restrict), and docker 27 is older than 28"
     in refused.stderr
   )
 
@@ -336,11 +337,11 @@ def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch)
 def test_a_restricted_app_refuses_to_start_when_dockers_version_is_unknown(
   kelso_env, monkeypatch
 ):
-  monkeypatch.setattr("kelso.operations.run.server_major", lambda: None)
+  monkeypatch.setattr("kelso.operations.run.docker_info", lambda: {})
   _write(kelso_env, RESTRICTED)
   refused = kelso_env.run("start", "restricted-demo")
   assert refused.returncode == 1
-  assert "Unable to communicate with the docker daemon" in refused.stderr
+  assert "cannot determine the Docker server version" in refused.stderr
 
 
 def test_an_address_the_operator_sets_is_not_a_danger(tmp_path):
@@ -394,19 +395,11 @@ def test_a_domain_name_may_not_end_a_label_with_a_newline():
     kproxy.endpoint_name("evil\n.com")
 
 
-def test_doctor_notes_a_docker_too_old_for_restricted_apps(kelso_env, monkeypatch):
-  monkeypatch.setattr("kelso.lib.doctor.server_major", lambda: 26)
-  shown = kelso_env.run("doctor")
-  assert "docker 26 is older than 27" in shown.stdout
-  monkeypatch.setattr("kelso.lib.doctor.server_major", lambda: 29)
-  assert "older than 27" not in kelso_env.run("doctor").stdout
-
-
 def test_a_connection_may_not_share_a_units_name(tmp_path):
   clash = FORWARD.replace("nas = {", "main = {").replace(
     "conn.nas.url", "conn.main.url"
   )
-  with pytest.raises(ConfigError, match="a run unit is also called 'main'"):
+  with pytest.raises(ValueError, match="a run unit is also called 'main'"):
     spec_of(tmp_path, clash)
 
 

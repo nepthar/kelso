@@ -1,6 +1,7 @@
 import asyncio
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
@@ -101,6 +102,14 @@ class JobSubmission(BaseModel):
   started_by: Identifier
 
 
+@contextmanager
+def _http_errors(status: int) -> Generator[None]:
+  try:
+    yield
+  except (ValueError, RuntimeError) as e:
+    raise HTTPException(status, str(e)) from e
+
+
 def _ctx(request: Request) -> KelsoCtx:
   return request.app.state.ctx_factory()
 
@@ -180,10 +189,8 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       resolved = AppID(app_id)
     except ValueError:
       raise HTTPException(404, f"No app {app_id!r}") from None
-    try:
+    with _http_errors(404):
       return views.app_view(resolved, ctx)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(404, str(e)) from e
 
   @app.get("/apps/{app_id}/icon", tags=["apps"])
   def get_app_icon(app_id: str, ctx: Ctx) -> Response:
@@ -193,14 +200,12 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def get_app_logs(app_id: str, ctx: Ctx, tail: int = DEFAULT_TAIL) -> dict:
     if not 1 <= tail <= MAX_TAIL:
       raise HTTPException(400, f"tail must be between 1 and {MAX_TAIL}")
-    try:
+    with _http_errors(404):
       return views.app_logs_view(ctx.resolve_app_id(app_id), ctx, tail=tail)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(404, str(e)) from e
 
   @app.get("/apps/{app_id}/diff", tags=["apps"])
   def get_app_diff(app_id: str, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       name, qualified, repo = app_id.partition("@")
       app = ctx.resolve_app_id(name, prefer_loaded=True)
       loaded = ctx.require_loaded_spec(app)
@@ -211,15 +216,11 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       else:
         _, incoming = update_bundle(app, ctx)
       return views.manifest_diff_view(loaded, incoming)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
 
   @app.get("/apps/{app_id}/net", tags=["apps"])
   def get_app_net(app_id: str, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(404):
       spec = ctx.require_loaded_spec(ctx.resolve_app_id(app_id))
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(404, str(e)) from e
     try:
       return net_view(spec, ctx)
     except RuntimeError as e:
@@ -227,12 +228,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.post("/apps/{app_id}/net", tags=["apps"])
   def post_app_net(app_id: str, body: NetDecisions, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       app = ctx.resolve_app_id(app_id)
       decide_network(ctx, app, body.decisions)
       return get_app_net(str(app), ctx)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
 
   @app.websocket("/apps/{app_id}/shell")
   async def app_shell(
@@ -263,20 +262,16 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.get("/apps/{app_id}/config-request", tags=["config"])
   def get_app_config_request(app_id: str, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(404):
       resolved = ctx.resolve_app_id(app_id)
       spec = config_spec(resolved, ctx)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(404, str(e)) from e
     return views.config_request_view(app_config_request(spec, ctx))
 
   @app.post("/apps/{app_id}/config-response", tags=["config"])
   def apply_app_config_response(app_id: str, body: AppConfigValues, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       app = ctx.resolve_app_id(app_id)
       apply_app_config(app, ConfigResponse(body.values, tuple(body.unset)), ctx)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return get_app_config_request(str(app), _ctx_again(ctx))
 
   @app.get("/gateway-providers", tags=["config"])
@@ -300,32 +295,26 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def apply_gateway_provider_config_response(
     tag: str, body: ConfigValues, ctx: Ctx, kind: str = ""
   ) -> dict:
-    try:
+    with _http_errors(400):
       provider = resolve_gateway_provider(tag, ctx, kind)
       apply_gateway_provider_config(
         tag, provider, ConfigResponse(values=body.values), ctx
       )
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {"gateway_providers": views.gateway_providers_view(_ctx_again(ctx))}
 
   @app.get("/gateway-providers/{tag}/routes", tags=["routes"])
   def list_published_routes(tag: str, ctx: Ctx) -> dict:
     if tag not in ctx.config.gateway_providers:
       raise HTTPException(404, f"No gateway provider {tag!r}")
-    try:
+    with _http_errors(502):
       return {"routes": views.published_routes_view(ctx, tag)}
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(502, str(e)) from e
 
   @app.delete("/gateway-providers/{tag}/routes/{subdomain}", tags=["routes"])
   def delete_published_route(tag: str, subdomain: str, ctx: Ctx) -> dict:
     if tag not in ctx.config.gateway_providers:
       raise HTTPException(404, f"No gateway provider {tag!r}")
-    try:
+    with _http_errors(400):
       remove_published_route(tag, subdomain, ctx)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {"removed": subdomain}
 
   @app.get("/host", tags=["host"])
@@ -346,11 +335,9 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.delete("/volumes/{app_id}/{name}", tags=["volumes"])
   def delete_orphaned_volume(app_id: str, name: str, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       app = AppID(app_id)
       remove_orphaned_volume(app, name, ctx)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {"volumes": views.volumes_view(ctx)}
 
   @app.get("/host-volumes", tags=["host volumes"])
@@ -363,18 +350,16 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.get("/backups/{app_id}/{backup_id}/preview", tags=["backups"])
   def get_restore_preview(app_id: str, backup_id: str, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       restic = backup_lib.repository(ctx)
       resolved, available = backup_lib.resolve_app_backups(app_id, ctx, restic)
       return restore_preview(
         resolved, backup_id, ctx, restic, available=available
       ).to_dict()
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
 
   @app.post("/host-volumes", status_code=201, tags=["host volumes"])
   def create_host_volume(body: NewHostVolume, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       add_host_volume(
         ctx,
         body.tag,
@@ -382,15 +367,13 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
         readonly=body.readonly,
         require_mount=body.require_mount,
       )
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
 
   @app.put("/host-volumes/{tag}", tags=["host volumes"])
   def replace_host_volume(tag: str, body: HostVolumeBody, ctx: Ctx) -> dict:
     if tag not in ctx.config.host_volumes:
       raise HTTPException(404, f"No host volume {tag!r}")
-    try:
+    with _http_errors(400):
       set_host_volume(
         ctx,
         tag,
@@ -398,18 +381,14 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
         readonly=body.readonly,
         require_mount=body.require_mount,
       )
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
 
   @app.delete("/host-volumes/{tag}", tags=["host volumes"])
   def delete_host_volume(tag: str, ctx: Ctx) -> dict:
     if tag not in ctx.config.host_volumes:
       raise HTTPException(404, f"No host volume {tag!r}")
-    try:
+    with _http_errors(400):
       remove_host_volume(ctx, tag)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
 
   @app.get("/cron", tags=["cron"])
@@ -418,11 +397,9 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.post("/cron/{app_id}/{job}", tags=["cron"])
   def enable_cron(app_id: str, job: str, body: Enabled, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       app = ctx.resolve_app_id(app_id)
       set_cron_enabled(ctx, app, job, body.enabled)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {}
 
   @app.get("/builtins", tags=["cron"])
@@ -431,10 +408,8 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.post("/builtins/{verb}", tags=["cron"])
   def enable_builtin(verb: str, body: Enabled, ctx: Ctx) -> dict:
-    try:
+    with _http_errors(400):
       set_builtin_enabled(ctx, verb, body.enabled)
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
     return {}
 
   @app.get("/cleanup", tags=["host"])
@@ -472,12 +447,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.post("/jobs", status_code=202, tags=["jobs"])
   def submit_job(submission: JobSubmission, jobs: Jobs) -> dict:
-    try:
+    with _http_errors(400):
       return jobs.submit(
         submission.verb, submission.args, started_by=submission.started_by
       )
-    except (ValueError, RuntimeError) as e:
-      raise HTTPException(400, str(e)) from e
 
   @app.get("/jobs/{job_id}", tags=["jobs"])
   def get_job(job_id: str, jobs: Jobs) -> dict:

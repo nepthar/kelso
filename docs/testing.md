@@ -199,7 +199,7 @@ and `system update --post` commit the local and staples repos.
 
 **Apps behind kproxy.** `test_restricted.py` and `test_net.py` check the
 compose file, rules and admin calls kelso makes, not what docker or kproxy do
-with them. On a Linux host with docker 27 or newer, and once on Docker
+with them. On a Linux host with docker 28 or newer, and once on Docker
 Desktop: kproxy's `kproxy/itest/run.sh`, then
 `kelso config demo-network lan_address=<host:port>`, `kelso start demo-network`
 and `kelso cmd demo-network probe`, which exits non-zero on any unexpected

@@ -96,13 +96,14 @@ def up(
       # docker leaves a unit it stopped cleanly at shutdown down, so some
       # units running does not mean the app is.
       units = ctx.run_state(app).containers
-      done = finished_one_shots(units, ctx.require_loaded_spec(app).one_shots)
+      spec = ctx.require_loaded_spec(app)
+      done = finished_one_shots(units, spec.one_shots)
       if _running(units) and all(
         unit.state.lower() == "running" or unit.run_unit in done for unit in units
       ):
         logger.info("  %s: already running", app)
         return True
-      if load_run_data(ctx.require_loaded_spec(app), ctx).start_blockers:
+      if load_run_data(spec, ctx).start_blockers:
         blocked.append(app)
         return False
       start(app, ctx)
@@ -134,8 +135,7 @@ def down(ctx: KelsoCtx, which: str = SERVICES) -> list[str]:
   run_groups = RUN_GROUPS if which == SERVICES else (DEFAULT_RUN_GROUP,)
 
   def act(app: AppID) -> bool:
-    with ctx.locked(f"down {app}", app):
-      stop(app, ctx, action="down")
+    stop(app, ctx, action="down")
     logger.info("  %s: stopped", app)
     return False
 
