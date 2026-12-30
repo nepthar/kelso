@@ -1,12 +1,13 @@
 from collections.abc import Mapping, Sequence
 
 from kelso.lib.access import access_card, format_access_card
+from kelso.lib.app_config import resolve_config, resolve_value
 from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.config import Config
 from kelso.lib.configflow.app import config_fields
 from kelso.lib.describe import AppDescription, PortFact, VolumeFact, describe
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import AppRunData, resolved_subdomain
+from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
 
 LABEL_WIDTH = len("Containers:")
@@ -44,11 +45,6 @@ def port_lines(ports: Sequence[PortFact], host: str) -> list[str]:
       f"{port.name}: {port.unit}:{port.container_port}/{port.proto} <- {where}"
     )
   return lines
-
-
-def config_lines(spec: AppSpec, ctx: KelsoCtx, *, loaded: bool) -> list[str]:
-  store = ctx.existing_app_store(spec.app) if loaded else None
-  return [f"{f.name}: {f.display()}" for f in config_fields(spec, store)]
 
 
 def _volume_where(volume: VolumeFact) -> str | None:
@@ -149,8 +145,10 @@ def status_receipt(
         f"Route publication failed at the last start: {description.publication_error.rstrip('.')}. "
         f"After fixing the problem, retry with `kelso start {app_id}`.",
       )
-  elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
-    lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
+  elif spec.routes:
+    subdomain = resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain")
+    if subdomain.value:
+      lines.append(_labeled_line("Routes:", f"subdomain={subdomain.value}"))
 
   if not full and description.dev:
     lines.append(_labeled_line("Backup:", DEV_BACKUP_NOTE))
@@ -162,8 +160,9 @@ def status_receipt(
     lines += _labeled_block("Volumes:", volume_lines(description.volumes))
     if description.backup_note:
       lines.append(_labeled_line("Backup:", description.backup_note))
+    values = run_data.config_values if run_data else resolve_config(spec, None)
     lines += _labeled_block(
-      "Config:", config_lines(spec, ctx, loaded=run_data is not None)
+      "Config:", [f"{f.name}: {f.display()}" for f in config_fields(spec, values)]
     )
     if last_action is not None:
       lines.append(_labeled_line("Last action:", last_action))
@@ -196,7 +195,6 @@ def _labeled_line(label: str, value: str) -> str:
 
 
 __all__ = [
-  "config_lines",
   "location_receipt",
   "port_lines",
   "published_urls",

@@ -10,8 +10,9 @@ from kelso.lib.compose import compose_env
 from kelso.lib.connections import HttpConnection, WebConnection, network_connections
 from kelso.lib.docker import DockerError, docker_output
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lists import AppFacts
 from kelso.lib.manifest import PROXIED_MODES
-from kelso.lib.run_layout import load_run_data, network_mode
+from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.net")
@@ -148,19 +149,20 @@ def net_view(spec: AppSpec, ctx: KelsoCtx) -> dict[str, Any]:
   }
 
 
-def waiting_note(spec: AppSpec, ctx: KelsoCtx) -> str:
-  if network_mode(spec, ctx) != "ask" or not ctx.run_state(spec.app).running_count:
+def waiting_note(facts: AppFacts, ctx: KelsoCtx) -> str:
+  app = facts.observation.app_id
+  if not facts.running or not facts.run_data or facts.run_data.network_mode != "ask":
     return ""
   try:
     count = len(
-      {p["domain"] for p in (kproxy_admin(spec.app, ctx, "GET", "/pending") or [])}
+      {p["domain"] for p in (kproxy_admin(app, ctx, "GET", "/pending") or [])}
     )
   except RuntimeError as e:
     logger.debug("%s", e)
     return ""
   if not count:
     return ""
-  return f"{count} domain{'s' if count > 1 else ''} waiting: kelso net {spec.app}"
+  return f"{count} domain{'s' if count > 1 else ''} waiting: kelso net {app}"
 
 
 def last_run(app: AppID, ctx: KelsoCtx) -> dict[str, Any] | None:

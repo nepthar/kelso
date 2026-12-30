@@ -8,7 +8,6 @@ from kelso.lib import git as git_lib
 from kelso.lib.backup import (
   BackupHealth,
   backup_health,
-  destination_problem,
   shares_kelso_disk,
   stamp,
 )
@@ -16,11 +15,9 @@ from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_maj
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.kproxy import docker_too_old
-from kelso.lib.lists import AppFacts, app_facts
-from kelso.lib.observations import DEGRADED, AppObservation
+from kelso.lib.observations import DEGRADED, DOWN, AppObservation
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
-from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
 
 
@@ -41,21 +38,28 @@ class DoctorPrognosis:
 
 
 def diagnose(ctx: KelsoCtx) -> DoctorPrognosis:
+  return diagnose_host(ctx, ctx.observations(), backup_health(ctx))
+
+
+def diagnose_host(
+  ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
+) -> DoctorPrognosis:
+  tools, info = _check_tools()
   problems = [
-    *tool_problems(),
+    *tools,
     *kelsod_problems(ctx),
     *_volume_problems(ctx),
     *_catalog_problems(ctx),
     *_key_problems(ctx),
     *_secret_problems(ctx),
-    *_backup_problems(ctx),
+    *_backup_problems(health),
   ]
   warnings = [
     *_repo_warnings(ctx),
-    *_backup_warnings(ctx),
-    *_docker_warnings(),
+    *_backup_warnings(ctx, health),
+    *_docker_warnings(info),
   ]
-  for observation in ctx.observations():
+  for observation in apps:
     subject = observation.app_id
     problems += [Finding(subject, m) for m in _app_problems(observation, ctx)]
     warnings += [Finding(subject, m) for m in _app_warnings(observation, ctx)]
@@ -93,6 +97,12 @@ MIN_GIT = (2, 25)
 
 
 def tool_problems() -> list[Finding]:
+  problems, _ = _check_tools()
+  return problems
+
+
+def _check_tools() -> tuple[list[Finding], list[dict]]:
+  info = []
   findings = []
   try:
     version = git("--version")
@@ -136,7 +146,7 @@ def tool_problems() -> list[Finding]:
         f"`{DOCKER} compose version` failed. Install the docker compose plugin.",
       )
     )
-  return findings
+  return findings, info
 
 
 def _docker_unreachable(stderr: str) -> str:
@@ -199,8 +209,7 @@ def _listening(path: Path) -> bool:
   return True
 
 
-def _backup_problems(ctx: KelsoCtx) -> list[Finding]:
-  health = backup_health(ctx)
+def _backup_problems(health: BackupHealth) -> list[Finding]:
   findings = [Finding("backups", health.problem)] if health.problem else []
   failures = health.scheduled_failures
   if failures:
@@ -228,14 +237,10 @@ def _next_scheduled(health: BackupHealth) -> str:
   return f"Another was due at {at}" if health.overdue else f"The next runs at {at}"
 
 
-def _docker_warnings() -> list[Finding]:
+def _docker_warnings(info: list[dict]) -> list[Finding]:
   major = server_major()
   problem = docker_too_old(major) if major is not None else None
   findings = [Finding("the docker daemon", problem)] if problem else []
-  try:
-    info = docker_run_command(["info"]).data
-  except (DockerError, OSError):
-    return findings
   if info and info[0].get("MemoryLimit") is False:
     findings.append(
       Finding(
@@ -249,9 +254,9 @@ def _docker_warnings() -> list[Finding]:
   return findings
 
 
-def _backup_warnings(ctx: KelsoCtx) -> list[Finding]:
+def _backup_warnings(ctx: KelsoCtx, health: BackupHealth) -> list[Finding]:
   root = ctx.config.backups_root
-  if not root.exists() or destination_problem(ctx) or not shares_kelso_disk(ctx):
+  if not root.exists() or health.problem or not shares_kelso_disk(ctx):
     return []
   return [
     Finding(
@@ -321,21 +326,20 @@ def _repo_warnings(ctx: KelsoCtx) -> list[Finding]:
 
 def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   notes = []
-  app = observation.app_id
-  manifest = ctx.loaded_paths(app).manifest_path
-  if observation.run_dir_exists and manifest.is_file():
-    try:
-      spec = AppSpec.from_file(manifest, app)
-    except ValueError as e:
-      notes.append(
-        f"its loaded manifest no longer parses; `kelso load "
-        f"{app}` from a bundle that does. {e}"
+  try:
+    spec = ctx.loaded_spec(observation.app_id)
+  except ValueError as e:
+    notes.append(str(e))
+    spec = None
+  if spec is not None:
+    if observation.loaded and (
+      why := run_problem(
+        observation, observation.status(spec.run_units, spec.one_shots)
       )
-    else:
-      if observation.loaded and (why := run_problem(app_facts(observation, ctx, spec))):
-        notes.append(why)
-      if moved := moved_route_binds(spec, ctx):
-        notes.append(moved)
+    ):
+      notes.append(why)
+    if moved := moved_route_binds(spec, ctx):
+      notes.append(moved)
   if observation.bundle_path is None and (
     observation.run_dir_exists or observation.containers
   ):
@@ -355,8 +359,8 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   return notes
 
 
-def run_problem(facts: AppFacts) -> str | None:
-  app, observation = facts.observation.app_id, facts.observation
+def run_problem(observation: AppObservation, status: str) -> str | None:
+  app = observation.app_id
   if observation.failure == "update":
     return (
       f"its last update failed and left it stopped; `kelso backup list {app}` "
@@ -366,9 +370,9 @@ def run_problem(facts: AppFacts) -> str | None:
     return f"its last start failed; `kelso start {app}` says why"
   if observation.crashed:
     return f"a unit exited with an error; `kelso logs {app}` says why"
-  if facts.status == DEGRADED:
+  if status == DEGRADED:
     return f"unhealthy or partly down; `kelso logs {app}` says why"
-  if facts.exited:
+  if status == DOWN and observation.containers:
     return (
       f"its units exited outside kelso, as at a reboot; `kelso start {app}` starts it"
     )

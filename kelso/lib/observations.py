@@ -224,13 +224,7 @@ def collect_observations(
   inventory = ctx.inventory
   docker = load_kelso_run_unit_status()
   db_ids = set(ctx.kelso_db.app_ids())
-  app_ids = (
-    {e.app_id for e in inventory.catalog}
-    | inventory.loaded
-    | set(inventory.origins)
-    | set(docker)
-    | db_ids
-  )
+  app_ids = inventory.known | set(docker) | db_ids
   if only is not None:
     app_ids &= {str(only)}
 

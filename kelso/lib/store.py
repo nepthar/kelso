@@ -2,7 +2,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -128,19 +128,14 @@ class KelsoStore:
   def clear_ports(self, app_id: str) -> None:
     self._store.clear(f"ports/{app_id}/")
 
-  def next_free_port(self) -> int:
-    entries = [
-      *self._store.scan(prefix="routes/").values(),
-      *self._store.scan(prefix="ports/").values(),
-    ]
-    occupied = {int(entry["host_port"]) for entry in entries}
-    port = self._port_base
-    max_port = self._port_base + PORT_RANGE_SIZE
-    while port in occupied:
-      port += 1
-    if port > max_port:
-      raise ValueError(f"No free host ports remaining. Limit is {PORT_RANGE_SIZE}")
-    return port
+  def free_ports(self, reserved: Iterable[int] = ()) -> Iterator[int]:
+    occupied = set(reserved)
+    for prefix in ("routes/", "ports/"):
+      occupied.update(entry["host_port"] for entry in self._store.scan(prefix).values())
+    for port in range(self._port_base, self._port_base + PORT_RANGE_SIZE + 1):
+      if port not in occupied:
+        yield port
+    raise ValueError(f"No free host ports remaining. Limit is {PORT_RANGE_SIZE}")
 
   # Central: docker refuses overlapping networks. Outlives a reload, so the
   # network is not recreated.
@@ -394,9 +389,6 @@ class AppStore:
 
   def get_route_assignment(self, route_name: str) -> list[str] | None:
     return self._store.read(f"routes/{route_name}")
-
-  def has_route_assignment(self, route_name: str) -> bool:
-    return self._store.read(f"routes/{route_name}") is not None
 
   def list_route_assignments(self) -> dict[str, list[str]]:
     return self._store.scan("routes/")

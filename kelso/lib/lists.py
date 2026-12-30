@@ -3,7 +3,13 @@ from dataclasses import dataclass
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.observations import DEGRADED, DOWN, FAILED, AppObservation
+from kelso.lib.observations import (
+  DEGRADED,
+  DOWN,
+  FAILED,
+  AppObservation,
+  finished_one_shots,
+)
 from kelso.lib.options import APPS, DEFAULT_RUN_GROUP, SERVICE_RUN_GROUPS, SERVICES
 from kelso.lib.run_layout import AppRunData, load_run_data, run_group
 from kelso.lib.spec import AppSpec
@@ -12,12 +18,28 @@ from kelso.lib.spec import AppSpec
 @dataclass(frozen=True)
 class AppFacts:
   observation: AppObservation
+  spec: AppSpec | None
+  manifest_error: str | None
   run_group: str
   status: str
   needs_config: bool
   needs_reload: bool
   dev: bool
   run_data: AppRunData | None
+
+  @property
+  def configured(self) -> str | None:
+    if self.manifest_error:
+      return "broken manifest"
+    if self.spec and self.observation.config_exists:
+      return "missing" if self.needs_config else "ready"
+    return None
+
+  @property
+  def container_total(self) -> int:
+    containers = self.observation.containers
+    done = finished_one_shots(containers, self.spec.one_shots if self.spec else ())
+    return len(containers) - len(done)
 
   @property
   def service(self) -> bool:
@@ -56,21 +78,30 @@ class AppFacts:
     )
 
 
-def app_facts(
-  observation: AppObservation, ctx: KelsoCtx, spec: AppSpec | None
-) -> AppFacts:
+def app_facts(observation: AppObservation, ctx: KelsoCtx) -> AppFacts:
   app = observation.app_id
+  error = None
+  try:
+    spec = ctx.loaded_spec(app)
+  except ValueError as e:
+    spec, error = None, str(e)
   # Never for an app with no store: reading one creates it.
   run_data = (
     load_run_data(spec, ctx) if spec is not None and observation.config_exists else None
   )
   return AppFacts(
     observation=observation,
-    run_group=run_group(app, ctx, spec),
+    spec=spec,
+    manifest_error=error,
+    run_group=(run_data.config_values["run_group"].value or DEFAULT_RUN_GROUP)
+    if run_data
+    else run_group(app, ctx, spec),
     status=observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
     needs_config=spec is None or bool(run_data and run_data.start_blockers),
     needs_reload=ctx.manifest_stale(app),
-    dev=ctx.dev_source(app) is not None,
+    dev=run_data.dev_source is not None
+    if run_data
+    else ctx.dev_source(app) is not None,
     run_data=run_data,
   )
 
@@ -126,7 +157,5 @@ def lists_of(facts: AppFacts) -> list[str]:
 def listed(ctx: KelsoCtx, name: str) -> list[AppID]:
   test = FILTERS[name][1]
   return sorted(
-    o.app_id
-    for o in ctx.observations()
-    if o.loaded and test(app_facts(o, ctx, ctx.readable_spec(o.app_id)))
+    o.app_id for o in ctx.observations() if o.loaded and test(app_facts(o, ctx))
   )

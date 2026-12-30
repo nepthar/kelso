@@ -32,7 +32,6 @@ from kelso.lib.repo import LOCAL_REPO, bound_apps
 from kelso.lib.run_layout import (
   AppRunData,
   load_run_data,
-  resolved_subdomain,
   shown_environment,
 )
 from kelso.lib.spec import AppSpec
@@ -49,12 +48,9 @@ def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 
 
 def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
-  try:
-    spec = ctx.loaded_spec(observation.app_id)
-  except ValueError:
-    return _summary(app_facts(observation, ctx, None), None, broken=True)
-  facts = app_facts(observation, ctx, spec)
-  view = _summary(facts, spec)
+  facts = app_facts(observation, ctx)
+  spec = facts.spec
+  view = _summary(facts)
   if spec is None:
     return view
   run_data = facts.run_data or load_run_data(spec, ctx)
@@ -444,16 +440,11 @@ def app_logs_view(app_id: AppID, ctx: KelsoCtx, *, tail: int) -> dict[str, Any]:
 
 def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   observation = observe(app_id, ctx)
-  try:
-    spec = ctx.loaded_spec(app_id)
-  except ValueError as e:
-    return {
-      **_summary(app_facts(observation, ctx, None), None, broken=True),
-      "issues": [{"problem": str(e)}],
-    }
-  facts = app_facts(observation, ctx, spec)
-  view = _summary(facts, spec)
-
+  facts = app_facts(observation, ctx)
+  spec = facts.spec
+  view = _summary(facts)
+  if facts.manifest_error:
+    view["issues"] = [{"problem": facts.manifest_error}]
   if spec is None:
     return view
 
@@ -467,7 +458,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       "author": spec.author,
       "url": spec.url,
       "access": access_view(spec, ctx),
-      "subdomain": resolved_subdomain(spec, ctx),
+      "subdomain": run_data.config_values["subdomain"].value,
       "network_mode": run_data.network_mode,
       "run_path": str(ctx.loaded_paths(app_id).run_path),
       "manifest_text": ctx.loaded_paths(app_id).manifest_path.read_text(),
@@ -505,16 +496,8 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   return view
 
 
-def _summary(
-  facts: AppFacts, spec: AppSpec | None, *, broken: bool = False
-) -> dict[str, Any]:
-  observation = facts.observation
-  configured = None
-  if broken:
-    configured = "broken manifest"
-  elif observation.config_exists and spec is not None:
-    configured = "missing" if facts.needs_config else "ready"
-  done = finished_one_shots(observation.containers, spec.one_shots if spec else ())
+def _summary(facts: AppFacts) -> dict[str, Any]:
+  observation, spec = facts.observation, facts.spec
   return {
     "app_id": str(observation.app_id),
     "display_name": spec.display_name if spec else "",
@@ -525,9 +508,9 @@ def _summary(
     "state": observation.state,
     "containers": {
       "running": observation.running_count,
-      "total": len(observation.containers) - len(done),
+      "total": facts.container_total,
     },
-    "configured": configured,
+    "configured": facts.configured,
     "volume_count": len(spec.volumes) if spec else 0,
     "last_action": observation.last_action,
     "lists": lists_of(facts),

@@ -9,7 +9,12 @@ from typing import Any, Literal, assert_never
 import yaml
 
 from kelso.lib import kproxy
-from kelso.lib.app_config import resolve_config, resolve_value, resolved_network_mode
+from kelso.lib.app_config import (
+  ResolvedValue,
+  resolve_config,
+  resolve_value,
+  resolved_network_mode,
+)
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
 from kelso.lib.connections import (
@@ -30,7 +35,6 @@ from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
   PRIMARY_ROUTE_NAME,
   AppCommand,
-  AppConfig,
   AppRoute,
   AppRunUnit,
   AppSpec,
@@ -46,8 +50,6 @@ from kelso.lib.util import (
 logger = getLogger("kelso.run_layout")
 
 LOCALTIME_PATH = "/etc/localtime"
-
-PROD_CONFIG_CMD = "kelso config"
 
 
 def _project_name(app_id: str) -> str:
@@ -95,9 +97,9 @@ def _published(
   return [_port_string(host_port, container_port, proto, host_ip=ip) for ip in binds]
 
 
-def _port_binds(port: "AssignedPort", data: "AppRunData") -> tuple[str, ...]:
+def _port_binds(port: "AssignedPort") -> tuple[str, ...]:
   # Only kelsod reads an app's metrics, and it is on the host.
-  return ("127.0.0.1",) if port.type == "prometheus" else data.port_binds
+  return ("127.0.0.1",) if port.type == "prometheus" else ()
 
 
 def address_on_host(address: str) -> bool:
@@ -136,18 +138,6 @@ class VolumeLink:
   target: Path
   destination: Path
   mkdir: bool
-
-
-@dataclass(frozen=True)
-class ConfigValue:
-  config: AppConfig
-  value: str | None
-
-  def env_name(self) -> str:
-    return self.config.env_name()
-
-  def env_val(self) -> str:
-    return self.value if self.value is not None else ""
 
 
 @dataclass(frozen=True)
@@ -203,7 +193,7 @@ class AppRunData:
   run_path: Path
   app_domain: str | None
   volume_links: Mapping[str, VolumeLink]
-  config_values: Mapping[str, ConfigValue]
+  config_values: Mapping[str, ResolvedValue]
   routes: Mapping[str, AssignedRoute]
   route_urls: Mapping[str, str]
   host_mounts: tuple[dict[str, Any], ...]
@@ -213,7 +203,8 @@ class AppRunData:
   connections: Mapping[str, ResolvedConnection] = field(default_factory=dict)
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()
-  port_binds: tuple[str, ...] = ()
+  dev_source: Path | None = None
+  binds: Mapping[str, str] = field(default_factory=dict)
   route_specs: Mapping[str, AppRoute] = field(default_factory=dict)
   kelso_id: str = ""
   loaded_by: Mapping[str, str] = field(default_factory=dict)
@@ -228,20 +219,20 @@ class AppRunData:
     return tuple(issue for issue in self.issues if not issue.self_healing)
 
   def config_env(self) -> dict[str, str]:
-    env = {c.env_name(): c.env_val() for c in self.config_values.values()}
+    env = {c.config.env_name(): c.value or "" for c in self.config_values.values()}
     if self.restricted is not None:
       env[kproxy.RULES_ENV] = kproxy.rules_digest(self.restricted.rules)
     return env
 
 
 def _load_config_values(
-  spec: AppSpec, store: AppStore, issues: list[ConfigIssue], config_cmd: str
-) -> dict[str, ConfigValue]:
-  result = dict()
-  for name, resolved in resolve_config(spec, store).items():
+  spec: AppSpec, store: AppStore, issues: list[ConfigIssue]
+) -> dict[str, ResolvedValue]:
+  result = resolve_config(spec, store)
+  for name, resolved in result.items():
     config = resolved.config
     set_it = (
-      f"Set with `{config_cmd} {spec.app} {name}={'-' if config.secret else '<value>'}`"
+      f"Set with `kelso config {spec.app} {name}={'-' if config.secret else '<value>'}`"
     )
     if resolved.problem:
       issues.append(ConfigIssue(resolved.problem, set_it))
@@ -249,7 +240,6 @@ def _load_config_values(
       issues.append(
         ConfigIssue(f"config {name} is unset and no default specified", set_it)
       )
-    result[name] = ConfigValue(config, resolved.value)
   return result
 
 
@@ -399,9 +389,12 @@ def volume_links(
 
 
 def _load_volume_links(
-  spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
+  spec: AppSpec,
+  issues: list[ConfigIssue],
+  config: Config,
+  binds: Mapping[str, str],
+  dev_source: Path | None,
 ) -> dict[str, VolumeLink]:
-  config = ctx.config
   data_roots = {}
   for kind, root in config.volume_roots.items():
     dangling = config.dangling_volume_root(kind)
@@ -417,14 +410,13 @@ def _load_volume_links(
       for name, volume in spec.volumes.items()
       if volume.kind == kind
     )
-  binds = ctx.app_store(spec.app).list_binds()
   return volume_links(
     spec,
     _host_volume_paths(spec, binds, config, issues),
     config.run_root / spec.app,
     data_roots,
     issues,
-    app_root=ctx.dev_source(spec.app),
+    app_root=dev_source,
   )
 
 
@@ -487,21 +479,15 @@ def loaded_routes(app: AppID, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
 def _load_routes(
   spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
 ) -> dict[str, AssignedRoute]:
-  found_routes = loaded_routes(spec.app, ctx)
-
-  missing_routes = set(spec.routes.keys()) - set(found_routes.keys())
-  extra_routes = set(found_routes.keys()) - set(spec.routes.keys())
+  routes = loaded_routes(spec.app, ctx)
   reload_fix = f"Reload it with `kelso load {spec.app}`"
-
-  for name in sorted(missing_routes):
+  for name in sorted(spec.routes.keys() - routes.keys()):
     issues.append(
       ConfigIssue(
-        f"route {name}: declared but not allocated",
-        reload_fix,
-        self_healing=True,
+        f"route {name}: declared but not allocated", reload_fix, self_healing=True
       )
     )
-  for name in sorted(extra_routes):
+  for name in sorted(routes.keys() - spec.routes.keys()):
     issues.append(
       ConfigIssue(
         f"route {name}: allocated but not in the manifest",
@@ -509,17 +495,10 @@ def _load_routes(
         self_healing=True,
       )
     )
-
-  loaded = {}
-  for name, configd in found_routes.items():
-    from_spec = spec.routes.get(name)
-    if from_spec is None:
-      continue
-
-    _compare_route(spec.app, issues, from_spec, configd)
-    loaded[name] = configd
-
-  return loaded
+    del routes[name]
+  for name, route in routes.items():
+    _compare_route(spec.app, issues, spec.routes[name], route)
+  return routes
 
 
 def _load_ports(
@@ -592,10 +571,6 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
   }
 
 
-def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  return resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain").value
-
-
 def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
   if spec is None:
     return DEFAULT_RUN_GROUP
@@ -666,7 +641,7 @@ def shown_environment(
   for name, config in spec.config.items():
     value = data.config_values.get(name)
     substitutions[name] = (
-      SECRET_SHOWN if config.secret else value.env_val() if value else ""
+      SECRET_SHOWN if config.secret else value.value if value and value.value else ""
     )
   return {
     str(k): EnvTemplate(str(v)).safe_substitute(substitutions)
@@ -763,7 +738,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
           data.ports[name].host_port,
           data.ports[name].container_port,
           data.ports[name].proto,
-          _port_binds(data.ports[name], data),
+          _port_binds(data.ports[name]),
         )
       ]
 
@@ -793,9 +768,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
   }
   if restricted:
     route_ports = {(route.host_port, "tcp") for route in data.routes.values()}
-    port_binds = {
-      (p.host_port, p.proto): _port_binds(p, data) for p in data.ports.values()
-    }
+    port_binds = {(p.host_port, p.proto): _port_binds(p) for p in data.ports.values()}
     services[kproxy.KPROXY_SERVICE] = kproxy.compose_service(
       source=restricted.source,
       subnet=restricted.subnet,
@@ -824,34 +797,37 @@ def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
     yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
 
 
-def build_run_data(
-  spec: AppSpec,
-  store: AppStore,
-  config: Config,
-  *,
-  run_path: Path,
-  routes: Mapping[str, AssignedRoute],
-  ports: Mapping[str, AssignedPort],
-  links: Mapping[str, VolumeLink],
-  subnet: str | None,
-  issues: list[ConfigIssue],
-  config_cmd: str,
-  route_binds: tuple[str, ...],
-  port_binds: tuple[str, ...] = (),
-  kelso_id: str = "",
-) -> AppRunData:
-  config_values = _load_config_values(spec, store, issues, config_cmd)
+def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
+  issues: list[ConfigIssue] = []
+  store = ctx.app_store(spec.app)
+  config = ctx.config
   mode = resolved_network_mode(spec, store)
-  addresses = _http_addresses(spec, issues, config_values, config_cmd)
+  routes = _load_routes(spec, issues, ctx)
+  ports = _load_ports(spec, issues, ctx)
+  binds = store.list_binds()
+  dev_source = ctx.dev_source(spec.app)
+  links = _load_volume_links(spec, issues, config, binds, dev_source)
+  subnet = ctx.kelso_db.get_subnet(spec.app)
+  if subnet is None and mode in PROXIED_MODES:
+    issues.append(
+      ConfigIssue(
+        "network: no subnet allocated",
+        f"Run `kelso load {spec.app}`",
+        self_healing=True,
+      )
+    )
+  route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
+  config_values = _load_config_values(spec, store, issues)
+  addresses = _http_addresses(spec, issues, config_values)
   restricted = _restricted(spec, mode, subnet, store, issues, addresses, routes, ports)
   connections = _load_connections(spec, mode, addresses, issues, config)
   return AppRunData(
     app=spec.app,
-    run_path=run_path,
-    app_domain=_app_domain(
-      routes, config, resolve_value(spec, store, "subdomain").value
-    ),
+    run_path=ctx.run_path(spec.app),
+    app_domain=_app_domain(routes, config, config_values["subdomain"].value),
     volume_links=links,
+    binds=binds,
+    dev_source=dev_source,
     config_values=config_values,
     routes=routes,
     route_urls=_route_urls(
@@ -867,41 +843,9 @@ def build_run_data(
     restricted=restricted,
     route_specs=spec.routes,
     route_binds=route_binds,
-    port_binds=port_binds,
-    kelso_id=kelso_id,
+    kelso_id=ctx.kelso_id(),
     loaded_by=store.get_meta("loaded_by") or {},
     resolved_images=load_resolved_images(store.list_resolved_images(), spec),
-  )
-
-
-def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
-  issues: list[ConfigIssue] = []
-  routes = _load_routes(spec, issues, ctx)
-  ports = _load_ports(spec, issues, ctx)
-  links = _load_volume_links(spec, issues, ctx)
-  subnet = ctx.kelso_db.get_subnet(spec.app)
-  if subnet is None and network_mode(spec, ctx) in PROXIED_MODES:
-    issues.append(
-      ConfigIssue(
-        "network: no subnet allocated",
-        f"Run `kelso load {spec.app}`",
-        self_healing=True,
-      )
-    )
-  route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
-  return build_run_data(
-    spec,
-    ctx.app_store(spec.app),
-    ctx.config,
-    run_path=ctx.loaded_paths(spec.app).run_path,
-    routes=routes,
-    ports=ports,
-    links=links,
-    subnet=subnet,
-    issues=issues,
-    config_cmd=PROD_CONFIG_CMD,
-    route_binds=route_binds,
-    kelso_id=ctx.kelso_id(),
   )
 
 
@@ -962,10 +906,6 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
   )
 
 
-def network_mode(spec: AppSpec, ctx: KelsoCtx) -> str:
-  return resolved_network_mode(spec, ctx.existing_app_store(spec.app))
-
-
 def _ingress(
   routes: Mapping[str, AssignedRoute], ports: Mapping[str, AssignedPort]
 ) -> list[tuple[str, int, str, int, Literal["tcp", "udp"]]]:
@@ -984,8 +924,7 @@ def _ingress(
 def _http_addresses(
   spec: AppSpec,
   issues: list[ConfigIssue],
-  config_values: Mapping[str, ConfigValue],
-  config_cmd: str,
+  config_values: Mapping[str, ResolvedValue],
 ) -> dict[str, str]:
   config = {name: cv.value for name, cv in config_values.items() if cv.value}
   addresses: dict[str, str] = {}
@@ -1004,7 +943,7 @@ def _http_addresses(
       issues.append(
         ConfigIssue(
           f"connection {name}: {e}",
-          f"Run `{config_cmd} {spec.app} {fix}`",
+          f"Run `kelso config {spec.app} {fix}`",
         )
       )
   return addresses
