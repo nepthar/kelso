@@ -88,3 +88,31 @@ def test_lists_and_type_changes_are_whole_values(before, after):
       )
     }
   )
+
+
+def test_implicit_app_volume_and_awaited_unit_defaults():
+  text = (
+    BASE
+    + """
+[volumes.app]
+kind = "app"
+[run.build]
+image = "alpine"
+startup_await = true
+"""
+  )
+  implied = _manifest(text)
+  explicit = _manifest(
+    text.replace("[run.build]", 'src = "app"\nreadonly = true\n[run.build]')
+    + 'restart = "no"'
+  )
+  assert not compare_manifests(implied, explicit)
+  added = compare_manifests(_manifest(BASE), implied).added
+  assert added["volumes", "app"]["readonly"] is True
+  assert added["volumes", "app"]["src"] == "app"
+  assert added["run", "build"]["restart"] == "no"
+
+  once = _manifest(text.replace("startup_await = true", 'restart = "no"'))
+  assert compare_manifests(once, implied) == ManifestDiff(
+    changed={("run", "build", "startup_await"): Change(False, True)}
+  )

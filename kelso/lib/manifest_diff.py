@@ -13,7 +13,7 @@ class Change:
   after: object
 
 
-@dataclass
+@dataclass(frozen=True)
 class ManifestDiff:
   added: dict[KeyPath, object] = field(default_factory=dict)
   removed: dict[KeyPath, object] = field(default_factory=dict)
@@ -35,19 +35,21 @@ def _same(a: object, b: object) -> bool:
 
 
 def compare_manifests(first: Manifest, second: Manifest) -> ManifestDiff:
-  diff = ManifestDiff()
+  added: dict[KeyPath, object] = {}
+  removed: dict[KeyPath, object] = {}
+  changed: dict[KeyPath, Change] = {}
 
   def walk(path: KeyPath, before: dict, after: dict) -> None:
     for key in sorted(before.keys() | after.keys()):
       here = (*path, key)
       if key not in before:
-        diff.added[here] = after[key]
+        added[here] = after[key]
       elif key not in after:
-        diff.removed[here] = before[key]
+        removed[here] = before[key]
       elif isinstance(before[key], dict) and isinstance(after[key], dict):
         walk(here, before[key], after[key])
       elif not _same(before[key], after[key]):
-        diff.changed[here] = Change(before[key], after[key])
+        changed[here] = Change(before[key], after[key])
 
   walk((), first.model_dump(exclude_none=True), second.model_dump(exclude_none=True))
-  return diff
+  return ManifestDiff(added, removed, changed)

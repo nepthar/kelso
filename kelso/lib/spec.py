@@ -248,12 +248,8 @@ def _build(manifest: Manifest, app: AppID) -> AppSpec:
   for name, option in APP_OPTIONS.items():
     default = defaults.get(name) or option.default(app)
     config.setdefault(name, AppConfig(name, False, default, option.desc, "option"))
-  # `app` volumes are always read-only: a write would be silently discarded by
-  # the next `load`.
   volumes = {
-    name: AppVolume(
-      name, v.kind, True if v.kind == "app" else v.readonly, v.src, v.desc
-    )
+    name: AppVolume(name, v.kind, v.readonly, v.src, v.desc)
     for name, v in manifest.volumes.items()
   }
   run_units = _resolve_run_units(manifest, app, volumes)
@@ -352,7 +348,7 @@ def _resolve_run_units(
         KELSO_VERSION_LABEL: manifest.app.version,
         KELSO_RUN_UNIT_LABEL: run_unit_name,
       },
-      restart="no" if run_entry.startup_await else run_entry.restart,
+      restart=run_entry.restart,
       startup_await=run_entry.startup_await,
       shell=tuple(run_entry.shell),
       healthcheck=_healthcheck_argv(run_entry),

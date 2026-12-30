@@ -80,7 +80,9 @@ class VolumeEntry(BaseModel):
   readonly: bool = False
 
   @model_validator(mode="after")
-  def check_src(self) -> Self:
+  def check_volume(self) -> Self:
+    if self.kind == "app" and "readonly" not in self.model_fields_set:
+      self.readonly = True
     if self.src and self.kind != "app":
       raise ValueError("src: can only be set for app volumes")
     if self.src is not None:
@@ -266,7 +268,9 @@ class RunEntry(BaseModel):
   compose: dict[str, Any] = Field(default_factory=dict)
 
   @model_validator(mode="after")
-  def check_compose_keys(self) -> Self:
+  def check_run(self) -> Self:
+    if self.startup_await and "restart" not in self.model_fields_set:
+      self.restart = "no"
     clashes = _COMPOSE_MANAGED_KEYS & self.compose.keys()
     if clashes:
       raise ValueError(
@@ -480,6 +484,13 @@ class Manifest(BaseModel):
   # Keyed by route name.
   sign_in: dict[Identifier, SignInEntry] = Field(default_factory=dict)
 
+  @model_validator(mode="after")
+  def default_sources(self) -> Self:
+    for name, volume in self.volumes.items():
+      if volume.kind == "app" and volume.src is None:
+        volume.src = name
+    return self
+
 
 def parse_manifest(data: bytes, app: AppID, source: Path) -> Manifest:
   try:
@@ -549,7 +560,6 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
     'restarted; remove restart = "yes"'
     for unit in awaited
     if manifest.run[unit].restart == "yes"
-    and "restart" in manifest.run[unit].model_fields_set
   )
   if main_run_unit in awaited:
     errors.append(
@@ -897,11 +907,7 @@ def _validate_env_refs(manifest: Manifest) -> list[str]:
 def _validate_volumes(manifest: Manifest) -> list[str]:
   errors: list[str] = []
   for name, volume in manifest.volumes.items():
-    if (
-      volume.kind == "app"
-      and "readonly" in volume.model_fields_set
-      and not volume.readonly
-    ):
+    if volume.kind == "app" and not volume.readonly:
       errors.append(
         f"[volumes.{name}]: app volumes are always mounted read-only; "
         "remove `readonly = false`"
