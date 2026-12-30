@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -52,13 +53,11 @@ class FakeDocker:
     repo, tag, _ = split_image_ref(ref)
     return (canonical_repo(repo), tag or "latest") if repo else None
 
-  def _find_image(self, ref: str, *, platform: str | None = None) -> dict | None:
+  def _find_image(self, ref: str) -> dict | None:
     images = self._images()
     want_key = canonical_ref_key(ref)
     req_canon = self._canon_tag(ref)
     for img in images:
-      if platform and img.get("Platform") and img["Platform"] != platform:
-        continue
       img_id = img.get("ID", "")
       if img_id and (
         ref == img_id or ref.removeprefix("sha256:") == img_id.removeprefix("sha256:")
@@ -78,12 +77,12 @@ class FakeDocker:
             return img
     return None
 
-  def _record_pulled(
-    self, ref: str, digest: str, img_id: str, *, platform: str | None = None
-  ) -> None:
-    repo, tag, _ = split_image_ref(ref)
+  def _record_pulled(self, ref: str, digest: str, img_id: str) -> None:
+    repo, tag, ref_digest = split_image_ref(ref)
+    # Pulling by digest (including repo:tag@sha256:...) leaves tags untouched.
+    effective_tag = None if ref_digest else tag
     images = self._images()
-    if tag is not None:
+    if effective_tag is not None:
       want = self._canon_tag(ref)
       for img in images:
         if (
@@ -96,41 +95,38 @@ class FakeDocker:
     existing = next((i for i in images if i.get("ID") == img_id), None)
     dref = f"{repo}@{digest}"
     if existing is None:
-      rec = {
-        "ID": img_id,
-        "Repository": repo,
-        "Tag": tag or "<none>",
-        "Digest": digest,
-        "RepoDigests": [dref],
-        "Size": "10MB",
-      }
-      if platform:
-        rec["Platform"] = platform
-      images.append(rec)
+      images.append(
+        {
+          "ID": img_id,
+          "Repository": repo,
+          "Tag": effective_tag or "<none>",
+          "Digest": digest,
+          "RepoDigests": [dref],
+          "Size": "10MB",
+        }
+      )
     else:
-      if tag is not None:
+      if effective_tag is not None:
         existing["Repository"] = repo
-        existing["Tag"] = tag
+        existing["Tag"] = effective_tag
       existing["Digest"] = digest
-      if platform:
-        existing["Platform"] = platform
       rds = list(existing.get("RepoDigests") or [])
       if dref not in rds:
         rds.append(dref)
       existing["RepoDigests"] = rds
     self.images_path.write_text(json.dumps(images))
 
-  def _lookup_registry(self, ref: str, reg: dict) -> tuple[str, str, str | None] | None:
+  def _lookup_registry(self, ref: str, reg: dict) -> tuple[str, str] | None:
     key = canonical_ref_key(ref)
     if key is not None:
       for k, entry in (reg.get("digests") or {}).items():
         if canonical_ref_key(k) == key:
-          return key[1], entry["id"], entry.get("platform")
+          return key[1], entry["id"]
       return None
     want = self._canon_tag(ref)
     for k, entry in (reg.get("tags") or {}).items():
       if self._canon_tag(k) == want:
-        return entry["digest"], entry["id"], entry.get("platform")
+        return entry["digest"], entry["id"]
     return None
 
   def call(self, args: list[str], cwd: Path, stdout=None, stderr=None, env=None):
@@ -229,18 +225,19 @@ class FakeDocker:
       out += [json.dumps(image) for image in self._images()]
     elif args[:2] == ["image", "inspect"]:
       fmt = args[args.index("--format") + 1] if "--format" in args else None
-      platform = args[args.index("--platform") + 1] if "--platform" in args else None
       rest = args[2:]
       target = next(
         a
         for i, a in enumerate(rest)
-        if a not in ("--format", "--platform")
-        and (i == 0 or rest[i - 1] not in ("--format", "--platform"))
+        if a != "--format" and (i == 0 or rest[i - 1] != "--format")
       )
-      found = self._find_image(target, platform=platform)
+      found = self._find_image(target)
       if found is None:
-        if fmt in (None, "json") and self._registry() is None:
-          return 0, "", ""
+        if self._registry() is None:
+          if fmt in (None, "json"):
+            return 0, "", ""
+          if fmt == "{{.Id}}" and canonical_ref_key(target) is not None:
+            return 0, "sha256:" + hashlib.sha256(target.encode()).hexdigest() + "\n", ""
         return 1, "", f"Error: No such image: {target}\n"
       if fmt == "{{json .RepoDigests}}":
         return 0, json.dumps(found.get("RepoDigests") or []) + "\n", ""
@@ -264,7 +261,10 @@ class FakeDocker:
     elif args[:3] == ["buildx", "imagetools", "inspect"]:
       reg = self._registry()
       target = args[-1]
-      if reg is None or reg.get("offline"):
+      if reg is None:
+        digest = "sha256:" + hashlib.sha256(target.encode()).hexdigest()
+        return 0, json.dumps(digest) + "\n", ""
+      if reg.get("offline"):
         return 1, "", f"ERROR: registry unreachable for {target}\n"
       resolved = self._lookup_registry(target, reg)
       if resolved is None:
@@ -274,15 +274,14 @@ class FakeDocker:
       reg = self._registry()
       if reg is None:
         return 0, "", ""
-      platform = args[args.index("--platform") + 1] if "--platform" in args else None
       target = args[-1]
       if reg.get("offline"):
         return 1, "", f"Error response from daemon: registry unreachable for {target}\n"
       resolved = self._lookup_registry(target, reg)
       if resolved is None:
         return 1, "", f"Error response from daemon: manifest for {target} not found\n"
-      digest, img_id, img_platform = resolved
-      self._record_pulled(target, digest, img_id, platform=img_platform or platform)
+      digest, img_id = resolved
+      self._record_pulled(target, digest, img_id)
       return 0, f"Digest: {digest}\nStatus: Downloaded image for {target}\n", ""
     elif args[:2] == ["image", "rm"]:
       names = set(args[2:])

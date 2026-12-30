@@ -7,7 +7,6 @@ from kelso.lib.backup import UPDATE
 from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow.app import app_config_request
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
   ImageChange,
   diff_image_pins,
   load_valid_pins,
@@ -106,11 +105,6 @@ def update(
     store = ctx.app_store(app)
     previous = store.get_meta("loaded_version")
     old_spec = ctx.readable_spec(app)
-    old_pins = (
-      load_valid_pins(store.get_meta(IMAGE_PINS_META), old_spec)
-      if old_spec is not None
-      else {}
-    )
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
       if running or start_after:
@@ -119,9 +113,7 @@ def update(
         capture_running_pins(app, ctx, allow_unverified=True)
         stop(app, ctx)
     old_pins = (
-      load_valid_pins(store.get_meta(IMAGE_PINS_META), old_spec)
-      if old_spec is not None
-      else {}
+      load_valid_pins(store.list_image_pins(), old_spec) if old_spec is not None else {}
     )
     name = None
     if backup:

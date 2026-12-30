@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import re
@@ -168,47 +167,12 @@ def remove_image(image: DockerImage) -> None:
     raise DockerError(cmd, result.returncode, result.stderr)
 
 
-_PULL_DIGEST = re.compile(r"^Digest:\s*(sha256:[0-9a-f]{64})\s*$", re.M)
+def pull_image(image: str) -> None:
+  docker_run_command(["pull", image], json_output=False)
 
 
-class _TeeSink:
-  def __init__(self, primary: TextIO | None) -> None:
-    self._primary = primary
-    self.captured = io.StringIO()
-
-  def write(self, text: str) -> int:
-    self.captured.write(text)
-    if self._primary is not None:
-      self._primary.write(text)
-    else:
-      sys.stdout.write(text)
-    return len(text)
-
-  def flush(self) -> None:
-    if self._primary is not None:
-      self._primary.flush()
-    else:
-      sys.stdout.flush()
-
-
-def pull_image(image: str, *, platform: str | None = None) -> str | None:
-  cmd = ["pull", *(["--platform", platform] if platform else ()), image]
-  tee = _TeeSink(_output_sink.get())
-  with sink_output(tee):
-    docker_run_command(cmd, json_output=False)
-  found = _PULL_DIGEST.search(tee.captured.getvalue())
-  return found.group(1) if found else None
-
-
-def local_repo_digests(image: str, *, platform: str | None = None) -> list[str]:
-  cmd = [
-    "image",
-    "inspect",
-    *(("--platform", platform) if platform else ()),
-    "--format",
-    "{{json .RepoDigests}}",
-    image,
-  ]
+def local_repo_digests(image: str) -> list[str]:
+  cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
     return []
@@ -216,15 +180,8 @@ def local_repo_digests(image: str, *, platform: str | None = None) -> list[str]:
   return [str(ref) for ref in refs if isinstance(ref, str) and "@" in ref]
 
 
-def image_id(image: str, *, platform: str | None = None) -> str | None:
-  cmd = [
-    "image",
-    "inspect",
-    *(("--platform", platform) if platform else ()),
-    "--format",
-    "{{.Id}}",
-    image,
-  ]
+def image_id(image: str) -> str | None:
+  cmd = ["image", "inspect", "--format", "{{.Id}}", image]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
     return None
@@ -402,11 +359,5 @@ def server_major() -> int | None:
   return int(found[1]) if found else None
 
 
-def image_exists(tag: str, *, platform: str | None = None) -> bool:
-  cmd = [
-    "image",
-    "inspect",
-    *(("--platform", platform) if platform else ()),
-    tag,
-  ]
-  return docker_run_command(cmd, check=False).returncode == 0
+def image_exists(tag: str) -> bool:
+  return docker_run_command(["image", "inspect", tag], check=False).returncode == 0

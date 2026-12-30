@@ -28,7 +28,7 @@ class LogTab:
   FS = "\t"
   KEY_RE = re.compile(r"[a-zA-Z0-9_/.-]+\Z")
   MAX_KEY_LENGTH = 512
-  MAX_VAL_LENGTH = 16384
+  MAX_VAL_LENGTH = 2048
 
   OPERATIONS = set(["set", "del", "clr"])
 

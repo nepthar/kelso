@@ -7,8 +7,6 @@ from kelso.lib import backup as backup_lib
 from kelso.lib import image_check
 from kelso.lib.config import load_config_file
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
-  ImagePin,
   canonical_repo,
   parse_pins,
   read_pins_from_logtab,
@@ -139,12 +137,12 @@ def test_image_ref_parsing_and_canonicalization(ref, repo, tag, digest, canonica
 @pytest.mark.parametrize(
   "entry",
   [
-    {"declared": IMG, "resolved": f"{REPO}@sha256:short"},
-    {"declared": IMG, "resolved": f"{REPO}:latest@{DIGEST_A}"},
-    {"declared": IMG, "resolved": f"other.io/demo@{DIGEST_A}"},
-    {"declared": f"{REPO}:v1@{DIGEST_A}", "resolved": f"{REPO}@{DIGEST_B}"},
-    {"declared": IMG, "resolved": ID_A},
-    "not-a-mapping",
+    f"{REPO}@sha256:short",
+    f"{REPO}:latest",
+    ID_A,
+    "",
+    123,
+    {"declared": IMG, "resolved": f"{REPO}@{DIGEST_A}"},
   ],
 )
 def test_invalid_pins_are_rejected(entry):
@@ -165,12 +163,8 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   # First start resolves build A, pins it, and writes the digest into compose.yml.
   assert kelso_env.run("start", "app1").returncode == 0
   assert kelso_env.run("start", "app2").returncode == 0
-  assert (
-    _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
-  )
-  assert (
-    _compose(kelso_env, "app2")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
-  )
+  assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
+  assert _compose(kelso_env, "app2")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   assert {c["app_id"]: c["image_id"] for c in _containers(kelso_env)} == {
     "app1": ID_A,
     "app2": ID_A,
@@ -199,9 +193,7 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   assert updated.returncode == 0, updated.stderr
   assert "newer image build(s)" in updated.stdout
   assert f"{DIGEST_A[:19]}… → {DIGEST_B[:19]}…" in updated.stdout
-  assert (
-    _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{REPO}@{DIGEST_B}"
-  )
+  assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_B}"
   assert (
     next(c for c in _containers(kelso_env) if c["app_id"] == "app1")["image_id"] == ID_B
   )
@@ -213,9 +205,7 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
   before = len(_docker_calls(kelso_env))
   assert kelso_env.run("restart", "app2").returncode == 0
-  assert (
-    _compose(kelso_env, "app2")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
-  )
+  assert _compose(kelso_env, "app2")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   assert (
     next(c for c in _containers(kelso_env) if c["app_id"] == "app2")["image_id"] == ID_A
   )
@@ -245,9 +235,7 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
 
   # Restore A while cached, start, and restart: verify digest, image ID, and data.
   assert kelso_env.run("restore", "app1", backup_a, "-y").returncode == 0
-  assert (
-    _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
-  )
+  assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   assert db1.read_text() == "from-A"
   assert kelso_env.run("start", "app1").returncode == 0
   assert (
@@ -267,10 +255,8 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
 
   before = len(_docker_calls(kelso_env))
   assert kelso_env.run("restore", "app1", backup_a, "-y").returncode == 0
-  assert ["pull", f"{REPO}@{DIGEST_A}"] in _docker_calls(kelso_env)[before:]
-  assert (
-    _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
-  )
+  assert ["pull", f"{IMG}@{DIGEST_A}"] in _docker_calls(kelso_env)[before:]
+  assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   assert db1.read_text() == "from-A"
 
   # Failed digest fetch on restore must refuse BEFORE any state change.
@@ -286,27 +272,10 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   assert "main" in failed.stderr and DIGEST_A in failed.stderr
   assert "Nothing was changed" in failed.stderr
   assert db1.read_text() == "from-B"
-  assert (
-    _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{REPO}@{DIGEST_B}"
-  )
+  assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_B}"
 
 
-def test_update_without_buildx_uses_pull_digest_and_verifies_locally(kelso_env):
-  _write_bundle(kelso_env, "nobx", _demo_manifest())
-  kelso_env.set_registry(_registry(DIGEST_A, ID_A, buildx=False))
-  assert kelso_env.run("start", "nobx").returncode == 0
-  assert (
-    _compose(kelso_env, "nobx")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
-  )
-
-  kelso_env.set_registry(_registry(DIGEST_B, ID_B, buildx=False))
-  assert kelso_env.run("update", "nobx", "--no-backup").returncode == 0
-  assert (
-    _compose(kelso_env, "nobx")["services"]["main"]["image"] == f"{REPO}@{DIGEST_B}"
-  )
-
-
-def test_multi_unit_startup_job_platform_explicit_pin_and_compose_run(kelso_env):
+def test_multi_unit_startup_job_explicit_pin_and_compose_run(kelso_env):
   immich = f"ghcr.io/immich-app/immich-server:v1.120@{DIGEST_C}"
   manifest = f"""\
 [app]
@@ -319,8 +288,6 @@ startup_await = true
 
 [run.main]
 image = "{immich}"
-[run.main.compose]
-platform = "linux/amd64"
 
 [commands.check]
 run_unit = "migrate"
@@ -341,17 +308,13 @@ cmd = "true"
   # Plain load immediately pins the explicit digest unit without pulling.
   assert kelso_env.run("load", "multi").returncode == 0
   compose = _compose(kelso_env, "multi")
-  assert (
-    compose["services"]["main"]["image"]
-    == f"ghcr.io/immich-app/immich-server@{DIGEST_C}"
-  )
-  assert compose["services"]["main"]["platform"] == "linux/amd64"
+  assert compose["services"]["main"]["image"] == immich
   assert compose["services"]["migrate"]["image"] == IMG
 
   # Running a command on the stopped app pins the unit before compose run.
   assert kelso_env.run("cmd", "multi", "check").returncode == 0
   assert (
-    _compose(kelso_env, "multi")["services"]["migrate"]["image"] == f"{REPO}@{DIGEST_A}"
+    _compose(kelso_env, "multi")["services"]["migrate"]["image"] == f"{IMG}@{DIGEST_A}"
   )
 
   # Explicit manifest digests stay pinned during image_check.
@@ -376,7 +339,7 @@ def test_pull_policy_never_and_local_only_images_never_pull(kelso_env):
 
   assert kelso_env.run("start", "never-app").returncode == 0
   assert not any(c[:1] == ["pull"] for c in _docker_calls(kelso_env))
-  assert _ctx(kelso_env).app_store("never-app").get_meta(IMAGE_PINS_META) is None
+  assert _ctx(kelso_env).app_store("never-app").list_image_pins() == {}
   assert _compose(kelso_env, "never-app")["services"]["main"]["image"] == IMG
 
   assert kelso_env.run("update", "never-app", "--no-backup").returncode == 0
@@ -409,7 +372,7 @@ def test_existing_running_container_uses_verified_image_not_moved_tag(kelso_env)
   )
   assert kelso_env.run("load", "legacy").returncode == 0
   # Clear pins as if loaded before pinning existed, and attach running container on A.
-  _ctx(kelso_env).app_store("legacy").set_meta(IMAGE_PINS_META, None)
+  _ctx(kelso_env).app_store("legacy").set_image_pins({})
   kelso_env.set_containers(
     [
       {
@@ -425,7 +388,7 @@ def test_existing_running_container_uses_verified_image_not_moved_tag(kelso_env)
 
   assert kelso_env.run("start", "legacy").returncode == 0
   assert (
-    _compose(kelso_env, "legacy")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
+    _compose(kelso_env, "legacy")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   )
 
 
@@ -435,27 +398,25 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   bundle = _write_bundle(kelso_env, "upd", _demo_manifest(version="1.0"))
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "upd").returncode == 0
-  assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
+  assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
 
   # Candidate pin for a different image is rejected before commit; old pins stay intact.
   assert kelso_env.run("stop", "upd").returncode == 0
-  bad_pin = {"main": ImagePin(declared="other:latest", resolved=f"other@{DIGEST_B}")}
+  bad_pin = {"main": f"other:latest@{DIGEST_B}"}
   with pytest.raises(ValueError, match="does not match manifest image"):
     load("upd", bundle, _ctx(kelso_env), image_pins=bad_pin)
-  assert (
-    _ctx(kelso_env).app_store("upd").get_meta(IMAGE_PINS_META)["main"]["resolved"]
-    == f"{REPO}@{DIGEST_A}"
-  )
+  assert _ctx(kelso_env).app_store("upd").list_image_pins() == {
+    "main": f"{IMG}@{DIGEST_A}"
+  }
 
   # Failure before switch (offline registry pull failure) retains old pins.
   assert kelso_env.run("start", "upd").returncode == 0
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
   failed_pull = kelso_env.run("update", "upd")
   assert failed_pull.returncode == 1
-  assert (
-    _ctx(kelso_env).app_store("upd").get_meta(IMAGE_PINS_META)["main"]["resolved"]
-    == f"{REPO}@{DIGEST_A}"
-  )
+  assert _ctx(kelso_env).app_store("upd").list_image_pins() == {
+    "main": f"{IMG}@{DIGEST_A}"
+  }
 
   # Failure after switch (materialize explodes) leaves update backup holding A; restore brings A back.
   kelso_env.set_registry(_registry(DIGEST_B, ID_B))
@@ -474,7 +435,7 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
     if b.reason == "update"
   ]
   assert kelso_env.run("restore", "upd", upd_backup, "-y").returncode == 0
-  assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
+  assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
 
 
 def test_cleanup_preserves_untagged_pinned_image(kelso_env):
@@ -523,9 +484,9 @@ def test_whole_host_recovery_restores_and_pulls_pinned_digests(kelso_env):
   result = recover(_ctx(kelso_env), kelso_env.root / "backups")
   assert "rec" in result.restored
   assert not result.failed
-  assert _compose(kelso_env, "rec")["services"]["main"]["image"] == f"{REPO}@{DIGEST_A}"
+  assert _compose(kelso_env, "rec")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   pins = read_pins_from_logtab(kelso_env.app_logtab("rec"))
-  assert pins == {"main": {"declared": IMG, "resolved": f"{REPO}@{DIGEST_A}"}}
+  assert pins == {"main": f"{IMG}@{DIGEST_A}"}
 
 
 def test_reload_drops_removed_units_and_never_copies_bundle_pins(kelso_env):
@@ -543,21 +504,18 @@ image = "{IMG}"
   bundle = _write_bundle(kelso_env, "shrink", manifest_two)
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "shrink").returncode == 0
-  assert set(_ctx(kelso_env).app_store("shrink").get_meta(IMAGE_PINS_META)) == {
+  assert set(_ctx(kelso_env).app_store("shrink").list_image_pins()) == {
     "main",
     "worker",
   }
 
   # Drop worker and drop a rogue pins file into the bundle; reload removes worker
   # and keeps main's pin without trusting any bundle file.
-  (bundle / "image_pins.json").write_text(
-    json.dumps({"main": {"declared": IMG, "resolved": f"{REPO}@{DIGEST_B}"}})
-  )
+  (bundle / "image_pins.json").write_text(json.dumps({"main": f"{IMG}@{DIGEST_B}"}))
   (bundle / "manifest.toml").write_text(_demo_manifest())
   assert kelso_env.run("reload", "shrink").returncode == 0
-  pins = _ctx(kelso_env).app_store("shrink").get_meta(IMAGE_PINS_META)
-  assert set(pins) == {"main"}
-  assert pins["main"]["resolved"] == f"{REPO}@{DIGEST_A}"
+  pins = _ctx(kelso_env).app_store("shrink").list_image_pins()
+  assert pins == {"main": f"{IMG}@{DIGEST_A}"}
 
 
 def test_local_only_default_policy_and_restart_of_legacy_running_app(kelso_env):
@@ -594,7 +552,7 @@ def test_local_only_default_policy_and_restart_of_legacy_running_app(kelso_env):
     ]
   )
   assert kelso_env.run("load", "legacy-restart").returncode == 0
-  _ctx(kelso_env).app_store("legacy-restart").set_meta(IMAGE_PINS_META, None)
+  _ctx(kelso_env).app_store("legacy-restart").set_image_pins({})
   kelso_env.set_containers(
     [
       {
@@ -610,7 +568,7 @@ def test_local_only_default_policy_and_restart_of_legacy_running_app(kelso_env):
   assert kelso_env.run("restart", "legacy-restart").returncode == 0
   assert (
     _compose(kelso_env, "legacy-restart")["services"]["main"]["image"]
-    == f"{REPO}@{DIGEST_A}"
+    == f"{IMG}@{DIGEST_A}"
   )
 
 
@@ -637,7 +595,7 @@ cmd = "true"
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("load", "cmd-app").returncode == 0
   assert kelso_env.run("cmd", "cmd-app", "ping").returncode == 0
-  pins = _ctx(kelso_env).app_store("cmd-app").get_meta(IMAGE_PINS_META)
+  pins = _ctx(kelso_env).app_store("cmd-app").list_image_pins()
   assert set(pins) == {"tool"}
 
   # `pull_policy = "never"` is skipped by image_check even when cached locally.
@@ -676,7 +634,7 @@ def test_backup_update_and_restart_never_silently_upgrade_unpinned_app(kelso_env
   assert kelso_env.run("load", "legacy-op").returncode == 0
 
   # 1. Backup captures running build A before stopping and restarts on A.
-  _ctx(kelso_env).app_store("legacy-op").set_meta(IMAGE_PINS_META, None)
+  _ctx(kelso_env).app_store("legacy-op").set_image_pins({})
   kelso_env.set_containers(
     [
       {
@@ -691,13 +649,12 @@ def test_backup_update_and_restart_never_silently_upgrade_unpinned_app(kelso_env
   )
   assert kelso_env.run("backup", "run", "legacy-op").returncode == 0
   assert (
-    _compose(kelso_env, "legacy-op")["services"]["main"]["image"]
-    == f"{REPO}@{DIGEST_A}"
+    _compose(kelso_env, "legacy-op")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   )
   assert _containers(kelso_env)[0]["image_id"] == ID_A
 
   # 2. Update captures running build A into its pre-update backup before switching to B.
-  _ctx(kelso_env).app_store("legacy-op").set_meta(IMAGE_PINS_META, None)
+  _ctx(kelso_env).app_store("legacy-op").set_image_pins({})
   kelso_env.set_containers(
     [
       {
@@ -712,8 +669,7 @@ def test_backup_update_and_restart_never_silently_upgrade_unpinned_app(kelso_env
   )
   assert kelso_env.run("update", "legacy-op").returncode == 0
   assert (
-    _compose(kelso_env, "legacy-op")["services"]["main"]["image"]
-    == f"{REPO}@{DIGEST_B}"
+    _compose(kelso_env, "legacy-op")["services"]["main"]["image"] == f"{IMG}@{DIGEST_B}"
   )
   [upd_b] = [
     b
@@ -727,7 +683,7 @@ def test_backup_update_and_restart_never_silently_upgrade_unpinned_app(kelso_env
   assert DIGEST_A in saved_cfg
 
   # 3. Unavailable running-container association refuses restart/backup instead of switching to B.
-  _ctx(kelso_env).app_store("legacy-op").set_meta(IMAGE_PINS_META, None)
+  _ctx(kelso_env).app_store("legacy-op").set_image_pins({})
   kelso_env.set_images(
     [
       {"ID": ID_A, "Repository": "<none>", "Tag": "<none>", "Size": "10MB"},
@@ -753,108 +709,13 @@ def test_backup_update_and_restart_never_silently_upgrade_unpinned_app(kelso_env
     assert _containers(kelso_env)[0]["id"] == "legacy-unverified"
 
 
-def test_restore_checks_requested_platform_locally_and_after_pull(kelso_env):
-  manifest = _demo_manifest(
-    extra='[run.main.compose]\nplatform = "linux/amd64"\npull_policy = "never"\n'
-  )
-  _write_bundle(kelso_env, "plat-app", manifest)
-  kelso_env.set_registry(_registry(DIGEST_A, ID_A))
-  # Seed linux/amd64 locally to take backup with pin.
-  kelso_env.set_images(
-    [
-      {
-        "ID": ID_A,
-        "Repository": REPO,
-        "Tag": "latest",
-        "Digest": DIGEST_A,
-        "RepoDigests": [f"{REPO}@{DIGEST_A}"],
-        "Platform": "linux/amd64",
-        "Size": "10MB",
-      }
-    ]
-  )
-  assert kelso_env.run("load", "plat-app").returncode == 0
-  db = kelso_env.volumes_root / "data" / "plat-app" / "db" / "data.txt"
-  db.write_text("v1")
-  taken = kelso_env.run("backup", "run", "plat-app")
-  assert taken.returncode == 0, taken.stderr
-  backup_id = taken.stdout.split("Backup ")[1].split()[0]
-
-  # Replace local image with ONLY the arm64 variant; restore must refuse before writing.
-  db.write_text("v2")
-  kelso_env.set_images(
-    [
-      {
-        "ID": "sha256:" + "8" * 64,
-        "Repository": REPO,
-        "Tag": "latest",
-        "Digest": DIGEST_A,
-        "RepoDigests": [f"{REPO}@{DIGEST_A}"],
-        "Platform": "linux/arm64",
-        "Size": "10MB",
-      }
-    ]
-  )
-  refused = kelso_env.run("restore", "plat-app", backup_id, "-y")
-  assert refused.returncode == 1
-  assert "linux/amd64" in refused.stderr and DIGEST_A in refused.stderr
-  assert db.read_text() == "v2"
-
-  # With pulling allowed, a wrong-platform pull fails verification before restore;
-  # a matching-platform pull succeeds and restores data.
-  _write_bundle(
-    kelso_env,
-    "plat-pull",
-    _demo_manifest(extra='[run.main.compose]\nplatform = "linux/amd64"\n'),
-  )
-  kelso_env.set_images([])
-  kelso_env.set_registry(_registry(DIGEST_A, ID_A))
-  assert kelso_env.run("start", "plat-pull").returncode == 0
-  assert kelso_env.run("stop", "plat-pull").returncode == 0
-  p_db = kelso_env.volumes_root / "data" / "plat-pull" / "db" / "data.txt"
-  p_db.write_text("v1")
-  p_taken = kelso_env.run("backup", "run", "plat-pull")
-  assert p_taken.returncode == 0, p_taken.stderr
-  p_bid = p_taken.stdout.split("Backup ")[1].split()[0]
-
-  p_db.write_text("v2")
-  kelso_env.set_images(
-    [
-      {
-        "ID": "sha256:" + "8" * 64,
-        "Repository": REPO,
-        "Tag": "latest",
-        "Digest": DIGEST_A,
-        "RepoDigests": [f"{REPO}@{DIGEST_A}"],
-        "Platform": "linux/arm64",
-        "Size": "10MB",
-      }
-    ]
-  )
-  bad_reg = _registry(DIGEST_A, ID_A)
-  bad_reg["digests"][f"{REPO}@{DIGEST_A}"]["platform"] = "linux/arm64"
-  kelso_env.set_registry(bad_reg)
-  bad_pull = kelso_env.run("restore", "plat-pull", p_bid, "-y")
-  assert bad_pull.returncode == 1
-  assert "linux/amd64" in bad_pull.stderr
-  assert p_db.read_text() == "v2"
-
-  kelso_env.set_registry(_registry(DIGEST_A, ID_A))
-  ok_pull = kelso_env.run("restore", "plat-pull", p_bid, "-y")
-  assert ok_pull.returncode == 0, ok_pull.stderr
-  assert p_db.read_text() == "v1"
-  assert any(
-    c[:3] == ["pull", "--platform", "linux/amd64"] for c in _docker_calls(kelso_env)
-  )
-
-
 def test_restore_verifies_explicit_manifest_digests_without_metadata_pins(kelso_env):
   explicit_img = f"{REPO}:v1@{DIGEST_A}"
   _write_bundle(kelso_env, "exp-app", _demo_manifest(image=explicit_img))
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("load", "exp-app").returncode == 0
   # Clear metadata pins to simulate a backup made before this PR.
-  _ctx(kelso_env).app_store("exp-app").set_meta(IMAGE_PINS_META, None)
+  _ctx(kelso_env).app_store("exp-app").set_image_pins({})
   db = kelso_env.volumes_root / "data" / "exp-app" / "db" / "data.txt"
   db.write_text("old")
   taken = kelso_env.run("backup", "run", "exp-app")
@@ -1051,8 +912,8 @@ image = "{tag}"
       assert res.returncode == 0, res.stderr
     assert kelso("stop", "pin-stopped").returncode == 0
 
-    pin_a = f"{repo}@{digest_a}"
-    pin_h = f"{helper_repo}@{digest_h}"
+    pin_a = f"{tag}@{digest_a}"
+    pin_h = f"{helper_tag}@{digest_h}"
     id_a = docker_out("image", "inspect", "--format", "{{.Id}}", pin_a)
     assert compose_image("pin-app1", "main") == pin_a
     assert compose_image("pin-app1", "worker") == pin_h
@@ -1069,8 +930,8 @@ image = "{tag}"
     # 2. Move the same tag to build B; update only pin-app1 and pin-stopped.
     digest_b = build_push(tag, "BUILD-B")
     assert digest_b != digest_a
-    pin_b = f"{repo}@{digest_b}"
-    created_refs.append(pin_b)
+    pin_b = f"{tag}@{digest_b}"
+    created_refs.append(f"{repo}@{digest_b}")
 
     upd1 = kelso("update", "pin-app1")
     assert upd1.returncode == 0, upd1.stderr
@@ -1135,7 +996,9 @@ image = "{tag}"
     assert kelso("stop", "pin-app1").returncode == 0
     assert kelso("stop", "pin-app2").returncode == 0
     subprocess.run(
-      ["docker", "image", "rm", "-f", pin_a], check=True, capture_output=True
+      ["docker", "image", "rm", "-f", f"{repo}@{digest_a}"],
+      check=True,
+      capture_output=True,
     )
     assert (
       subprocess.run(

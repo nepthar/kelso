@@ -10,7 +10,6 @@ from pathlib import Path
 from kelso.lib.docker import (
   DockerError,
   container_image_id,
-  has_buildx,
   image_exists,
   image_id,
   local_repo_digests,
@@ -22,7 +21,7 @@ from kelso.lib.spec import AppRunUnit, AppSpec
 
 logger = getLogger("kelso.image_pins")
 
-IMAGE_PINS_META = "image_pins"
+IMAGE_PINS_PREFIX = "meta/images/"
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DOCKER_HUB_HOSTS = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
 
@@ -60,9 +59,10 @@ def canonical_ref_key(ref: str) -> tuple[str, str] | None:
   return canonical_repo(repo), digest
 
 
-def unit_platform(unit: AppRunUnit) -> str | None:
-  raw = unit.compose_extra.get("platform")
-  return str(raw) if raw else None
+def pin_digest(ref: str) -> str:
+  _, _, digest = split_image_ref(ref)
+  assert digest is not None
+  return digest
 
 
 def unit_pull_policy(unit: AppRunUnit) -> str:
@@ -72,63 +72,6 @@ def unit_pull_policy(unit: AppRunUnit) -> str:
 
 def unit_never_pulls(unit: AppRunUnit) -> bool:
   return unit_pull_policy(unit) in ("never", "build") or "build" in unit.compose_extra
-
-
-@dataclass(frozen=True)
-class ImagePin:
-  declared: str
-  resolved: str
-  platform: str | None = None
-
-  @property
-  def digest(self) -> str:
-    _, _, digest = split_image_ref(self.resolved)
-    assert digest is not None
-    return digest
-
-  def matches_unit(self, unit: AppRunUnit) -> bool:
-    return self.declared == unit.image and self.platform == unit_platform(unit)
-
-  def to_record(self) -> dict[str, str]:
-    record = {"declared": self.declared, "resolved": self.resolved}
-    if self.platform:
-      record["platform"] = self.platform
-    return record
-
-  @classmethod
-  def from_record(cls, unit: str, raw: object) -> "ImagePin":
-    if not isinstance(raw, Mapping):
-      raise ValueError(f"Invalid image pin for unit {unit!r}: expected a mapping")
-    declared = raw.get("declared")
-    resolved = raw.get("resolved")
-    platform = raw.get("platform")
-    if not isinstance(declared, str) or not declared:
-      raise ValueError(f"Invalid image pin for unit {unit!r}: missing declared image")
-    if not isinstance(resolved, str) or not resolved:
-      raise ValueError(f"Invalid image pin for unit {unit!r}: missing resolved image")
-    if platform is not None and (not isinstance(platform, str) or not platform):
-      raise ValueError(f"Invalid image pin for unit {unit!r}: invalid platform")
-    decl_repo, _, decl_digest = split_image_ref(declared)
-    res_repo, res_tag, res_digest = split_image_ref(resolved)
-    if not decl_repo or not res_repo or res_tag is not None:
-      raise ValueError(
-        f"Invalid image pin for unit {unit!r}: {resolved!r} must be repo@sha256:..."
-      )
-    if not is_valid_digest(res_digest):
-      raise ValueError(
-        f"Invalid image pin for unit {unit!r}: {resolved!r} has an invalid digest"
-      )
-    if canonical_repo(res_repo) != canonical_repo(decl_repo):
-      raise ValueError(
-        f"Invalid image pin for unit {unit!r}: {resolved!r} does not match "
-        f"repository of {declared!r}"
-      )
-    if decl_digest is not None and res_digest != decl_digest:
-      raise ValueError(
-        f"Invalid image pin for unit {unit!r}: digest {res_digest} does not match "
-        f"declared {declared!r}"
-      )
-    return cls(declared=declared, resolved=resolved, platform=platform)
 
 
 @dataclass(frozen=True)
@@ -153,209 +96,186 @@ def _short_digest(ref_or_digest: str) -> str:
 
 
 def diff_image_pins(
-  before: Mapping[str, ImagePin], after: Mapping[str, ImagePin]
+  before: Mapping[str, str], after: Mapping[str, str]
 ) -> tuple[ImageChange, ...]:
   changes: list[ImageChange] = []
   for unit in sorted(before.keys() | after.keys()):
-    old, new = before.get(unit), after.get(unit)
-    old_ref = old.resolved if old else None
-    new_ref = new.resolved if new else None
+    old_ref, new_ref = before.get(unit), after.get(unit)
     if old_ref == new_ref:
       continue
-    declared = new.declared if new else old.declared  # type: ignore[union-attr]
+    active = new_ref if new_ref is not None else old_ref
+    assert active is not None
     changes.append(
-      ImageChange(unit=unit, declared=declared, before=old_ref, after=new_ref)
+      ImageChange(
+        unit=unit, declared=active.partition("@")[0], before=old_ref, after=new_ref
+      )
     )
   return tuple(changes)
 
 
-def validate_pins_for_spec(
-  pins: Mapping[str, ImagePin], spec: AppSpec
-) -> dict[str, ImagePin]:
-  validated: dict[str, ImagePin] = {}
-  for unit, pin in pins.items():
+def _matches_declared(pin: str, declared: str) -> bool:
+  if "@" in declared:
+    return pin == declared
+  return pin.partition("@")[0] == declared
+
+
+def _validate_pin_ref(unit: str, raw: object) -> str:
+  if not isinstance(raw, str) or not raw:
+    raise ValueError(f"Invalid image pin for unit {unit!r}: expected a string")
+  repo, _, digest = split_image_ref(raw)
+  if not repo or not is_valid_digest(digest):
+    raise ValueError(
+      f"Invalid image pin for unit {unit!r}: {raw!r} must include a valid @sha256 digest"
+    )
+  return raw
+
+
+def validate_pins_for_spec(pins: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
+  validated: dict[str, str] = {}
+  for unit, raw in pins.items():
+    ref = _validate_pin_ref(unit, raw)
     run_unit = spec.run_units.get(unit)
     if run_unit is None:
       raise ValueError(
         f"Image pin for unit {unit!r} does not match any run unit in {spec.app}"
       )
-    if not pin.matches_unit(run_unit):
+    if not _matches_declared(ref, run_unit.image):
       raise ValueError(
-        f"Image pin for unit {unit!r} ({pin.declared}) does not match "
+        f"Image pin for unit {unit!r} ({ref}) does not match "
         f"manifest image {run_unit.image!r}"
       )
-    validated[unit] = pin
+    validated[unit] = ref
   return validated
 
 
 def parse_pins(
   raw: object, *, spec: AppSpec | None = None, strict: bool = True
-) -> dict[str, ImagePin]:
+) -> dict[str, str]:
   if raw is None:
     return {}
   if not isinstance(raw, Mapping):
     if strict:
-      raise ValueError("Invalid stored image_pins: expected a mapping")
+      raise ValueError("Invalid stored image pins: expected a mapping")
     return {}
-  parsed: dict[str, ImagePin] = {}
+  parsed: dict[str, str] = {}
   for unit, entry in raw.items():
     if not isinstance(unit, str) or not unit:
       if strict:
-        raise ValueError("Invalid stored image_pins: unit name must be a string")
+        raise ValueError("Invalid stored image pins: unit name must be a string")
       continue
     try:
-      pin = ImagePin.from_record(unit, entry)
+      ref = _validate_pin_ref(unit, entry)
     except ValueError:
       if strict:
         raise
       continue
     if spec is not None:
       run_unit = spec.run_units.get(unit)
-      if run_unit is None or not pin.matches_unit(run_unit):
+      if run_unit is None or not _matches_declared(ref, run_unit.image):
         if strict:
-          validate_pins_for_spec({unit: pin}, spec)
+          validate_pins_for_spec({unit: ref}, spec)
         continue
-    parsed[unit] = pin
+    parsed[unit] = ref
   return parsed
 
 
-def load_valid_pins(raw: object, spec: AppSpec) -> dict[str, ImagePin]:
+def load_valid_pins(raw: object, spec: AppSpec) -> dict[str, str]:
   return parse_pins(raw, spec=spec, strict=False)
 
 
-def serialize_pins(pins: Mapping[str, ImagePin]) -> dict[str, dict[str, str]] | None:
-  return {u: pins[u].to_record() for u in sorted(pins)} or None
-
-
-def read_pins_from_logtab(source: Path | str) -> object:
+def read_pins_from_logtab(source: Path | str) -> dict[str, object]:
   if isinstance(source, Path):
     if not source.is_file():
-      return None
+      return {}
     text = source.read_text()
   else:
     text = source
-  entry = LogTab.parse_lines(text.splitlines()).get(f"meta/{IMAGE_PINS_META}")
-  return json.loads(entry.value) if entry is not None else None
+  entries = LogTab.parse_lines(text.splitlines())
+  return {
+    key[len(IMAGE_PINS_PREFIX) :]: json.loads(entry.value)
+    for key, entry in entries.items()
+    if key.startswith(IMAGE_PINS_PREFIX)
+  }
 
 
-def explicit_pin_for(image: str, platform: str | None = None) -> ImagePin | None:
+def explicit_pin_for(image: str) -> str | None:
   repo, _, digest = split_image_ref(image)
   if digest is None:
     return None
   if not repo or not is_valid_digest(digest):
     raise ValueError(f"Image {image!r} has an invalid digest")
-  return ImagePin(declared=image, resolved=f"{repo}@{digest}", platform=platform)
+  return image
 
 
-def with_explicit_pins(
-  pins: Mapping[str, ImagePin], spec: AppSpec
-) -> dict[str, ImagePin]:
+def with_explicit_pins(pins: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
   complete = dict(pins)
   for unit_name, unit in spec.run_units.items():
-    if unit_name not in complete and (
-      pin := explicit_pin_for(unit.image, unit_platform(unit))
-    ):
+    if unit_name not in complete and (pin := explicit_pin_for(unit.image)):
       complete[unit_name] = pin
   return complete
 
 
-def local_matching_digests(
-  declared: str, target: str | None = None, *, platform: str | None = None
-) -> list[str]:
+def local_matching_digests(declared: str, target: str | None = None) -> list[str]:
   decl_repo, _, _ = split_image_ref(declared)
   want = canonical_repo(decl_repo)
   found: list[str] = []
-  for ref in local_repo_digests(target or declared, platform=platform):
+  for ref in local_repo_digests(target or declared):
     key = canonical_ref_key(ref)
     if key is not None and key[0] == want and key[1] not in found:
       found.append(key[1])
   return found
 
 
-def _pin_from_local(
-  declared: str, target: str, platform: str | None
-) -> ImagePin | None:
-  if explicit := explicit_pin_for(declared, platform):
+def _pin_from_local(declared: str, target: str) -> str | None:
+  if explicit := explicit_pin_for(declared):
     return explicit
-  repo, _, _ = split_image_ref(declared)
-  digests = local_matching_digests(declared, target, platform=platform)
+  digests = local_matching_digests(declared, target)
   if len(digests) != 1:
     return None
-  return ImagePin(declared=declared, resolved=f"{repo}@{digests[0]}", platform=platform)
+  return f"{declared}@{digests[0]}"
 
 
-def cached_pin_for(image: str, platform: str | None = None) -> ImagePin | None:
-  return _pin_from_local(image, image, platform)
+def cached_pin_for(image: str) -> str | None:
+  return _pin_from_local(image, image)
 
 
-def container_pin_for(
-  container_id: str, image: str, platform: str | None = None
-) -> ImagePin | None:
+def container_pin_for(container_id: str, image: str) -> str | None:
   cid_image = container_image_id(container_id)
-  return _pin_from_local(image, cid_image, platform) if cid_image else None
+  return _pin_from_local(image, cid_image) if cid_image else None
 
 
-def _verify_local_pin(pin: ImagePin) -> None:
-  if image_id(pin.resolved, platform=pin.platform) is None:
-    plat = f" for platform {pin.platform}" if pin.platform else ""
-    raise ValueError(
-      f"Pulled {pin.resolved}{plat}, but Docker could not verify it locally"
-    )
+def _verify_local_pin(pin: str) -> None:
+  if image_id(pin) is None:
+    raise ValueError(f"Pulled {pin}, but Docker could not verify it locally")
 
 
-def resolve_and_pull_pin(
-  image: str, platform: str | None = None, *, force_pull: bool = False
-) -> ImagePin | None:
-  if explicit := explicit_pin_for(image, platform):
-    if force_pull or image_id(explicit.resolved, platform=platform) is None:
-      logger.info("Pulling %s", explicit.resolved)
-      pull_image(explicit.resolved, platform=platform)
+def resolve_and_pull_pin(image: str, *, force_pull: bool = False) -> str:
+  if explicit := explicit_pin_for(image):
+    if force_pull or image_id(explicit) is None:
+      logger.info("Pulling %s", explicit)
+      pull_image(explicit)
       _verify_local_pin(explicit)
     return explicit
 
-  repo, _, _ = split_image_ref(image)
-  if has_buildx():
-    digest = registry_digest(image)
-    if not is_valid_digest(digest):
-      raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
-    pin = ImagePin(declared=image, resolved=f"{repo}@{digest}", platform=platform)
-    logger.info("Pulling %s", pin.resolved)
-    pull_image(pin.resolved, platform=platform)
-    _verify_local_pin(pin)
-    return pin
-
-  logger.info("Pulling %s", image)
-  pulled_digest = pull_image(image, platform=platform)
-  digests = local_matching_digests(image, platform=platform)
-  if is_valid_digest(pulled_digest):
-    assert pulled_digest is not None
-    pin = ImagePin(
-      declared=image, resolved=f"{repo}@{pulled_digest}", platform=platform
-    )
-    if pulled_digest not in digests:
-      raise ValueError(
-        f"Pulled {image} with digest {pulled_digest}, but local image reports "
-        f"{', '.join(digests) or '(none)'}"
-      )
-    _verify_local_pin(pin)
-    return pin
-  if len(digests) == 1:
-    return ImagePin(declared=image, resolved=f"{repo}@{digests[0]}", platform=platform)
-  return None
+  digest = registry_digest(image)
+  if not is_valid_digest(digest):
+    raise ValueError(f"Registry returned an invalid digest for {image!r}: {digest!r}")
+  pin = f"{image}@{digest}"
+  logger.info("Pulling %s", pin)
+  pull_image(pin)
+  _verify_local_pin(pin)
+  return pin
 
 
-def prepare_update_pins(spec: AppSpec) -> dict[str, ImagePin]:
-  cache: dict[tuple[str, str | None, bool], ImagePin | None] = {}
-  pins: dict[str, ImagePin] = {}
+def prepare_update_pins(spec: AppSpec) -> dict[str, str]:
+  cache: dict[tuple[str, bool], str | None] = {}
+  pins: dict[str, str] = {}
   for unit_name, unit in spec.run_units.items():
-    platform = unit_platform(unit)
     never = unit_never_pulls(unit)
-    key = (unit.image, platform, never)
+    key = (unit.image, never)
     if key not in cache:
       cache[key] = (
-        cached_pin_for(unit.image, platform)
-        if never
-        else resolve_and_pull_pin(unit.image, platform)
+        cached_pin_for(unit.image) if never else resolve_and_pull_pin(unit.image)
       )
     if (pin := cache[key]) is not None:
       pins[unit_name] = pin
@@ -369,17 +289,16 @@ def ensure_pins_for_spec(
   running_containers: Mapping[str, str] | None = None,
   allow_pull: bool = True,
   only_units: Set[str] | None = None,
-) -> dict[str, ImagePin]:
+) -> dict[str, str]:
   existing = load_valid_pins(existing_raw, spec)
   running = running_containers or {}
-  pins: dict[str, ImagePin] = {}
-  pulled: dict[tuple[str, str | None], ImagePin | None] = {}
+  pins: dict[str, str] = {}
+  pulled: dict[str, str] = {}
 
-  def pull_once(image: str, platform: str | None) -> ImagePin | None:
-    key = (image, platform)
-    if key not in pulled:
-      pulled[key] = resolve_and_pull_pin(image, platform)
-    return pulled[key]
+  def pull_once(image: str) -> str:
+    if image not in pulled:
+      pulled[image] = resolve_and_pull_pin(image)
+    return pulled[image]
 
   for unit_name, unit in spec.run_units.items():
     if only_units is not None and unit_name not in only_units:
@@ -390,61 +309,57 @@ def ensure_pins_for_spec(
       pins[unit_name] = existing[unit_name]
       continue
 
-    platform = unit_platform(unit)
-    if explicit := explicit_pin_for(unit.image, platform):
+    if explicit := explicit_pin_for(unit.image):
       pins[unit_name] = explicit
       continue
 
     policy = unit_pull_policy(unit)
     if unit_never_pulls(unit):
-      if pin := cached_pin_for(unit.image, platform):
+      if pin := cached_pin_for(unit.image):
         pins[unit_name] = pin
       continue
 
     if policy == "always":
-      if allow_pull and (pin := pull_once(unit.image, platform)):
-        pins[unit_name] = pin
+      if allow_pull:
+        pins[unit_name] = pull_once(unit.image)
       continue
 
     # Existing running container with no stored pin: only trust its verified image.
     if cid := running.get(unit_name):
-      if pin := container_pin_for(cid, unit.image, platform):
+      if pin := container_pin_for(cid, unit.image):
         pins[unit_name] = pin
       continue
 
-    if pin := cached_pin_for(unit.image, platform):
+    if pin := cached_pin_for(unit.image):
       pins[unit_name] = pin
       continue
-    if not allow_pull or image_exists(unit.image, platform=platform):
+    if not allow_pull or image_exists(unit.image):
       continue
-    if pin := pull_once(unit.image, platform):
-      pins[unit_name] = pin
+    pins[unit_name] = pull_once(unit.image)
   return pins
 
 
-def ensure_restored_pins(spec: AppSpec, pins: Mapping[str, ImagePin]) -> None:
-  fetched: set[tuple[str, str | None]] = set()
+def ensure_restored_pins(spec: AppSpec, pins: Mapping[str, str]) -> None:
+  fetched: set[str] = set()
   for unit_name, pin in sorted(pins.items()):
-    if image_id(pin.resolved, platform=pin.platform) is not None:
+    if image_id(pin) is not None:
       continue
-    plat = f" ({pin.platform})" if pin.platform else ""
     unit = spec.run_units[unit_name]
     if unit_never_pulls(unit):
       raise ValueError(
         f"Cannot restore {spec.app}: unit {unit_name!r} requires pinned image "
-        f"{pin.resolved}{plat}, which is not present locally and cannot be pulled."
+        f"{pin}, which is not present locally and cannot be pulled."
       )
-    key = (pin.resolved, pin.platform)
-    if key in fetched:
+    if pin in fetched:
       continue
     try:
-      logger.info("Pulling pinned image %s for %s", pin.resolved, unit_name)
-      pull_image(pin.resolved, platform=pin.platform)
+      logger.info("Pulling pinned image %s for %s", pin, unit_name)
+      pull_image(pin)
     except DockerError as e:
       raise ValueError(
         f"Cannot restore {spec.app}: unit {unit_name!r} needs pinned image "
-        f"{pin.resolved}{plat}, which could not be fetched from the registry. "
+        f"{pin}, which could not be fetched from the registry. "
         f"Nothing was changed.\n{e}"
       ) from e
     _verify_local_pin(pin)
-    fetched.add(key)
+    fetched.add(pin)

@@ -438,8 +438,17 @@ class AppStore:
   def get_meta(self, name: str) -> Any:
     return self._store.read(f"meta/{name}")
 
+  def list_image_pins(self) -> dict[str, str]:
+    raw = self._store.scan("meta/images/")
+    return {unit: ref for unit, ref in raw.items() if isinstance(ref, str)}
 
-BACKUP_RUN_MAX_BYTES = 2048
+  def set_image_pins(self, pins: Mapping[str, str]) -> None:
+    current = self.list_image_pins()
+    for unit in sorted(current.keys() - pins.keys()):
+      self._store.delete(f"meta/images/{unit}")
+    for unit, ref in sorted(pins.items()):
+      if current.get(unit) != ref:
+        self._store.write(f"meta/images/{unit}", ref)
 
 
 def _fitted(run: dict[str, Any]) -> dict[str, Any]:
@@ -452,7 +461,7 @@ def _fitted(run: dict[str, Any]) -> dict[str, Any]:
       "failed": [f[:length] for f in failed[:shown]]
       + ([f"and {hidden} more"] if hidden else []),
     }
-    if len(json.dumps(fitted, separators=(",", ":"))) <= BACKUP_RUN_MAX_BYTES:
+    if len(json.dumps(fitted, separators=(",", ":"))) <= LogTab.MAX_VAL_LENGTH:
       return fitted
     if shown > 1:
       shown -= 1

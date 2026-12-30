@@ -22,9 +22,7 @@ from kelso.lib.backup import (
 )
 from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
   ImageChange,
-  ImagePin,
   diff_image_pins,
   ensure_restored_pins,
   explicit_pin_for,
@@ -264,7 +262,7 @@ def _require_stopped(app: AppID, ctx: KelsoCtx) -> None:
 
 
 def _mutable_images(
-  spec: AppSpec, pins: dict[str, ImagePin] | None = None
+  spec: AppSpec, pins: dict[str, str] | None = None
 ) -> tuple[str, ...]:
   pinned = pins or {}
   return tuple(
@@ -432,7 +430,7 @@ def restore_preview(
   target_version = (
     backup_spec.version if backup_spec is not None else (backup.version or None)
   )
-  saved_pins: dict[str, ImagePin] | None = None
+  saved_pins: dict[str, str] | None = None
   if backup_spec is not None and backup.has_config and DATA in backup.snapshots:
     config_path = f"{APP_ROOT}/{app}/config.logtab"
     raw_config: str | None = None
@@ -460,7 +458,7 @@ def restore_preview(
   )
   current_store = ctx.existing_app_store(app)
   current_pins = (
-    load_valid_pins(current_store.get_meta(IMAGE_PINS_META), current_spec)
+    load_valid_pins(current_store.list_image_pins(), current_spec)
     if current_spec is not None and current_store is not None
     else {}
   )
@@ -592,7 +590,7 @@ def _restore_from(
       f"nothing was changed.\n{e}"
     ) from e
 
-  saved_pins: dict[str, ImagePin] = {}
+  saved_pins: dict[str, str] = {}
   if spec is not None:
     try:
       saved_pins = with_explicit_pins(

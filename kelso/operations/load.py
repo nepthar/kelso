@@ -1,4 +1,3 @@
-import json
 import os
 import shutil
 from collections.abc import Mapping
@@ -17,15 +16,11 @@ from kelso.lib.config import (
 )
 from kelso.lib.icon import drop_icon
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
-  ImagePin,
   ensure_pins_for_spec,
-  serialize_pins,
   validate_pins_for_spec,
   with_explicit_pins,
 )
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
-from kelso.lib.logtab import LogTab
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
 from kelso.lib.rootfs import show_to_docker
@@ -533,7 +528,7 @@ def load(
   *,
   version_change: bool = False,
   dev: bool = False,
-  image_pins: Mapping[str, ImagePin] | None = None,
+  image_pins: Mapping[str, str] | None = None,
 ) -> LoadResult:
   with ctx.locked(f"load {app}", app):
     if dev:
@@ -567,7 +562,7 @@ def load(
     run_path.chmod(0o700)
     existing_store = ctx.existing_app_store(app)
     existing_pins = (
-      existing_store.get_meta(IMAGE_PINS_META) if existing_store is not None else None
+      existing_store.list_image_pins() if existing_store is not None else {}
     )
     try:
       incoming = _load_incoming(bundle, run_path, dev=dev)
@@ -578,9 +573,6 @@ def load(
         next_pins = with_explicit_pins(validate_pins_for_spec(image_pins, spec), spec)
       else:
         next_pins = ensure_pins_for_spec(spec, existing_pins, allow_pull=False)
-      serialized_pins = serialize_pins(next_pins)
-      if serialized_pins is not None:
-        LogTab.validate_value(json.dumps(serialized_pins, separators=(",", ":")))
     except Exception:
       _discard_incoming(run_path)
       raise
@@ -590,8 +582,7 @@ def load(
     store.clear_flags(ROUTES_UNPUBLISHED)
     store.set_meta("origin", str(bundle))
     store.set_meta("dev", dev or None)
-    if serialized_pins != existing_pins:
-      store.set_meta(IMAGE_PINS_META, serialized_pins)
+    store.set_image_pins(next_pins)
     store.set_meta(
       "loaded_by",
       {

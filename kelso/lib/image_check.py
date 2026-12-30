@@ -8,10 +8,9 @@ import subprocess
 from kelso.lib.apps import AppID
 from kelso.lib.docker import DockerError, has_buildx, registry_digest
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
-  ImagePin,
   load_valid_pins,
   local_matching_digests,
+  pin_digest,
   unit_never_pulls,
 )
 from kelso.lib.kelso import KelsoCtx
@@ -31,7 +30,7 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
     )
     return {}
 
-  loaded: list[tuple[AppID, AppSpec, AppStore, dict[str, ImagePin]]] = []
+  loaded: list[tuple[AppID, AppSpec, AppStore, dict[str, str]]] = []
   for app in sorted(ctx.inventory.loaded):
     try:
       spec = ctx.loaded_spec(app)
@@ -41,7 +40,7 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
     store = ctx.existing_app_store(app) if spec is not None else None
     if spec is None or store is None:
       continue
-    pins = load_valid_pins(store.get_meta(IMAGE_PINS_META), spec)
+    pins = load_valid_pins(store.list_image_pins(), spec)
     loaded.append((app, spec, store, pins))
 
   local_cache: dict[str, set[str]] = {}
@@ -70,7 +69,9 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
       pin = pins.get(unit_name)
       remote = remote_by_image.get(unit.image)
       if pin is not None:
-        is_newer = remote != pin.digest if remote is not None else unit.image in before
+        is_newer = (
+          remote != pin_digest(pin) if remote is not None else unit.image in before
+        )
       else:
         local = local_cache.get(unit.image, set())
         if not local:

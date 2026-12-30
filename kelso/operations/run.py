@@ -19,14 +19,11 @@ from kelso.lib.docker import (
 )
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
   cached_pin_for,
   ensure_pins_for_spec,
   explicit_pin_for,
   load_valid_pins,
-  serialize_pins,
   unit_never_pulls,
-  unit_platform,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
@@ -93,7 +90,7 @@ def _ensure_start_pins(
   only_units: Set[str] | None = None,
 ) -> AppRunData:
   store = ctx.app_store(spec.app)
-  existing_raw = store.get_meta(IMAGE_PINS_META)
+  existing_raw = store.list_image_pins()
   existing = load_valid_pins(existing_raw, spec)
   targets = set(spec.run_units) if only_units is None else set(only_units)
   if targets <= existing.keys():
@@ -106,9 +103,8 @@ def _ensure_start_pins(
     allow_pull=True,
     only_units=only_units,
   )
-  serialized = serialize_pins(pins)
-  if serialized != existing_raw:
-    store.set_meta(IMAGE_PINS_META, serialized)
+  if pins != existing_raw:
+    store.set_image_pins(pins)
     return replace(run_data, image_pins=pins)
   return run_data
 
@@ -120,7 +116,7 @@ def capture_running_pins(
   store = ctx.existing_app_store(app) if spec is not None else None
   if spec is None or store is None:
     return
-  existing_raw = store.get_meta(IMAGE_PINS_META)
+  existing_raw = store.list_image_pins()
   existing = load_valid_pins(existing_raw, spec)
   if set(spec.run_units) <= existing.keys():
     return
@@ -140,16 +136,12 @@ def capture_running_pins(
       or unit_never_pulls(unit)
     ):
       continue
-    platform = unit_platform(unit)
     cid_img = container_image_id(cid)
-    resolved_cid_img = (
-      image_id(cid_img, platform=platform) if (cid_img and platform) else cid_img
-    )
-    tag_img = image_id(unit.image, platform=platform)
+    tag_img = image_id(unit.image)
     would_switch = (
-      cached_pin_for(unit.image, platform) is not None
-      or not image_exists(unit.image, platform=platform)
-      or (bool(tag_img) and resolved_cid_img != tag_img)
+      cached_pin_for(unit.image) is not None
+      or not image_exists(unit.image)
+      or (bool(tag_img) and cid_img != tag_img)
     )
     if would_switch:
       unverified.append(f"{unit_name} ({unit.image})")
@@ -167,9 +159,8 @@ def capture_running_pins(
         f"refusing to stop and risk switching builds. Run `kelso update {app}` "
         f"to establish image pins explicitly."
       )
-  serialized = serialize_pins(pins)
-  if serialized != existing_raw:
-    store.set_meta(IMAGE_PINS_META, serialized)
+  if pins != existing_raw:
+    store.set_image_pins(pins)
 
 
 def start(

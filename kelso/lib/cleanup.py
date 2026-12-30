@@ -11,7 +11,6 @@ from kelso.lib.docker import (
   list_images,
 )
 from kelso.lib.image_pins import (
-  IMAGE_PINS_META,
   canonical_ref_key,
   load_valid_pins,
 )
@@ -147,14 +146,10 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
     if spec is None:
       continue
     store = ctx.existing_app_store(spec.app)
-    pins = (
-      load_valid_pins(store.get_meta(IMAGE_PINS_META), spec)
-      if store is not None
-      else {}
-    )
+    pins = load_valid_pins(store.list_image_pins(), spec) if store is not None else {}
     for unit_name, unit in spec.run_units.items():
       if pin := pins.get(unit_name):
-        if key := canonical_ref_key(pin.resolved):
+        if key := canonical_ref_key(pin):
           pinned_keys.add(key)
       else:
         named.add(_normal(unit.image))
