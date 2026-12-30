@@ -20,7 +20,7 @@ from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
 from kelso.lib.resolved_images import (
   resolve_images_for_load,
-  validate_resolved_for_spec,
+  validate_resolved_images,
 )
 from kelso.lib.rootfs import show_to_docker
 from kelso.lib.run_layout import (
@@ -571,7 +571,7 @@ def load(
       if not version_change:
         _refuse_version_change(previous, spec)
       if resolved_images is not None:
-        next_resolved = validate_resolved_for_spec(resolved_images, spec)
+        next_resolved = validate_resolved_images(resolved_images, spec, complete=True)
       else:
         # Resolve and pull under app_lock only; never hold kelso_lock across network I/O.
         next_resolved = resolve_images_for_load(spec, existing_resolved)

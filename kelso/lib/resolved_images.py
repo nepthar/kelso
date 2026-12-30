@@ -7,12 +7,7 @@ from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
 
-from kelso.lib.docker import (
-  DockerError,
-  image_id,
-  pull_image,
-  registry_digest,
-)
+from kelso.lib.docker import DockerError, image_id, pull_image, registry_digest
 from kelso.lib.logtab import LogTab
 from kelso.lib.spec import AppRunUnit, AppSpec
 
@@ -115,108 +110,77 @@ def diff_resolved_images(
 
 
 def _matches_declared(resolved: str, declared: str) -> bool:
-  if "@" in declared:
-    return resolved == declared
-  return resolved.partition("@")[0] == declared
+  return (
+    resolved == declared if "@" in declared else resolved.partition("@")[0] == declared
+  )
 
 
-def _validate_resolved_ref(unit: str, raw: object) -> str:
-  if not isinstance(raw, str) or not raw:
-    raise ValueError(f"Invalid resolved image for unit {unit!r}: expected a string")
-  repo, _, digest = split_image_ref(raw)
-  if not repo or not is_valid_digest(digest):
-    raise ValueError(
-      f"Invalid resolved image for unit {unit!r}: {raw!r} must include a valid "
-      "@sha256 digest"
-    )
-  return raw
+def load_resolved_images(resolved: Mapping[str, str], spec: AppSpec) -> dict[str, str]:
+  return {
+    unit: ref
+    for unit, ref in resolved.items()
+    if (run_unit := spec.run_units.get(unit)) is not None
+    and not unit_never_pulls(run_unit)
+    and canonical_ref_key(ref) is not None
+    and _matches_declared(ref, run_unit.image)
+  }
 
 
-def parse_resolved_images(
-  raw: object,
-  *,
-  spec: AppSpec | None = None,
-  strict: bool = True,
-  require_complete: bool = False,
+def validate_resolved_images(
+  resolved: Mapping[str, str], spec: AppSpec, *, complete: bool = False
 ) -> dict[str, str]:
-  if raw is None:
-    return {}
-  if not isinstance(raw, Mapping):
-    if strict:
-      raise ValueError("Invalid stored resolved images: expected a mapping")
-    return {}
-  parsed: dict[str, str] = {}
-  for unit, entry in raw.items():
-    if not isinstance(unit, str) or not unit:
-      if strict:
-        raise ValueError("Invalid stored resolved images: unit name must be a string")
-      continue
-    try:
-      ref = _validate_resolved_ref(unit, entry)
-    except ValueError:
-      if strict:
-        raise
-      continue
-    if spec is not None:
-      run_unit = spec.run_units.get(unit)
-      if run_unit is None:
-        if strict:
-          raise ValueError(
-            f"Resolved image for unit {unit!r} does not match any run unit in "
-            f"{spec.app}"
-          )
-        continue
-      if unit_never_pulls(run_unit):
-        if strict:
-          raise ValueError(
-            f"Unit {unit!r} in {spec.app} does not pull images and cannot have a "
-            f"resolved image"
-          )
-        continue
-      if not _matches_declared(ref, run_unit.image):
-        if strict:
-          raise ValueError(
-            f"Resolved image for unit {unit!r} ({ref}) does not match "
-            f"manifest image {run_unit.image!r}"
-          )
-        continue
-    parsed[unit] = ref
-  if spec is not None and require_complete:
+  validated: dict[str, str] = {}
+  for unit, ref in resolved.items():
+    if canonical_ref_key(ref) is None:
+      raise ValueError(
+        f"Invalid resolved image for unit {unit!r}: {ref!r} must include a valid "
+        "@sha256 digest"
+      )
+    run_unit = spec.run_units.get(unit)
+    if run_unit is None:
+      raise ValueError(
+        f"Resolved image for unit {unit!r} does not match any run unit in {spec.app}"
+      )
+    if unit_never_pulls(run_unit):
+      raise ValueError(
+        f"Unit {unit!r} in {spec.app} does not pull images and cannot have a "
+        "resolved image"
+      )
+    if not _matches_declared(ref, run_unit.image):
+      raise ValueError(
+        f"Resolved image for unit {unit!r} ({ref}) does not match "
+        f"manifest image {run_unit.image!r}"
+      )
+    validated[unit] = ref
+  if complete:
     missing = [
       name
       for name, run_unit in sorted(spec.run_units.items())
-      if not unit_never_pulls(run_unit) and name not in parsed
+      if not unit_never_pulls(run_unit) and name not in validated
     ]
     if missing:
       raise ValueError(
         f"Missing resolved image(s) for {spec.app}: {', '.join(missing)}"
       )
-  return parsed
+  return validated
 
 
-def validate_resolved_for_spec(
-  resolved: Mapping[str, str], spec: AppSpec
-) -> dict[str, str]:
-  return parse_resolved_images(resolved, spec=spec, strict=True, require_complete=True)
-
-
-def load_resolved_images(raw: object, spec: AppSpec) -> dict[str, str]:
-  return parse_resolved_images(raw, spec=spec, strict=False)
-
-
-def read_resolved_from_logtab(source: Path | str) -> dict[str, object]:
+def read_resolved_from_logtab(source: Path | str) -> dict[str, str]:
   if isinstance(source, Path):
     if not source.is_file():
       return {}
     text = source.read_text()
   else:
     text = source
-  entries = LogTab.parse_lines(text.splitlines())
-  return {
-    key[len(RESOLVED_IMAGES_PREFIX) :]: json.loads(entry.value)
-    for key, entry in entries.items()
-    if key.startswith(RESOLVED_IMAGES_PREFIX)
-  }
+  resolved: dict[str, str] = {}
+  for key, entry in LogTab.parse_lines(text.splitlines()).items():
+    if not key.startswith(RESOLVED_IMAGES_PREFIX):
+      continue
+    val = json.loads(entry.value)
+    if not isinstance(val, str):
+      raise ValueError(f"Invalid resolved image for {key!r}: expected a string")
+    resolved[key[len(RESOLVED_IMAGES_PREFIX) :]] = val
+  return resolved
 
 
 def explicit_digest_ref(image: str) -> str | None:
@@ -259,7 +223,7 @@ def resolve_and_pull_image(image: str) -> str:
 
 def resolve_images_for_load(
   spec: AppSpec,
-  existing_raw: Mapping[str, str] | None = None,
+  existing_raw: Mapping[str, str] = {},
   *,
   refresh: bool = False,
 ) -> dict[str, str]:
@@ -287,15 +251,7 @@ def resolve_images_for_load(
 def ensure_restored_images(spec: AppSpec, resolved: Mapping[str, str]) -> None:
   fetched: set[str] = set()
   for unit_name, ref in sorted(resolved.items()):
-    if image_id(ref) is not None:
-      continue
-    unit = spec.run_units[unit_name]
-    if unit_never_pulls(unit):
-      raise ValueError(
-        f"Cannot restore {spec.app}: unit {unit_name!r} requires resolved image "
-        f"{ref}, which is not present locally and cannot be pulled."
-      )
-    if ref in fetched:
+    if image_id(ref) is not None or ref in fetched:
       continue
     try:
       logger.info("Pulling resolved image %s for %s", ref, unit_name)

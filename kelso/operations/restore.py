@@ -29,8 +29,8 @@ from kelso.lib.resolved_images import (
   diff_resolved_images,
   ensure_restored_images,
   load_resolved_images,
-  parse_resolved_images,
   read_resolved_from_logtab,
+  validate_resolved_images,
   with_explicit_digests,
 )
 from kelso.lib.restic import Restic, ResticError
@@ -410,9 +410,7 @@ def restore_preview(
     if raw_config is not None:
       try:
         saved_resolved = with_explicit_digests(
-          parse_resolved_images(
-            read_resolved_from_logtab(raw_config), spec=backup_spec
-          ),
+          validate_resolved_images(read_resolved_from_logtab(raw_config), backup_spec),
           backup_spec,
         )
       except ValueError as e:
@@ -551,8 +549,8 @@ def _restore_from(
   if spec is not None:
     try:
       saved_resolved = with_explicit_digests(
-        parse_resolved_images(
-          read_resolved_from_logtab(tree / "config.logtab"), spec=spec
+        validate_resolved_images(
+          read_resolved_from_logtab(tree / "config.logtab"), spec
         ),
         spec,
       )

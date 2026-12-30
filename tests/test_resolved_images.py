@@ -9,9 +9,9 @@ from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.resolved_images import (
   canonical_repo,
-  parse_resolved_images,
   read_resolved_from_logtab,
   split_image_ref,
+  validate_resolved_images,
 )
 from kelso.operations import load as load_ops
 from kelso.operations.load import load
@@ -141,13 +141,17 @@ def test_image_ref_parsing_and_canonicalization(ref, repo, tag, digest, canonica
     f"{REPO}:latest",
     ID_A,
     "",
-    123,
-    {"declared": IMG, "resolved": f"{REPO}@{DIGEST_A}"},
   ],
 )
 def test_invalid_resolved_images_are_rejected(entry):
+  from pathlib import Path
+
+  from kelso.lib.apps import AppID
+  from kelso.lib.spec import AppSpec
+
+  spec = AppSpec.from_bytes(_demo_manifest().encode(), AppID("bad-ref"), Path("m.toml"))
   with pytest.raises(ValueError):
-    parse_resolved_images({"main": entry})
+    validate_resolved_images({"main": entry}, spec)
 
 
 def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kelso_env):
