@@ -599,10 +599,12 @@ def load(
       generate_missing_config(spec, store)
       if not dev and spec.routes:
         default = ctx.config.default_gateway_provider
-        store.default_routes(
-          (name for name, route in spec.routes.items() if not route.admin),
-          [] if default == NONE_GATEWAY_PROVIDER_TAG else [default],
-        )
+        assignments = store.list_route_assignments()
+        for name, route in spec.routes.items():
+          if not route.admin and name not in assignments:
+            store.set_route_assignment(
+              name, [] if default == NONE_GATEWAY_PROVIDER_TAG else [default]
+            )
 
       try:
         run_data = materialize(spec, ctx)

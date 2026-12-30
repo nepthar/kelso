@@ -18,7 +18,6 @@ from kelso.lib.kproxy import docker_too_old
 from kelso.lib.observations import DEGRADED, DOWN, AppObservation
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
-from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
 
 
@@ -38,31 +37,12 @@ class DoctorPrognosis:
     return not self.problems
 
 
-@dataclass(frozen=True)
-class InspectedApp:
-  observation: AppObservation
-  spec: AppSpec | None
-  manifest_error: str | None = None
-
-
-def inspect_apps(ctx: KelsoCtx) -> list[InspectedApp]:
-  apps = []
-  for observation in ctx.observations():
-    try:
-      spec = ctx.loaded_spec(observation.app_id)
-    except ValueError as e:
-      apps.append(InspectedApp(observation, None, str(e)))
-    else:
-      apps.append(InspectedApp(observation, spec))
-  return apps
-
-
 def diagnose(ctx: KelsoCtx) -> DoctorPrognosis:
-  return diagnose_host(ctx, inspect_apps(ctx), backup_health(ctx))
+  return diagnose_host(ctx, ctx.observations(), backup_health(ctx))
 
 
 def diagnose_host(
-  ctx: KelsoCtx, apps: list[InspectedApp], health: BackupHealth
+  ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
 ) -> DoctorPrognosis:
   tools, info = _check_tools()
   problems = [
@@ -79,10 +59,9 @@ def diagnose_host(
     *_backup_warnings(ctx, health),
     *_docker_warnings(info),
   ]
-  for inspected in apps:
-    observation = inspected.observation
+  for observation in apps:
     subject = observation.app_id
-    problems += [Finding(subject, m) for m in _app_problems(inspected, ctx)]
+    problems += [Finding(subject, m) for m in _app_problems(observation, ctx)]
     warnings += [Finding(subject, m) for m in _app_warnings(observation, ctx)]
   return DoctorPrognosis(tuple(problems), tuple(warnings))
 
@@ -345,11 +324,13 @@ def _repo_warnings(ctx: KelsoCtx) -> list[Finding]:
   return findings
 
 
-def _app_problems(inspected: InspectedApp, ctx: KelsoCtx) -> list[str]:
+def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   notes = []
-  observation, spec = inspected.observation, inspected.spec
-  if inspected.manifest_error:
-    notes.append(inspected.manifest_error)
+  try:
+    spec = ctx.loaded_spec(observation.app_id)
+  except ValueError as e:
+    notes.append(str(e))
+    spec = None
   if spec is not None:
     if observation.loaded and (
       why := run_problem(

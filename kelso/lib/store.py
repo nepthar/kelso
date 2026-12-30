@@ -2,7 +2,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -58,9 +58,6 @@ class JsonLogtabStore:
   def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Any]:
     matches = self._table.scan(prefix=prefix, suffix=suffix)
     return {k.removeprefix(prefix): json.loads(v.value) for k, v in matches.items()}
-
-  def entries(self) -> dict[str, LogTab.Entry]:
-    return self._table.load()
 
   def clear(self, prefix_or_key: str) -> None:
     if not prefix_or_key.endswith("/"):
@@ -133,11 +130,8 @@ class KelsoStore:
 
   def free_ports(self, reserved: Iterable[int] = ()) -> Iterator[int]:
     occupied = set(reserved)
-    occupied.update(
-      int(json.loads(entry.value)["host_port"])
-      for key, entry in self._store.entries().items()
-      if key.startswith(("routes/", "ports/"))
-    )
+    for prefix in ("routes/", "ports/"):
+      occupied.update(entry["host_port"] for entry in self._store.scan(prefix).values())
     for port in range(self._port_base, self._port_base + PORT_RANGE_SIZE + 1):
       if port not in occupied:
         yield port
@@ -266,12 +260,10 @@ class KelsoStore:
   def disabled_builtins(self) -> set[str]:
     return set(self._store.scan("disabled/"))
 
-  def app_ids(self) -> set[str]:
-    return {
-      key.split("/", 2)[1]
-      for key in self._store.entries()
-      if key.startswith(("routes/", "ports/", "subnets/"))
-    }
+  def app_ids(self) -> list[str]:
+    routes = {key.split("/")[0] for key in self._store.scan("routes/")}
+    ports = {key.split("/")[0] for key in self._store.scan("ports/")}
+    return sorted(routes | ports | set(self._store.scan("subnets/")))
 
   def purge_app(self, app_id: str) -> bool:
     had = (
@@ -329,18 +321,7 @@ class AppStore:
     return self._store.read(f"config/{name}") is not None
 
   def stored_config(self, name: str) -> StoredConfig | None:
-    return self._decode_config(self._store.read(f"config/{name}"))
-
-  def config_reader(self) -> Callable[[str], StoredConfig | None]:
-    entries = self._store.entries()
-
-    def read(name: str) -> StoredConfig | None:
-      entry = entries.get(f"config/{name}")
-      return self._decode_config(json.loads(entry.value)) if entry else None
-
-    return read
-
-  def _decode_config(self, entry: dict | None) -> StoredConfig | None:
+    entry = self._store.read(f"config/{name}")
     if entry is None:
       return None
     secret = entry["secret"]
@@ -401,12 +382,6 @@ class AppStore:
     raw = self._store.scan("hosts/")
     return {name: v for name, v in raw.items() if v in ("allow", "deny")}
 
-  def default_routes(self, names: Iterable[str], tags: list[str]) -> None:
-    existing = self.list_route_assignments()
-    for name in names:
-      if name not in existing:
-        self._store.write(f"routes/{name}", tags)
-
   def set_route_assignment(self, route_name: str, tags: list[str]) -> None:
     if self.get_route_assignment(route_name) == tags:
       return
@@ -434,21 +409,12 @@ class AppStore:
     return {key.split("/")[0] for key in self._store.scan("cron/", "/disabled")}
 
   def clear_flags(self, *flags: str) -> None:
-    meta = self.metadata(*flags)
     for flag in flags:
-      if meta.get(flag):
+      if self.get_meta(flag):
         self.set_meta(flag, None)
 
   def set_meta(self, name: str, value: Any) -> None:
     self._store.write(f"meta/{name}", value)
-
-  def metadata(self, *names: str) -> dict[str, Any]:
-    entries = self._store.entries()
-    return {
-      name: json.loads(entry.value)
-      for name in names
-      if (entry := entries.get(f"meta/{name}"))
-    }
 
   def get_meta(self, name: str) -> Any:
     return self._store.read(f"meta/{name}")

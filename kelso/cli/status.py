@@ -19,12 +19,12 @@ from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID, read_app_status
 from kelso.lib.backup import BackupHealth, backup_health
 from kelso.lib.bundle import is_pathlike, load_bundle
-from kelso.lib.doctor import InspectedApp, diagnose_host, inspect_apps, run_problem
+from kelso.lib.doctor import diagnose_host, run_problem
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
 from kelso.lib.net import waiting_note
-from kelso.lib.observations import finished_one_shots, observe
+from kelso.lib.observations import AppObservation, finished_one_shots, observe
 from kelso.lib.receipt import published_urls, status_receipt
 from kelso.lib.run_layout import load_run_data, moved_route_binds
 from kelso.lib.spec import AppSpec
@@ -76,7 +76,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.json or args.all:
     raise ValueError(f"{'--json' if args.json else '--all'} needs an APP")
   with ctx.kelso_lock("status"):
-    apps = inspect_apps(ctx)
+    apps = ctx.observations()
     health = backup_health(ctx)
     sections = [
       _host(),
@@ -104,15 +104,17 @@ def _host() -> str:
   )
 
 
-def _apps_and_routes(apps: list[InspectedApp], ctx: KelsoCtx) -> tuple[str, str]:
+def _apps_and_routes(
+  apps: tuple[AppObservation, ...], ctx: KelsoCtx
+) -> tuple[str, str]:
   rows = []
   lines = []
-  for inspected in apps:
-    observation, spec = inspected.observation, inspected.spec
+  for observation in apps:
     if not observation.loaded:
       continue
-    facts = app_facts(observation, ctx, spec)
-    app = views.app_summary(facts, spec, broken=inspected.manifest_error is not None)
+    facts = app_facts(observation, ctx)
+    spec = facts.spec
+    app = views.app_summary(facts)
     running, total = app["containers"]["running"], app["containers"]["total"]
     config = app["configured"] or "-"
     if facts.needs_restart:
@@ -211,7 +213,9 @@ def _backups(health: BackupHealth) -> str:
   return line
 
 
-def _doctor(ctx: KelsoCtx, apps: list[InspectedApp], health: BackupHealth) -> str:
+def _doctor(
+  ctx: KelsoCtx, apps: tuple[AppObservation, ...], health: BackupHealth
+) -> str:
   prognosis = diagnose_host(ctx, apps, health)
   found = f"{len(prognosis.problems)} problems, {len(prognosis.warnings)} warnings"
   if prognosis.problems or prognosis.warnings:
@@ -243,7 +247,7 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     assert entry is not None
     with ctx.kelso_lock(f"status {entry.path}"):
       if as_json:
-        print(json.dumps(_resolution(app, entry, target.spec, ctx)))
+        print(json.dumps(_resolution(target, ctx)))
         return
       print(
         status_receipt(target.spec, None, ctx, full=full, bundle_line=str(entry.path))
@@ -251,17 +255,20 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     return
 
   if as_json:
-    print(json.dumps(_resolution(app, entry, _json_spec(app, entry, ctx), ctx)))
+    print(json.dumps(_resolution(target, ctx)))
     return
   with ctx.locked(f"status {app}", app):
-    loaded = ctx.loaded_spec(app)
-    spec = loaded or ctx.bundle_spec(app)
-    dev = None
-
+    facts = (
+      app_facts(observe(app, ctx), ctx) if ctx.loaded_paths(app).exists() else None
+    )
     notes: tuple[str, ...] = ()
-    if loaded is not None:
-      facts = app_facts(observe(app, ctx), ctx, loaded)
-      dev = facts.run_data.dev_source if facts.run_data else None
+    dev = None
+    if facts and facts.manifest_error:
+      raise ValueError(facts.manifest_error)
+    if facts and facts.spec:
+      spec = facts.spec
+      run_data = facts.run_data or load_run_data(spec, ctx)
+      dev = run_data.dev_source
       if problem := run_problem(facts.observation, facts.status):
         notes += (problem,)
       if facts.needs_reload:
@@ -275,25 +282,26 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
           f"config has changed since {app} started; restart to apply: "
           f"`kelso restart {app}`",
         )
-      if moved := moved_route_binds(loaded, ctx):
+      if moved := moved_route_binds(spec, ctx):
         notes += (moved,)
 
       state = facts.observation
       last_action = state.last_action
     else:
-      facts = None
+      spec = ctx.bundle_spec(app)
+      run_data = None
       state = ctx.run_state(app)
       last_action = read_app_status(app, ctx)
     containers = state.containers
     print(
       status_receipt(
         spec,
-        (facts.run_data or load_run_data(spec, ctx)) if facts else None,
+        run_data,
         ctx,
         full=full,
         containers={c.run_unit: c.status or c.state for c in containers},
         notes=notes,
-        bundle_line=_bundle_line(entry, loaded is not None, dev),
+        bundle_line=_bundle_line(entry, run_data is not None, dev),
         state_line=_state_line(
           len(containers) - len(finished_one_shots(containers, spec.one_shots)),
           state.running_count,
@@ -304,34 +312,27 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     )
 
 
-def _resolution(
-  app: AppID, entry: CatalogEntry | None, spec: AppSpec | None, ctx: KelsoCtx
-) -> dict:
+def _resolution(target: _Target, ctx: KelsoCtx) -> dict:
+  app, entry = target.app, target.entry
+  facts = app_facts(observe(app, ctx), ctx) if app in ctx.inventory.loaded else None
+  spec = target.spec
+  if spec is None and facts:
+    spec = facts.spec
+  elif spec is None and entry:
+    try:
+      spec = load_bundle(entry.path).app_spec()
+    except (ValueError, RuntimeError):
+      pass
   return {
     "app": str(app),
-    "loaded": app in ctx.inventory.loaded,
+    "loaded": facts is not None,
     "bundle": str(entry.path) if entry else None,
     "repo": entry.repo or None if entry else None,
     "dev": str(dev) if (dev := ctx.dev_source(app)) else None,
-    **_json_state(app, ctx),
+    "status": facts.status if facts else None,
+    "lists": lists_of(facts) if facts else [],
     "access": access_view(spec, ctx) if spec else [],
   }
-
-
-def _json_state(app: AppID, ctx: KelsoCtx) -> dict:
-  if app not in ctx.inventory.loaded:
-    return {"status": None, "lists": []}
-  facts = app_facts(observe(app, ctx), ctx, ctx.readable_spec(app))
-  return {"status": facts.status, "lists": lists_of(facts)}
-
-
-def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec | None:
-  try:
-    if spec := ctx.loaded_spec(app):
-      return spec
-    return load_bundle(entry.path).app_spec() if entry else None
-  except (ValueError, RuntimeError):
-    return None
 
 
 def _bundle_line(entry: CatalogEntry | None, loaded: bool, dev: Path | None) -> str:

@@ -35,18 +35,13 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     for observation in ctx.observations():
       if not (observation.loaded or (args.all and observation.known)):
         continue
-      try:
-        spec = (
-          _bundle_spec(observation.app_id, ctx)
-          if observation.state == UNLOADED
-          else ctx.loaded_spec(observation.app_id)
-        )
-        broken = False
-      except ValueError as e:
-        logger.warning("%s", e)
-        spec, broken = None, True
-      facts = app_facts(observation, ctx, spec) if observation.loaded else None
-      config = "broken manifest" if broken else _config(spec, facts, observation, ctx)
+      facts = app_facts(observation, ctx) if observation.loaded else None
+      spec = facts.spec if facts else _bundle_spec(observation.app_id, ctx)
+      if facts and facts.manifest_error:
+        logger.warning("%s", facts.manifest_error)
+        config = "broken manifest"
+      else:
+        config = _config(spec, facts, observation, ctx)
       status = status_word(facts) if facts else observation.state
       kind = EMPTY
       if spec is not None and facts is not None:

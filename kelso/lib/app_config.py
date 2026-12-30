@@ -1,6 +1,11 @@
+"""An app's config values: its manifest's defaults with what is stored laid over.
+
+`resolve_value` is the one place a config value is worked out; everything that
+reads an app's config asks it.
+"""
+
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -11,7 +16,7 @@ from kelso.lib.options import validate_option
 
 if TYPE_CHECKING:
   from kelso.lib.spec import AppConfig, AppSpec
-  from kelso.lib.store import AppStore, StoredConfig
+  from kelso.lib.store import AppStore
 
 
 class ConfigSource(StrEnum):
@@ -47,15 +52,9 @@ def resolved_network_mode(spec: AppSpec, store: AppStore | None) -> str:
 
 
 def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedValue:
-  return _resolve(spec, name, store.stored_config if store else None)
-
-
-def _resolve(
-  spec: AppSpec, name: str, read: Callable[[str], StoredConfig | None] | None
-) -> ResolvedValue:
   config = spec.config[name]
   try:
-    entry = read(name) if read else None
+    entry = store.stored_config(name) if store is not None else None
   except InvalidToken:
     problem = (
       f"config {name} could not be decrypted: it was encrypted under another "
@@ -82,8 +81,7 @@ def _resolve(
 
 
 def resolve_config(spec: AppSpec, store: AppStore | None) -> dict[str, ResolvedValue]:
-  read = store.config_reader() if store else None
-  return {name: _resolve(spec, name, read) for name in spec.config}
+  return {name: resolve_value(spec, store, name) for name in spec.config}
 
 
 def _option_problem(name: str, value: str) -> str | None:

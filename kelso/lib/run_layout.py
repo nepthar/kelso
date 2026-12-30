@@ -479,21 +479,15 @@ def loaded_routes(app: AppID, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
 def _load_routes(
   spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
 ) -> dict[str, AssignedRoute]:
-  found_routes = loaded_routes(spec.app, ctx)
-
-  missing_routes = set(spec.routes.keys()) - set(found_routes.keys())
-  extra_routes = set(found_routes.keys()) - set(spec.routes.keys())
+  routes = loaded_routes(spec.app, ctx)
   reload_fix = f"Reload it with `kelso load {spec.app}`"
-
-  for name in sorted(missing_routes):
+  for name in sorted(spec.routes.keys() - routes.keys()):
     issues.append(
       ConfigIssue(
-        f"route {name}: declared but not allocated",
-        reload_fix,
-        self_healing=True,
+        f"route {name}: declared but not allocated", reload_fix, self_healing=True
       )
     )
-  for name in sorted(extra_routes):
+  for name in sorted(routes.keys() - spec.routes.keys()):
     issues.append(
       ConfigIssue(
         f"route {name}: allocated but not in the manifest",
@@ -501,17 +495,10 @@ def _load_routes(
         self_healing=True,
       )
     )
-
-  loaded = {}
-  for name, configd in found_routes.items():
-    from_spec = spec.routes.get(name)
-    if from_spec is None:
-      continue
-
-    _compare_route(spec.app, issues, from_spec, configd)
-    loaded[name] = configd
-
-  return loaded
+    del routes[name]
+  for name, route in routes.items():
+    _compare_route(spec.app, issues, spec.routes[name], route)
+  return routes
 
 
 def _load_ports(

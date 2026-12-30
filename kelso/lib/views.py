@@ -48,12 +48,9 @@ def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 
 
 def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
-  try:
-    spec = ctx.loaded_spec(observation.app_id)
-  except ValueError:
-    return app_summary(app_facts(observation, ctx, None), None, broken=True)
-  facts = app_facts(observation, ctx, spec)
-  view = app_summary(facts, spec)
+  facts = app_facts(observation, ctx)
+  spec = facts.spec
+  view = app_summary(facts)
   if spec is None:
     return view
   run_data = facts.run_data or load_run_data(spec, ctx)
@@ -443,16 +440,11 @@ def app_logs_view(app_id: AppID, ctx: KelsoCtx, *, tail: int) -> dict[str, Any]:
 
 def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   observation = observe(app_id, ctx)
-  try:
-    spec = ctx.loaded_spec(app_id)
-  except ValueError as e:
-    return {
-      **app_summary(app_facts(observation, ctx, None), None, broken=True),
-      "issues": [{"problem": str(e)}],
-    }
-  facts = app_facts(observation, ctx, spec)
-  view = app_summary(facts, spec)
-
+  facts = app_facts(observation, ctx)
+  spec = facts.spec
+  view = app_summary(facts)
+  if facts.manifest_error:
+    view["issues"] = [{"problem": facts.manifest_error}]
   if spec is None:
     return view
 
@@ -504,12 +496,10 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   return view
 
 
-def app_summary(
-  facts: AppFacts, spec: AppSpec | None, *, broken: bool = False
-) -> dict[str, Any]:
-  observation = facts.observation
+def app_summary(facts: AppFacts) -> dict[str, Any]:
+  observation, spec = facts.observation, facts.spec
   configured = None
-  if broken:
+  if facts.manifest_error:
     configured = "broken manifest"
   elif observation.config_exists and spec is not None:
     configured = "missing" if facts.needs_config else "ready"

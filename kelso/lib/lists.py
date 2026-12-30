@@ -12,6 +12,8 @@ from kelso.lib.spec import AppSpec
 @dataclass(frozen=True)
 class AppFacts:
   observation: AppObservation
+  spec: AppSpec | None
+  manifest_error: str | None
   run_group: str
   status: str
   needs_config: bool
@@ -56,16 +58,21 @@ class AppFacts:
     )
 
 
-def app_facts(
-  observation: AppObservation, ctx: KelsoCtx, spec: AppSpec | None
-) -> AppFacts:
+def app_facts(observation: AppObservation, ctx: KelsoCtx) -> AppFacts:
   app = observation.app_id
+  error = None
+  try:
+    spec = ctx.loaded_spec(app)
+  except ValueError as e:
+    spec, error = None, str(e)
   # Never for an app with no store: reading one creates it.
   run_data = (
     load_run_data(spec, ctx) if spec is not None and observation.config_exists else None
   )
   return AppFacts(
     observation=observation,
+    spec=spec,
+    manifest_error=error,
     run_group=(run_data.config_values["run_group"].value or DEFAULT_RUN_GROUP)
     if run_data
     else run_group(app, ctx, spec),
@@ -130,7 +137,5 @@ def lists_of(facts: AppFacts) -> list[str]:
 def listed(ctx: KelsoCtx, name: str) -> list[AppID]:
   test = FILTERS[name][1]
   return sorted(
-    o.app_id
-    for o in ctx.observations()
-    if o.loaded and test(app_facts(o, ctx, ctx.readable_spec(o.app_id)))
+    o.app_id for o in ctx.observations() if o.loaded and test(app_facts(o, ctx))
   )
