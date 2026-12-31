@@ -129,10 +129,8 @@ def recorded_layout(ctx: KelsoCtx, path: Path) -> Layout | None:
 
 
 def _copy_state(tree: Path, ctx: KelsoCtx) -> None:
-  shutil.copyfile(tree / "config.toml", ctx.config.config_path)
-  # Paths come from the config.toml just restored, not the one init wrote.
-  ctx.reload()
   config = ctx.config
+  shutil.copyfile(tree / "config.toml", config.config_path)
 
   if (tree / "kelsodb.logtab").is_file():
     shutil.copyfile(tree / "kelsodb.logtab", config.kelsodb_path)
@@ -147,6 +145,7 @@ def _copy_state(tree: Path, ctx: KelsoCtx) -> None:
     if target.exists():
       shutil.rmtree(target)
     shutil.copytree(local, target, symlinks=True)
+  ctx.reload()
 
 
 def _link_backups(ctx: KelsoCtx, source: Path) -> bool:

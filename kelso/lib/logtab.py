@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import logging
 import os
 import re
@@ -57,10 +55,10 @@ class LogTab:
     self._compact_size = auto_compact_size_bytes
     self._compact_history = auto_compact_history
     self._title = title
-    self._snapshot: LogTabSnapshot | None = None
+    self._entries: dict[str, LogTab.Entry] | None = None
 
   def refresh(self) -> None:
-    self._snapshot = None
+    self._entries = None
 
   def _append(
     self, key: str, operation: Literal["set", "del", "clr"], value: str = ""
@@ -128,11 +126,11 @@ class LogTab:
       yield from LogTab._iter_records(f, source=str(self.path))
 
   @staticmethod
-  def parse_lines(lines: Iterable[str]) -> dict[str, LogTab.Entry]:
+  def parse_lines(lines: Iterable[str]) -> dict[str, Entry]:
     return LogTab._replay(LogTab._iter_records(lines, source="<text>"))
 
   @staticmethod
-  def _replay(records: Iterable[list[str]]) -> dict[str, LogTab.Entry]:
+  def _replay(records: Iterable[list[str]]) -> dict[str, Entry]:
     results: dict[str, LogTab.Entry] = {}
     for ts, operation, key, value in records:
       match operation:
@@ -145,19 +143,19 @@ class LogTab:
             results.pop(k)
     return results
 
-  def load(self) -> dict[str, Entry]:
-    return self.snapshot().load()
+  def _current(self) -> dict[str, Entry]:
+    if self._entries is None:
+      self._entries = self._replay(self._records())
+    return self._entries
 
-  def snapshot(self) -> LogTabSnapshot:
-    if self._snapshot is None:
-      self._snapshot = LogTabSnapshot(self._replay(self._records()))
-    return self._snapshot
+  def load(self) -> dict[str, Entry]:
+    return self._current().copy()
 
   def write(self, key: str, value: str) -> None:
     self._append(key, "set", value)
 
   def read(self, key: str) -> Entry | None:
-    return self.snapshot().read(key)
+    return self._current().get(key)
 
   def clear(self, prefix: str, comment: str = "") -> None:
     self._append(prefix, "clr", comment)
@@ -226,26 +224,12 @@ class LogTab:
     os.replace(compact_path, self.path)
 
   def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Entry]:
-    return self.snapshot().scan(prefix, suffix)
-
-
-class LogTabSnapshot:
-  def __init__(self, entries: dict[str, LogTab.Entry]) -> None:
-    self._entries = entries
-
-  def load(self) -> dict[str, LogTab.Entry]:
-    return dict(self._entries)
-
-  def read(self, key: str) -> LogTab.Entry | None:
-    return self._entries.get(key)
-
-  def scan(self, prefix: str = "", suffix: str = "") -> dict[str, LogTab.Entry]:
     if prefix:
       LogTab.validate_key(prefix)
     if suffix:
       LogTab.validate_key(suffix)
     return {
       k: v
-      for k, v in self._entries.items()
+      for k, v in self._current().items()
       if k.startswith(prefix) and k.endswith(suffix)
     }

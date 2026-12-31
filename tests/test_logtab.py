@@ -467,26 +467,10 @@ def test_logtab_files_are_owner_only(tmp_path):
   assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_snapshot_reads_once_and_ignores_later_disk_writes(tmp_path):
-  path = tmp_path / "t.logtab"
-  tab = LogTab(path)
-  tab.write("a/1", "x")
-  tab.write("b/1", "y")
-
-  snap = tab.snapshot()
-  tab.write("a/1", "changed")
-  tab.write("c/1", "new")
-
-  assert snap.read("a/1").value == "x"
-  assert snap.read("c/1") is None
-  assert _values(snap.scan("a/")) == {"a/1": "x"}
-  assert _values(snap.load()) == {"a/1": "x", "b/1": "y"}
-
-
 def test_reader_sees_append_after_compaction_fails(tmp_path, monkeypatch):
   table = LogTab(tmp_path / "test.logtab", auto_compact_size_bytes=1)
   table.write("key", "before")
-  before = table.snapshot()
+  assert table.read("key").value == "before"
 
   def fail_replace(*args):
     raise OSError("compaction failed")
@@ -495,7 +479,6 @@ def test_reader_sees_append_after_compaction_fails(tmp_path, monkeypatch):
   with pytest.raises(OSError, match="compaction failed"):
     table.write("key", "after")
   assert table.read("key").value == "after"
-  assert before.read("key").value == "before"
 
 
 def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):

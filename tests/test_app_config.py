@@ -20,7 +20,7 @@ from kelso.lib.observations import changes_since_start
 from kelso.lib.recovery import write_seed
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStateWriter
+from kelso.lib.store import AppStateReader, AppStateWriter
 from kelso.lib.views import config_status
 from kelso.operations.config import apply_app_config
 from kelso.operations.load import _hold_subdomain, generate_missing_config
@@ -110,12 +110,13 @@ def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
   spec, tmp_path, engine, says, state_lock
 ):
   path = tmp_path / "app.logtab"
-  writer = AppStateWriter(LogTab(path), FernetCryptoEngine("mine"), state_lock)
+  table = LogTab(path)
+  writer = AppStateWriter(table, FernetCryptoEngine("mine"), state_lock)
   writer.set_config("admin_user", False, "alice")
   generate_missing_config(spec, writer)
   made = writer.stored_config("db_pass")
 
-  reader = AppStateWriter(LogTab(path), engine, state_lock)
+  reader = AppStateReader(table, engine)
   resolved = resolve_value(spec, reader, "db_pass")
   assert resolved.value is None
   assert says in (resolved.problem or "")
@@ -123,7 +124,7 @@ def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
   assert values["db_pass"] == resolved
   assert values["admin_user"].value == "alice"
   assert config_status(spec, reader) == "missing"
-  generate_missing_config(spec, reader)
+  generate_missing_config(spec, AppStateWriter(table, engine, state_lock))
   assert writer.stored_config("db_pass") == made
 
 
