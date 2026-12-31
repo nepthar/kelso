@@ -11,10 +11,8 @@ from kelso.lib.app_config import (
   unset_config,
 )
 from kelso.lib.apps import AppID
-from kelso.lib.config import load_config_file
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.crypto import FernetCryptoEngine, MissingKeyEngine
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.logtab import LogTab
 from kelso.lib.observations import changes_since_start
 from kelso.lib.recovery import write_seed
@@ -177,10 +175,6 @@ def test_subdomain_the_operator_set_is_never_released(spec, store):
   assert resolve_value(spec, store, "subdomain").source is ConfigSource.SET
 
 
-def _ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
-
-
 def test_a_new_default_in_the_manifest_arrives_on_reload(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   manifest = kelso_env.local_repo / f"{BASIC}.klso" / "manifest.toml"
@@ -219,10 +213,10 @@ def test_config_unset_puts_a_value_back_to_the_default(kelso_env):
   assert unset.returncode == 0, unset.stderr
   assert unset.stdout.startswith("Unset log_level\n")
   assert kelso_env.run("config", BASIC, "log_level").stdout == "info\n"
-  store = _ctx(kelso_env).app_store(BASIC)
+  store = kelso_env.ctx().app_store(BASIC)
   assert (
     resolve_value(
-      _ctx(kelso_env).require_loaded_spec(AppID(BASIC)), store, "log_level"
+      kelso_env.ctx().require_loaded_spec(AppID(BASIC)), store, "log_level"
     ).source
     is ConfigSource.DEFAULT
   )
@@ -245,7 +239,7 @@ def test_config_response_can_unset(kelso_env):
 
 def test_the_access_card_survives_a_secret_under_another_key(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   ctx.config.master_key = "not the key it was made under"
   spec = ctx.require_loaded_spec(AppID(BASIC))
   assert access_card(spec, ctx)
@@ -256,8 +250,8 @@ def test_naming_a_value_on_the_command_line_pins_it(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   pinned = kelso_env.run("config", BASIC, "log_level=info")
   assert pinned.stdout.startswith("Set log_level\n")
-  spec = _ctx(kelso_env).require_loaded_spec(AppID(BASIC))
-  store = _ctx(kelso_env).app_store(BASIC)
+  spec = kelso_env.ctx().require_loaded_spec(AppID(BASIC))
+  store = kelso_env.ctx().app_store(BASIC)
   assert resolve_value(spec, store, "log_level").source is ConfigSource.SET
   again = kelso_env.run("config", BASIC, "log_level=info")
   assert again.stdout.startswith("No changes\n")
@@ -265,7 +259,7 @@ def test_naming_a_value_on_the_command_line_pins_it(kelso_env):
 
 def test_a_form_sending_back_what_it_showed_pins_nothing(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   spec = ctx.require_loaded_spec(AppID(BASIC))
   shown = ConfigResponse(values={"log_level": "info", "run_group": "app"})
   assert apply_app_config(spec, shown, ctx) == []
@@ -275,7 +269,7 @@ def test_a_form_sending_back_what_it_showed_pins_nothing(kelso_env):
 def test_start_refuses_a_secret_under_another_key(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   ctx.config.master_key = "not the key it was made under"
   run_data = load_run_data(ctx.require_loaded_spec(AppID(BASIC)), ctx)
   problems = [issue.problem for issue in run_data.start_blockers]

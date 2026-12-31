@@ -10,7 +10,6 @@ import yaml
 from kelso.lib import backup as backup_lib
 from kelso.lib.apps import AppID, read_app_status
 from kelso.lib.backup import Backup, BackupKeep, BackupRun, expired, next_backup_at
-from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.restic import RESTIC_IMAGE
 from kelso.lib.rootfs import ROOTFS_IMAGE, run_as_root
@@ -22,20 +21,8 @@ from kelso.operations.restore import restore, restore_plan
 BASIC = "net.klso.basic-features"
 
 
-def _write_bundle(kelso_env, name: str, manifest: str):
-  bundle = kelso_env.local_repo / f"{name}.klso"
-  bundle.mkdir(exist_ok=True)
-  path = bundle / "manifest.toml"
-  path.write_text(manifest)
-  return path
-
-
-def _ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
-
-
 def _backups(kelso_env, app: str | None = None) -> list[Backup]:
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   return backup_lib.backups(backup_lib.repository(ctx), app)
 
 
@@ -79,7 +66,7 @@ def test_a_backup_holds_data_config_and_bundle_at_fixed_paths(kelso_env):
 
   [taken] = _backups(kelso_env, BASIC)
   assert taken.reason == "manual"
-  assert taken.kelso_id == _ctx(kelso_env).kelso_id()
+  assert taken.kelso_id == kelso_env.ctx().kelso_id()
   assert len(taken.kelso_id) == 16
 
 
@@ -100,9 +87,7 @@ def test_a_running_app_is_stopped_for_its_backup_and_started_again(kelso_env):
   _back_up(kelso_env, app_id)
   assert _ps_row(kelso_env, app_id)[1] == "running"
 
-  calls = [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
+  calls = kelso_env.docker_calls()
   backed_up = next(
     i
     for i, args in enumerate(calls)
@@ -128,7 +113,7 @@ def test_an_unloaded_app_with_kept_data_is_backed_up(kelso_env):
 
 def test_backup_keeps_folders_dropped_from_the_manifest(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   data = kelso_env.volumes_root / "data" / BASIC / "old"
   bulk = kelso_env.volumes_root / "bulk" / BASIC / "old"
   data.mkdir()
@@ -141,7 +126,7 @@ def test_backup_keeps_folders_dropped_from_the_manifest(kelso_env):
 
 def test_an_empty_data_folder_for_an_unknown_app_is_not_backed_up(kelso_env):
   (kelso_env.volumes_root / "data" / "gone").mkdir(parents=True)
-  assert "gone" not in backup_lib.backed_up_apps(_ctx(kelso_env))
+  assert "gone" not in backup_lib.backed_up_apps(kelso_env.ctx())
 
 
 def test_a_backup_knows_its_size_and_can_be_deleted(kelso_env):
@@ -174,7 +159,7 @@ volumes = { db = "/db", movies = "/movies", logs = "/logs" }
 
 
 def test_bulk_volumes_are_only_backed_up_when_turned_on(kelso_env):
-  _write_bundle(kelso_env, "bulk-demo", BULK_APP)
+  kelso_env.write_bundle("bulk-demo", BULK_APP)
   assert kelso_env.run("load", "bulk-demo").returncode == 0
   movie = kelso_env.volumes_root / "bulk" / "bulk-demo" / "movies" / "film.mkv"
   movie.write_text("frames")
@@ -299,7 +284,7 @@ def test_restore_rebuilds_a_removed_app(kelso_env):
     "127.0.0.1:41000:8080",
     "127.0.0.1:9000:80",
   ]
-  assert read_app_status(app_id, _ctx(kelso_env)) == "restored"
+  assert read_app_status(app_id, kelso_env.ctx()) == "restored"
   assert kelso_env.run("start", app_id).returncode == 0
 
 
@@ -320,11 +305,11 @@ def test_restore_replaces_config_and_backs_up_what_was_there(kelso_env):
 def test_restore_no_backup_takes_none_first(kelso_env):
   app_id = "ports-demo"
   assert kelso_env.run("load", app_id).returncode == 0
-  with _ctx(kelso_env).app_lock(app_id, "test") as store:
+  with kelso_env.ctx().app_lock(app_id, "test") as store:
     store.set_meta(ROUTES_UNPUBLISHED, "old failure")
   backup_id = _back_up(kelso_env, app_id)
   restored = kelso_env.run("restore", app_id, backup_id, "-y", "--no-backup")
-  assert _ctx(kelso_env).app_store(app_id).get_meta(ROUTES_UNPUBLISHED) is None
+  assert kelso_env.ctx().app_store(app_id).get_meta(ROUTES_UNPUBLISHED) is None
   assert restored.returncode == 0, restored.stderr
   assert [b.reason for b in _backups(kelso_env, app_id)] == ["manual"]
 
@@ -523,11 +508,11 @@ def test_a_second_backup_in_the_same_second_does_nothing(kelso_env, monkeypatch)
 def _scheduled(kelso_env) -> KelsoCtx:
   config = kelso_env.config
   config.write_text(config.read_text() + '\n[backup]\nschedule = "0 3 * * *"\n')
-  return _ctx(kelso_env)
+  return kelso_env.ctx()
 
 
 def test_without_a_schedule_no_backup_is_ever_due(kelso_env):
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   assert ctx.config.backup.schedule is None
   started = datetime(2026, 10, 7, 12, 0)
   assert next_backup_at(ctx, since=started) is None
@@ -538,7 +523,7 @@ def test_dev_mode_pauses_the_host_schedule_but_allows_manual_backups(kelso_env):
   config = kelso_env.config
   original = config.read_text()
   config.write_text("dev_mode = true\n" + original)
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   started = datetime(2026, 10, 7, 12, 0)
   assert next_backup_at(ctx, since=started) is None
   assert "paused by dev_mode" in kelso_env.run("backup").stdout
@@ -546,7 +531,7 @@ def test_dev_mode_pauses_the_host_schedule_but_allows_manual_backups(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   _back_up(kelso_env, BASIC)
   config.write_text(original)
-  assert next_backup_at(_ctx(kelso_env), since=started) == datetime(2026, 10, 8, 3)
+  assert next_backup_at(kelso_env.ctx(), since=started) == datetime(2026, 10, 8, 3)
 
 
 def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
@@ -556,7 +541,7 @@ def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
   source = kelso_env.local_repo / f"{BASIC}.klso"
   assert kelso_env.run("load", "--dev", str(source)).returncode == 0
   config.write_text(original)
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   view = app_view(BASIC, ctx)
   assert "dev" in view["lists"]
   assert all(not v["backup"] for v in view["volumes"])
@@ -600,7 +585,7 @@ def test_dev_apps_skip_the_safety_backup_and_continue(kelso_env, action, label):
     f"Skipping automatic {label} backup of {BASIC} in development mode" in result.stderr
   )
   assert "holds the version it replaced" not in result.stdout
-  assert _ctx(kelso_env).dev_source(BASIC) is None
+  assert kelso_env.ctx().dev_source(BASIC) is None
   assert [b.id for b in _backups(kelso_env, BASIC)] == [before]
 
 
@@ -694,7 +679,7 @@ def test_backup_health_keeps_the_scheduled_outcome(
     kelso_env.config.write_text(text.replace('schedule = "0 3 * * *"', ""))
   elif config == "dev_mode":
     kelso_env.config.write_text("dev_mode = true\n" + text)
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
 
   health = backup_lib.backup_health(ctx)
   assert health.scheduled_failures == failures
@@ -835,9 +820,9 @@ def test_the_config_form_and_backup_agree_on_bulk_selection(kelso_env):
   from kelso.lib.configflow.app import app_config_request
   from kelso.operations.config import apply_app_config
 
-  _write_bundle(kelso_env, "bulk-demo", BULK_APP)
+  kelso_env.write_bundle("bulk-demo", BULK_APP)
   assert kelso_env.run("load", "bulk-demo").returncode == 0
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   spec = ctx.loaded_spec("bulk-demo")
   assert app_config_request(spec, ctx).field("backup.movies").value == "off"
   for setting in ("on", "off"):
@@ -873,32 +858,20 @@ def test_restic_hands_the_repository_back_to_kelsos_user(kelso_env):
   assert root_calls and user_calls
 
 
-def test_space_check_skips_dry_run_when_recent_metrics_have_headroom(
-  kelso_env, monkeypatch
+@pytest.mark.parametrize("free_mib, dry_run", [(500, False), (10, True)])
+def test_space_check_runs_a_dry_run_only_when_recent_metrics_leave_little_room(
+  kelso_env, monkeypatch, free_mib, dry_run
 ):
   from kelso.lib.metric import record_volume_sizes
 
   assert kelso_env.run("load", BASIC).returncode == 0
   (kelso_env.volumes_root / "data" / BASIC / "config" / "db.txt").write_text("x" * 5000)
-  record_volume_sizes(_ctx(kelso_env))
-  monkeypatch.setattr(backup_lib, "free_bytes", lambda _path: 500 * 1024 * 1024)
+  record_volume_sizes(kelso_env.ctx())
+  monkeypatch.setattr(backup_lib, "free_bytes", lambda _path: free_mib * 1024 * 1024)
 
   _back_up(kelso_env, BASIC)
-  assert not any("--dry-run" in args for args in _runs(kelso_env, RESTIC_IMAGE))
-
-
-def test_space_check_falls_back_to_dry_run_when_free_space_is_tight(
-  kelso_env, monkeypatch
-):
-  from kelso.lib.metric import record_volume_sizes
-
-  assert kelso_env.run("load", BASIC).returncode == 0
-  (kelso_env.volumes_root / "data" / BASIC / "config" / "db.txt").write_text("x" * 5000)
-  record_volume_sizes(_ctx(kelso_env))
-  monkeypatch.setattr(backup_lib, "free_bytes", lambda _path: 10 * 1024 * 1024)
-
-  _back_up(kelso_env, BASIC)
-  assert any("--dry-run" in args for args in _runs(kelso_env, RESTIC_IMAGE))
+  ran = any("--dry-run" in args for args in _runs(kelso_env, RESTIC_IMAGE))
+  assert ran == dry_run
 
 
 def test_a_backup_says_what_restic_is_doing(kelso_env):
@@ -919,21 +892,18 @@ def test_restore_refuses_if_app_starts_after_plan(kelso_env, backup_first):
   marker = kelso_env.run_root / app_id / "app_bundle" / "marker.txt"
   marker.write_text("current")
 
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   restic = backup_lib.repository(ctx)
   plan = restore_plan(app_id, backup_id, backup_lib.backups(restic, app_id))
 
   assert kelso_env.run("start", app_id).returncode == 0
-  before_calls = len(kelso_env.docker_log.read_text().splitlines())
+  before_calls = len(kelso_env.docker_calls())
   before_backups = _backups(kelso_env, app_id)
 
   with pytest.raises(ValueError, match=f"kelso stop {app_id}"):
     restore(plan, ctx, restic, backup_first=backup_first)
 
-  after_calls = [
-    json.loads(line)["args"]
-    for line in kelso_env.docker_log.read_text().splitlines()[before_calls:]
-  ]
+  after_calls = kelso_env.docker_calls()[before_calls:]
   assert not any(
     args[:2] in (["compose", "stop"], ["compose", "down"]) for args in after_calls
   )
@@ -954,7 +924,7 @@ def test_container_state_errors_leave_the_loaded_app_intact(kelso_env, monkeypat
   app_id = AppID("ports-demo")
   assert kelso_env.run("load", app_id).returncode == 0
   backup_id = _back_up(kelso_env, app_id)
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   restic = backup_lib.repository(ctx)
   plan = restore_plan(app_id, backup_id, backup_lib.backups(restic, app_id))
 
@@ -987,7 +957,7 @@ def test_container_state_errors_leave_the_loaded_app_intact(kelso_env, monkeypat
 def test_restore_safety_backup_preserves_excluded_bulk_being_replaced(
   kelso_env, monkeypatch
 ):
-  _write_bundle(kelso_env, "bulk-demo", BULK_APP)
+  kelso_env.write_bundle("bulk-demo", BULK_APP)
   assert kelso_env.run("load", "bulk-demo").returncode == 0
   movie = kelso_env.volumes_root / "bulk" / "bulk-demo" / "movies" / "film.mkv"
   movie.write_text("A")
@@ -1061,11 +1031,11 @@ volumes = { db = "/db", attachments = "/attachments" }
     'site_name = { default = "Notes" }',
     'site_name = { default = "Notes" }\nenable_sharing = { default = "true" }',
   )
-  manifest = _write_bundle(kelso_env, "notes", v1)
+  manifest = kelso_env.write_bundle("notes", v1) / "manifest.toml"
   assert kelso_env.run("load", "notes").returncode == 0
   assert kelso_env.run("config", "notes", "backup.attachments=on").returncode == 0
   assert kelso_env.run("config", "notes", "site_name=PrivateValue").returncode == 0
-  secret = _ctx(kelso_env).app_store("notes").stored_config("api_key").value
+  secret = kelso_env.ctx().app_store("notes").stored_config("api_key").value
   assert secret
   backup_v1 = _back_up(kelso_env, "notes")
 
@@ -1114,7 +1084,7 @@ def test_restore_repairs_broken_current_manifest_and_handles_unloaded_backup(kel
   assert "Current loaded manifest is unreadable" in repaired.stdout
   assert "data and config only" in repaired.stdout
   assert "leaves" in repaired.stdout and "unloaded" in repaired.stdout
-  assert _ctx(kelso_env).loaded_spec(BASIC) is not None
+  assert kelso_env.ctx().loaded_spec(BASIC) is not None
   assert db.read_text() == "before-break"
 
   # Execute the advertised undo command: it must succeed and recover the previous data.
@@ -1228,7 +1198,7 @@ def test_backup_delete_and_restore_prefer_exact_id_and_refuse_ambiguous_short_na
     '[app]\nversion = "1.0"\nnetwork_mode = "open"\n'
     '[run.main]\nimage = "alpine:latest"\n'
   )
-  _write_bundle(kelso_env, "basic-features", simple)
+  kelso_env.write_bundle("basic-features", simple)
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("load", "basic-features").returncode == 0
   taken = kelso_env.run("backup", "run")
@@ -1245,8 +1215,8 @@ def test_backup_delete_and_restore_prefer_exact_id_and_refuse_ambiguous_short_na
   assert [b.id for b in _backups(kelso_env, BASIC)] == [run_id]
 
   # Two apps sharing a stem (one unloaded, one loaded) must refuse ambiguous short names.
-  _write_bundle(kelso_env, "io.a.dup", simple)
-  _write_bundle(kelso_env, "io.b.dup", simple)
+  kelso_env.write_bundle("io.a.dup", simple)
+  kelso_env.write_bundle("io.b.dup", simple)
   assert kelso_env.run("load", "io.a.dup").returncode == 0
   assert kelso_env.run("load", "io.b.dup").returncode == 0
   dup_run = kelso_env.run("backup", "run", "io.a.dup", "io.b.dup")

@@ -5,9 +5,8 @@ from urllib.parse import urlsplit
 import pytest
 import requests
 
-from kelso.lib.config import GATEWAY_APP, load_config_file
+from kelso.lib.config import GATEWAY_APP
 from kelso.lib.gateways import get_gateway_provider
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.views import published_routes_view
 
@@ -54,20 +53,10 @@ query = ["key"]
 """
 
 
-def _bundle(kelso_env, app: str, manifest: str) -> None:
-  bundle = kelso_env.local_repo / f"{app}.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(manifest)
-
-
 def _ok(kelso_env, *args: str) -> str:
   result = kelso_env.run(*args)
   assert result.returncode == 0, result.stderr
   return result.stdout
-
-
-def _ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
 
 
 class _FakeKelsoGw:
@@ -203,8 +192,8 @@ def _fake_gw(monkeypatch, domain: str = "home.example") -> _FakeKelsoGw:
 def host(kelso_env):
   with kelso_env.config.open("a") as f:
     f.write('\n[gateway_provider.home]\nkind = "kelso_gw"\ndomain = "home.example"\n')
-  _bundle(kelso_env, GATEWAY_APP, GATEWAY)
-  _bundle(kelso_env, RECIPES, RECIPES_MANIFEST)
+  kelso_env.write_bundle(GATEWAY_APP, GATEWAY)
+  kelso_env.write_bundle(RECIPES, RECIPES_MANIFEST)
   return kelso_env
 
 
@@ -225,7 +214,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
 
-  ctx = _ctx(host)
+  ctx = host.ctx()
   run_data = load_run_data(ctx.require_loaded_spec(RECIPES), ctx)
   token = _ok(host, "secret", "reveal", GATEWAY_APP, "api_token").strip()
   put = next(c for c in fake.calls if c[0] == "PUT")
@@ -262,8 +251,7 @@ def test_registration_preserves_admin_on_explicitly_assigned_routes(host, monkey
     )
   )
   app = "net.test.library"
-  _bundle(
-    host,
+  host.write_bundle(
     app,
     GATEWAY.replace(
       'routes = { main = { port = "8443", scheme = "https", admin = true } }',
@@ -301,7 +289,7 @@ def test_stopping_or_unloading_the_app_deletes_its_route(host, monkeypatch):
 def test_route_listing_reads_one_gateway_response_each_time(host, monkeypatch):
   fake = _fake_gw(monkeypatch)
   _ok(host, "load", GATEWAY_APP)
-  ctx = _ctx(host)
+  ctx = host.ctx()
   fake.routes["recipes"] = {
     "domain": fake.domain,
     "subdomain": "recipes",
@@ -341,7 +329,7 @@ def test_validate_reports_domain_mismatch(host, monkeypatch):
   _fake_gw(monkeypatch, domain="other.example")
   _ok(host, "load", GATEWAY_APP)
 
-  errors = get_gateway_provider(_ctx(host), "home").validate()
+  errors = get_gateway_provider(host.ctx(), "home").validate()
 
   assert errors == [
     f"{GATEWAY_APP} does not serve 'home.example'; add the domain on its admin "
@@ -357,7 +345,7 @@ def test_start_publishes_an_assigned_route_whose_record_names_no_provider(
   _ok(host, "load", RECIPES)
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
-  ctx = _ctx(host)
+  ctx = host.ctx()
   with ctx.kelso_lock("test") as db:
     record = dict(db.list_routes(RECIPES)["main"])
     record["providers"] = []

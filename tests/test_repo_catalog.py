@@ -7,7 +7,6 @@ import pytest
 from kelso.lib import activity
 from kelso.lib.config import load_config_file
 from kelso.lib.doctor import diagnose
-from kelso.lib.kelso import KelsoCtx
 
 MANIFEST = """\
 [app]
@@ -35,12 +34,16 @@ def a_bundle(parent: Path, app_id: str, display: str = "Extra") -> Path:
   return bundle
 
 
-def ctx_for(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
+# A second repo, `hrbr-dev`, carrying one app.
+def a_dev_repo(kelso_env, app_id: str, display: str = "Extra") -> Path:
+  dev = kelso_env.root / "dev-apps"
+  bundle = a_bundle(dev, app_id, display)
+  add_repo_block(kelso_env, "hrbr-dev", dev)
+  return bundle
 
 
 def bound_to(kelso_env, app_id: str) -> Path | None:
-  return ctx_for(kelso_env).loaded_origin(app_id)
+  return kelso_env.ctx().loaded_origin(app_id)
 
 
 def _rows(catalog_output: str, app_id: str) -> list[list[str]]:
@@ -63,15 +66,13 @@ def _row(catalog_output: str, app_id: str) -> list[str]:
 
 
 def test_main_is_always_the_first_repo(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "dev-app")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "dev-app")
 
   config = load_config_file(kelso_env.config)
 
   assert list(config.repos) == ["local", "hrbr-dev"]
   assert config.repos["local"].path == kelso_env.root / "repos" / "local"
-  assert config.repos["hrbr-dev"].path == dev
+  assert config.repos["hrbr-dev"].path == bundle.parent
 
 
 def test_the_default_config_has_only_main(kelso_env):
@@ -103,9 +104,7 @@ def test_a_bad_repo_is_reported_and_ignored(kelso_env, caplog, block, problem):
 
 
 def test_one_bad_repo_drops_the_good_ones_too(kelso_env, caplog):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "dev-app")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  a_dev_repo(kelso_env, "dev-app")
   add_repo_block(kelso_env, "b a d", kelso_env.root / "other")
 
   with caplog.at_level(logging.ERROR, logger="kelso.config"):
@@ -136,21 +135,18 @@ def test_two_extra_repos_may_not_share_a_name(kelso_env):
 
 
 def test_an_app_in_a_second_source_loads_by_id(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "dev-app")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "dev-app")
 
   result = kelso_env.run("load", "dev-app")
 
   assert result.returncode == 0, result.stderr
   assert (kelso_env.run_root / "dev-app" / "compose.yml").is_file()
   assert not (kelso_env.root / "repos" / "local" / "dev-app.klso").exists()
+  assert bound_to(kelso_env, "dev-app") == bundle.resolve()
 
 
 def test_catalog_names_the_source_of_every_app(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "dev-app")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  a_dev_repo(kelso_env, "dev-app")
 
   result = kelso_env.run("repo", "list")
 
@@ -185,9 +181,7 @@ def test_catalog_reports_the_last_action_as_status(kelso_env):
 
 
 def test_status_follows_the_bundle_that_is_actually_loaded(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "ports-demo", display="From dev")
 
   assert kelso_env.run("start", str(bundle)).returncode == 0
 
@@ -213,13 +207,11 @@ def test_status_follows_the_bundle_that_is_actually_loaded(kelso_env):
 
 
 def test_a_bundle_reachable_through_two_repos_counts_twice(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "dev-app")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "dev-app")
   link = kelso_env.root / "repos" / "local" / "dev-app.klso"
   link.symlink_to(bundle)
 
-  catalog = ctx_for(kelso_env).inventory.catalog
+  catalog = kelso_env.ctx().inventory.catalog
   assert [e.repo for e in catalog if e.app_id == "dev-app"] == ["local", "hrbr-dev"]
 
   by_id = kelso_env.run("load", "dev-app")
@@ -239,20 +231,19 @@ def test_a_bundle_reachable_through_two_repos_counts_twice(kelso_env):
 def test_doctor_reports_a_missing_repo_directory(kelso_env):
   add_repo_block(kelso_env, "gone", kelso_env.root / "not-here")
 
-  (problem,) = diagnose(KelsoCtx(load_config_file(kelso_env.config))).problems
+  (problem,) = diagnose(kelso_env.ctx()).problems
   assert problem.subject == "repo gone"
   assert "is not a directory" in problem.message
 
 
 def test_an_id_in_two_sources_cannot_be_loaded_or_started_by_id(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo")  # apps/ports-demo.klso is a fixture bundle
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  # apps/ports-demo.klso is a fixture bundle
+  bundle = a_dev_repo(kelso_env, "ports-demo")
 
   loaded = kelso_env.run("load", "ports-demo")
   assert loaded.returncode == 1
   assert "Multiple bundles found" in loaded.stderr
-  assert str(dev) in loaded.stderr
+  assert str(bundle.parent) in loaded.stderr
 
   started = kelso_env.run("start", "ports-demo")
   assert started.returncode == 1
@@ -260,33 +251,27 @@ def test_an_id_in_two_sources_cannot_be_loaded_or_started_by_id(kelso_env):
 
 
 def test_doctor_reports_an_ambiguous_id(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  a_dev_repo(kelso_env, "ports-demo")
 
-  (problem,) = diagnose(KelsoCtx(load_config_file(kelso_env.config))).problems
+  (problem,) = diagnose(kelso_env.ctx()).problems
   assert problem.subject == ""
   assert "Multiple bundles found" in problem.message
   assert "hrbr-dev" in problem.message
 
 
 def test_a_full_path_picks_which_source_to_load(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "ports-demo", display="From dev")
 
   result = kelso_env.run("load", str(bundle))
 
   assert result.returncode == 0, result.stderr
   loaded = kelso_env.run_root / "ports-demo" / "app_bundle" / "manifest.toml"
   assert "From dev" in loaded.read_text()
-  assert len(ctx_for(kelso_env).inventory.contested()["ports-demo"]) == 2
+  assert len(kelso_env.ctx().inventory.contested()["ports-demo"]) == 2
 
 
 def test_only_one_app_is_loaded_per_id(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "ports-demo", display="From dev")
 
   assert kelso_env.run("load", str(bundle)).returncode == 0
   loaded = kelso_env.run_root / "ports-demo" / "app_bundle" / "manifest.toml"
@@ -300,29 +285,15 @@ def test_only_one_app_is_loaded_per_id(kelso_env):
 
 
 def test_an_ambiguous_id_still_stops_and_removes(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "ports-demo", display="From dev")
   assert kelso_env.run("start", str(bundle)).returncode == 0
 
   assert kelso_env.run("stop", "ports-demo").returncode == 0
   assert kelso_env.run("rm", "--purge", "ports-demo", "-y").returncode == 0
 
 
-def test_loading_records_the_repo_it_came_from(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "dev-app")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
-
-  assert kelso_env.run("load", "dev-app").returncode == 0
-
-  assert bound_to(kelso_env, "dev-app") == bundle.resolve()
-
-
 def test_a_repo_can_be_named_to_settle_an_ambiguous_id(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  bundle = a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "ports-demo", display="From dev")
 
   assert kelso_env.run("load", "ports-demo@hrbr-dev").returncode == 0
 
@@ -332,16 +303,14 @@ def test_a_repo_can_be_named_to_settle_an_ambiguous_id(kelso_env):
 
 
 def test_a_bound_app_answers_to_its_bare_id(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  a_dev_repo(kelso_env, "ports-demo", display="From dev")
   assert kelso_env.run("load", "ports-demo@hrbr-dev").returncode == 0
   assert kelso_env.run("unload", "ports-demo", "-y").returncode == 0
 
   assert kelso_env.run("start", "ports-demo").returncode == 0
   loaded = kelso_env.run_root / "ports-demo" / "app_bundle" / "manifest.toml"
   assert "From dev" in loaded.read_text()
-  assert not diagnose(ctx_for(kelso_env)).problems
+  assert not diagnose(kelso_env.ctx()).problems
 
   assert kelso_env.run("load", "ports-demo@local", "--force").returncode == 0
   assert kelso_env.run("load", "ports-demo").returncode == 0
@@ -356,23 +325,19 @@ def test_naming_a_repo_that_does_not_carry_the_app_refuses(kelso_env):
 
 
 def test_a_binding_outlives_an_unload(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  bundle = a_dev_repo(kelso_env, "ports-demo", display="From dev")
   assert kelso_env.run("load", "ports-demo@hrbr-dev").returncode == 0
   assert kelso_env.run("unload", "ports-demo", "-y").returncode == 0
 
   refused = kelso_env.run("load", "ports-demo@local")
   assert refused.returncode == 1
-  assert f"previously loaded from {dev / 'ports-demo.klso'}" in refused.stderr
+  assert f"previously loaded from {bundle}" in refused.stderr
   assert "--force" in refused.stderr
   assert "rm --purge ports-demo" in refused.stderr
 
 
 def test_a_purge_clears_the_binding(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  a_dev_repo(kelso_env, "ports-demo", display="From dev")
   assert kelso_env.run("load", "ports-demo@hrbr-dev").returncode == 0
   kelso_env.run("stop", "ports-demo")
   assert kelso_env.run("rm", "--purge", "ports-demo", "-y").returncode == 0
@@ -382,9 +347,7 @@ def test_a_purge_clears_the_binding(kelso_env):
 
 
 def test_force_loads_over_a_different_source(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo", display="From dev")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
+  a_dev_repo(kelso_env, "ports-demo", display="From dev")
   assert kelso_env.run("load", "ports-demo@hrbr-dev").returncode == 0
 
   assert kelso_env.run("load", "ports-demo@local", "--force").returncode == 0
@@ -404,7 +367,7 @@ def test_repo_warnings_reach_the_terminal_and_activity(kelso_env):
   assert kelso_env.run("load", "ports-demo@dev").returncode == 0
   removed = kelso_env.run("repo", "remove", "dev")
   assert removed.returncode == 0, removed.stderr
-  ctx = ctx_for(kelso_env)
+  ctx = kelso_env.ctx()
   for result, verb, warning in [
     (added, "repo-add", "ports-demo is in 2 repos"),
     (removed, "repo-remove", "These apps were loaded from dev"),

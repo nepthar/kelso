@@ -10,13 +10,11 @@ from kelso.lib import sign_in as sign_in_lib
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.connections import MOUNT_KINDS
-from kelso.lib.kelso import KelsoCtx
 from kelso.operations import sign_in
 from tests.test_gateway_provider import (
   GATEWAY,
   RECIPES,
   RECIPES_MANIFEST,
-  _bundle,
   _fake_gw,
   _ok,
 )
@@ -26,8 +24,8 @@ from tests.test_gateway_provider import (
 def host(kelso_env, monkeypatch):
   with kelso_env.config.open("a") as f:
     f.write('\n[gateway_provider.home]\nkind = "kelso_gw"\ndomain = "home.example"\n')
-  _bundle(kelso_env, GATEWAY_APP, GATEWAY)
-  _bundle(kelso_env, RECIPES, RECIPES_MANIFEST)
+  kelso_env.write_bundle(GATEWAY_APP, GATEWAY)
+  kelso_env.write_bundle(RECIPES, RECIPES_MANIFEST)
   _ok(kelso_env, "load", GATEWAY_APP)
   _ok(kelso_env, "load", RECIPES)
   _fake_gw(monkeypatch)
@@ -54,7 +52,7 @@ def test_start_gives_an_accounts_headers_and_entry_path(host):
   _ok(host, "start", RECIPES)
   secret = _ok(host, "secret", "reveal", RECIPES, "proxy_secret").strip()
 
-  ctx = KelsoCtx(load_config_file(host.config))
+  ctx = host.ctx()
   before = activity.list_runs(ctx)
   response = _start(RECIPES, app_account="family", app_session_id="k3Jx0pQ9vTz1")
 
@@ -66,7 +64,7 @@ def test_start_gives_an_accounts_headers_and_entry_path(host):
     },
     "entry_path": "/login?redirect=${return_path}",
   }
-  assert activity.list_runs(KelsoCtx(load_config_file(host.config))) == before
+  assert activity.list_runs(host.ctx()) == before
   assert _start(RECIPES).json() == {}
   ended = {
     "do": "end",
@@ -274,7 +272,7 @@ ACCEPTS = ["headers", "cookies", "local_storage"]
 
 @pytest.fixture
 def storage(host):
-  _bundle(host, STORAGE, STORAGE_MANIFEST)
+  host.write_bundle(STORAGE, STORAGE_MANIFEST)
   _ok(host, "load", STORAGE)
   _ok(host, "config", STORAGE, "route.main=home")
   _ok(host, "start", STORAGE)
@@ -389,7 +387,7 @@ def test_a_session_kind_app_that_is_not_running_is_an_error(storage, monkeypatch
 
 def test_a_session_kind_route_names_no_headers(host, monkeypatch):
   fake = _fake_gw(monkeypatch)
-  _bundle(host, STORAGE, STORAGE_MANIFEST)
+  host.write_bundle(STORAGE, STORAGE_MANIFEST)
   _ok(host, "load", STORAGE)
   _ok(host, "config", STORAGE, "route.main=home")
   _ok(host, "start", STORAGE)
@@ -423,7 +421,7 @@ login_paths = ["/auth/login"]
 
 def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monkeypatch):
   fake = _fake_gw(monkeypatch)
-  _bundle(host, PHOTOS, PHOTOS_MANIFEST)
+  host.write_bundle(PHOTOS, PHOTOS_MANIFEST)
   _ok(host, "load", PHOTOS)
   _ok(host, "config", PHOTOS, "route.main=home")
   _ok(host, "start", PHOTOS)
@@ -543,7 +541,7 @@ accounts = "accounts"
 
 @pytest.fixture
 def dynamic(host):
-  _bundle(host, DYNAMIC, DYNAMIC_MANIFEST)
+  host.write_bundle(DYNAMIC, DYNAMIC_MANIFEST)
   _ok(host, "load", DYNAMIC)
   _ok(host, "config", DYNAMIC, "route.main=home")
   _ok(host, "start", DYNAMIC)
@@ -563,7 +561,7 @@ def test_accounts_returns_empty_or_runs_accounts_command(host, monkeypatch):
 
   # Route with commands.accounts: runs command and parses plain lines.
   fake = _fake_gw(monkeypatch)
-  _bundle(host, DYNAMIC, DYNAMIC_MANIFEST)
+  host.write_bundle(DYNAMIC, DYNAMIC_MANIFEST)
   _ok(host, "load", DYNAMIC)
   _ok(host, "config", DYNAMIC, "route.main=home")
   _ok(host, "start", DYNAMIC)
@@ -590,7 +588,7 @@ def test_accounts_validates_output_and_handles_stopped_or_failing_command(
   assert failed.status_code == 502 and "db locked" in failed.json()["error"]
 
   _fake_command(monkeypatch, stdout="ok\na\x0bb\n")
-  ctx = KelsoCtx(load_config_file(dynamic.config))
+  ctx = dynamic.ctx()
   spec = ctx.require_loaded_spec(AppID(DYNAMIC))
   browser = sign_in_lib.route_browser(spec, "main")
   with pytest.raises(RuntimeError, match="invalid account"):
@@ -608,5 +606,5 @@ def test_accounts_validates_output_and_handles_stopped_or_failing_command(
 
 
 def test_end_after_unload_needs_no_gateway_or_session_command(host):
-  ctx = KelsoCtx(load_config_file(host.config))
+  ctx = host.ctx()
   assert sign_in.end(ctx, AppID("gone.app"), "main", "previous") == {}

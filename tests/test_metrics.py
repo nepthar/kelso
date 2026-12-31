@@ -3,8 +3,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from kelso.lib import activity
-from kelso.lib.config import load_config
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import (
   KelsoDisk,
   _mem_bytes,
@@ -16,12 +14,6 @@ from kelso.lib.metric import (
   swap_used_ratio,
 )
 from tests.jobs import run_job
-
-
-def _ctx(kelso_env) -> KelsoCtx:
-  cfg = load_config()
-  assert cfg is not None
-  return KelsoCtx(cfg)
 
 
 def test_volume_metrics_records_each_directory(kelso_env):
@@ -38,7 +30,7 @@ def test_volume_metrics_records_each_directory(kelso_env):
   backups.mkdir()
   (backups / "blob").write_bytes(b"s" * 50)
 
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   job = run_job("volume-metrics", {}, scheduled=True)
   assert job["state"] == "done"
 
@@ -84,7 +76,7 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   )
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.25)
 
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   run_job("host-metrics", {}, scheduled=True)
 
   gauges = {k: float(e.value) for k, e in ctx.read_gauges("").items()}
@@ -116,7 +108,7 @@ def test_cpu_used_since_last_averages_over_the_gap(monkeypatch):
 def test_record_host_stats_samples_cpu_until_it_has_a_gap(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.metric.cpu_used_since_last", lambda: None)
   monkeypatch.setattr("kelso.lib.metric.cpu_used_ratio", lambda: 0.3)
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   record_host_stats(ctx)
   assert ctx.read_gauges("host_cpu")["gauge/host_cpu_used_ratio"].value == 0.3
 
@@ -131,7 +123,7 @@ def test_swap_used_ratio_skips_when_there_is_none(monkeypatch):
 
 def test_kelso_disks_say_what_of_kelso_each_one_holds(kelso_env):
   assert kelso_env.run("load", "net.klso.basic-features").returncode == 0
-  [disk] = kelso_disks(_ctx(kelso_env))
+  [disk] = kelso_disks(kelso_env.ctx())
   assert {"data", "temp", "repos", "var"} <= set(disk.holds)
   assert disk.gauge == f"host_drive_used_ratio/{Path(disk.device).name or 'root'}"
 
@@ -161,7 +153,7 @@ def test_record_host_stats_skips_unavailable_gauges(kelso_env, monkeypatch):
     lambda _ctx: [KelsoDisk("/dev/root", Path("/"), ("data",))],
   )
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.3)
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   n = record_host_stats(ctx)
   assert n == 2
   assert (
@@ -171,7 +163,7 @@ def test_record_host_stats_skips_unavailable_gauges(kelso_env, monkeypatch):
 
 
 def test_record_volume_sizes_skips_missing_host_paths(kelso_env):
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   n = record_volume_sizes(ctx)
   # var/ and repos/ exist in a fresh root; backups/ does not until init makes it.
   assert n == 2

@@ -6,8 +6,6 @@ import pytest
 from cryptography.fernet import Fernet, InvalidToken
 
 from kelso.lib import logtab, recovery
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.logtab import LogTab
 from tests.conftest import TEST_SEED
 from tests.test_backup import _back_up, _backups
@@ -20,10 +18,6 @@ NEW_SEED = bytes(range(100, 116))
 def _fernet(master_key: str) -> Fernet:
   digest = hashlib.sha256(master_key.encode()).digest()
   return Fernet(base64.urlsafe_b64encode(digest))
-
-
-def _ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
 
 
 def _secret_blobs(path) -> list[str]:
@@ -90,7 +84,7 @@ def test_the_key_file_answers_for_any_moment_in_its_history(tmp_path):
 def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("secret", "set", "api", input="hunter2").returncode == 0
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   admin_pass = ctx.app_store(BASIC).stored_config("admin_pass").value
   app_log = ctx.config.app_config_path(BASIC)
   assert _secret_blobs(app_log)
@@ -101,7 +95,7 @@ def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
   assert recovery.phrase(NEW_SEED)[0] in result.stdout
   assert recovery.phrase(NEW_SEED)[0] not in result.stderr
 
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   assert ctx.config.master_key == recovery.master_key_from(NEW_SEED)
   assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
   assert ctx.kelso_db.get_secret("api") == "hunter2"
@@ -121,7 +115,7 @@ def test_rekey_can_adopt_a_phrase_you_already_have(kelso_env):
   words = " ".join(recovery.phrase(NEW_SEED))
   result = kelso_env.run("secret", "rekey", "--phrase", input=words + "\n")
   assert result.returncode == 0, result.stderr
-  assert _ctx(kelso_env).config.master_key == recovery.master_key_from(NEW_SEED)
+  assert kelso_env.ctx().config.master_key == recovery.master_key_from(NEW_SEED)
 
 
 def test_a_backup_from_before_a_rekey_restores(kelso_env, monkeypatch, backup_clock):
@@ -129,7 +123,7 @@ def test_a_backup_from_before_a_rekey_restores(kelso_env, monkeypatch, backup_cl
   # be written on the same clock.
   monkeypatch.setattr(logtab, "now_ts", backup_clock.stamp)
   assert kelso_env.run("load", BASIC).returncode == 0
-  admin_pass = _ctx(kelso_env).app_store(BASIC).stored_config("admin_pass").value
+  admin_pass = kelso_env.ctx().app_store(BASIC).stored_config("admin_pass").value
   backup_id = _back_up(kelso_env, BASIC)
 
   _fix_phrase(monkeypatch, NEW_SEED)
@@ -139,7 +133,7 @@ def test_a_backup_from_before_a_rekey_restores(kelso_env, monkeypatch, backup_cl
 
   restored = kelso_env.run("restore", BASIC, backup_id, "-y")
   assert restored.returncode == 0, restored.stderr
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
   latest = _secret_blobs(ctx.config.app_config_path(BASIC))[-1]
   _fernet(recovery.master_key_from(NEW_SEED)).decrypt(latest.encode())
@@ -185,26 +179,23 @@ def test_rekey_on_a_root_without_a_seed_gives_it_one(kelso_env, monkeypatch):
   _fix_phrase(monkeypatch, NEW_SEED)
   result = kelso_env.run("secret", "rekey")
   assert result.returncode == 0, result.stderr
-  assert _ctx(kelso_env).config.master_key == recovery.master_key_from(NEW_SEED)
+  assert kelso_env.ctx().config.master_key == recovery.master_key_from(NEW_SEED)
 
 
-def test_rekey_leaves_a_running_app_current(kelso_env, monkeypatch):
+@pytest.mark.parametrize(
+  "pending, status", [((), "ready"), (("admin_user=bob",), "restart")]
+)
+def test_rekey_leaves_a_running_apps_status_alone(
+  kelso_env, monkeypatch, pending, status
+):
   assert kelso_env.start(BASIC, "admin_user=alice").returncode == 0
+  for item in pending:
+    assert kelso_env.run("config", BASIC, item).returncode == 0
   _fix_phrase(monkeypatch, NEW_SEED)
   assert kelso_env.run("secret", "rekey").returncode == 0
   ps = kelso_env.run("ps").stdout
   row = next(line for line in ps.splitlines() if line.startswith(BASIC)).split()
-  assert row[2] == "ready"
-
-
-def test_rekey_keeps_a_change_that_was_already_pending(kelso_env, monkeypatch):
-  assert kelso_env.start(BASIC, "admin_user=alice").returncode == 0
-  assert kelso_env.run("config", BASIC, "admin_user=bob").returncode == 0
-  _fix_phrase(monkeypatch, NEW_SEED)
-  assert kelso_env.run("secret", "rekey").returncode == 0
-  ps = kelso_env.run("ps").stdout
-  row = next(line for line in ps.splitlines() if line.startswith(BASIC)).split()
-  assert row[2] == "restart"
+  assert row[2] == status
 
 
 def _store(tmp_path, state_lock):
@@ -249,7 +240,7 @@ def test_each_real_change_records_its_kind(tmp_path, change, kind, state_lock):
 
 
 def test_kelso_id_is_made_once_and_outlives_a_rekey(kelso_env):
-  kelso_id = _ctx(kelso_env).kelso_id()
+  kelso_id = kelso_env.ctx().kelso_id()
   assert len(kelso_id) == 16 and int(kelso_id, 16) >= 0
   assert kelso_env.run("secret", "rekey").returncode == 0
-  assert _ctx(kelso_env).kelso_id() == kelso_id
+  assert kelso_env.ctx().kelso_id() == kelso_id

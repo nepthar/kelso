@@ -1,7 +1,5 @@
 import pytest
 
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AssignedRoute
 from kelso.lib.store import KelsoStateWriter
 
@@ -24,7 +22,7 @@ def _route(
 
 @pytest.fixture
 def db(kelso_env):
-  with KelsoCtx(load_config_file(kelso_env.config)).kelso_lock("test") as store:
+  with kelso_env.ctx().kelso_lock("test") as store:
     yield store
 
 

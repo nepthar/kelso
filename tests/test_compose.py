@@ -396,12 +396,6 @@ def test_a_limit_docker_would_not_take_is_refused(line):
     parse_manifest((LIMITED % line).encode(), AppID("limited"), Path("m.toml"))
 
 
-def test_limits_set_as_compose_options_are_pointed_at_the_fields():
-  manifest = LIMITED % 'compose = { mem_limit = "256m", cpus = 1 }'
-  with pytest.raises(ValueError, match="kelso manages these.*cpus, mem_limit"):
-    parse_manifest(manifest.encode(), AppID("limited"), Path("m.toml"))
-
-
 def test_a_dollar_in_cmd_reaches_the_container(tmp_path):
   spec = spec_of(
     tmp_path,
@@ -488,19 +482,20 @@ compose = { logging = { driver = "journald" } }
   assert services["side"]["logging"] == {"driver": "journald"}
 
 
-def test_compose_passthrough_may_not_shadow_kelso_managed_keys():
-  manifest = b"""
-[app]
-version = "1"
-network_mode = "open"
-
-[run.main]
-image = "alpine"
-compose = { image = "other", healthcheck = { disable = true } }
-"""
-
-  with pytest.raises(ValueError, match="kelso manages these service keys"):
-    parse_manifest(manifest, AppID("demo"), Path("manifest.toml"))
+@pytest.mark.parametrize(
+  "options, message",
+  [
+    (
+      'image = "other", healthcheck = { disable = true }',
+      "kelso manages these service keys",
+    ),
+    ('mem_limit = "256m", cpus = 1', "kelso manages these.*cpus, mem_limit"),
+  ],
+)
+def test_compose_passthrough_may_not_shadow_kelso_managed_keys(options, message):
+  manifest = LIMITED % f"compose = {{ {options} }}"
+  with pytest.raises(ValueError, match=message):
+    parse_manifest(manifest.encode(), AppID("limited"), Path("m.toml"))
 
 
 def test_the_app_domain_reaches_labels_not_env(tmp_path):

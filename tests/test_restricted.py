@@ -146,7 +146,7 @@ env = { NAS_URL = "${conn.nas.url}" }
 """
 
 
-def test_a_forward_takes_its_target_from_config(tmp_path):
+def test_a_forward_takes_its_target_from_config():
   rules = kproxy.rules_text([], {"nas": "NAS.lan:080"})
   assert rules.splitlines() == ["default deny", "http nas nas.lan:80"]
   with pytest.raises(ValueError, match="connection nas: address 'nas.lan' must be"):
@@ -175,15 +175,17 @@ def test_web_connections_are_allowed_but_unused_in_open_mode(tmp_path):
 
 
 def _write(kelso_env, manifest: str) -> None:
-  bundle = kelso_env.local_repo / "restricted-demo.klso"
-  bundle.mkdir(parents=True, exist_ok=True)
-  (bundle / "manifest.toml").write_text(manifest)
+  kelso_env.write_bundle("restricted-demo", manifest)
+
+
+def _ctx() -> KelsoCtx:
+  cfg = load_config()
+  assert cfg is not None
+  return KelsoCtx(cfg)
 
 
 def _subnet(app: str) -> str | None:
-  cfg = load_config()
-  assert cfg is not None
-  return KelsoCtx(cfg).kelso_db.get_subnet(app)
+  return _ctx().kelso_db.get_subnet(app)
 
 
 def test_loading_allocates_a_subnet_that_reloading_keeps(kelso_env):
@@ -206,7 +208,7 @@ def test_start_restores_missing_network_allocations(kelso_env, missing):
   app = "restricted-demo"
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("load", app).returncode == 0
-  with KelsoCtx(load_config()).kelso_lock("test") as db:
+  with kelso_env.ctx().kelso_lock("test") as db:
     if missing == "subnet":
       db.clear_subnet(app)
     else:
@@ -245,9 +247,7 @@ def test_an_app_that_stops_being_restricted_gives_its_subnet_back(kelso_env):
 
 
 def _spec(app: str):
-  cfg = load_config()
-  assert cfg is not None
-  return KelsoCtx(cfg).require_loaded_spec(app)
+  return _ctx().require_loaded_spec(app)
 
 
 def _outbound_of(spec, ctx=None):
@@ -259,16 +259,12 @@ def _network_of(spec, ctx=None):
 
 
 def _outbound(app: str):
-  cfg = load_config()
-  assert cfg is not None
-  ctx = KelsoCtx(cfg)
+  ctx = _ctx()
   return _outbound_of(ctx.require_loaded_spec(app), ctx)
 
 
 def _run_data(app: str):
-  cfg = load_config()
-  assert cfg is not None
-  ctx = KelsoCtx(cfg)
+  ctx = _ctx()
   return load_run_data(ctx.require_loaded_spec(app), ctx)
 
 

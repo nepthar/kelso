@@ -3,8 +3,6 @@ from pathlib import Path
 
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.spec import AppSpec
 
 
@@ -232,7 +230,7 @@ ports = { sync = { port = "8384" } }
 """
   )
   assert kelso_env.run("load", str(bundle)).returncode == 0
-  db = KelsoCtx(load_config_file(kelso_env.config)).kelso_db
+  db = kelso_env.ctx().kelso_db
   picked = db.list_ports("net.test.picked")["sync"]["host_port"]
 
   shown = kelso_env.run("status", "net.test.picked", "--all")

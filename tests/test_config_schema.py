@@ -9,7 +9,6 @@ from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.logtab import LogTab
 from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
-from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStateWriter, StoredConfig
 from tests.conftest import NoopCryptoEngine
 
@@ -35,12 +34,6 @@ subdomain  = { default = "photos" }
 image = "alpine:latest"
 env   = { ADMIN_USER = "${admin_user}" }
 """
-
-
-def _spec_from(manifest_bytes):
-  return AppSpec.from_bytes(
-    manifest_bytes, AppID("io.test.example"), Path("manifest.toml")
-  )
 
 
 def test_store_secret_round_trip_encrypts(tmp_path, state_lock):

@@ -22,14 +22,7 @@ cmd   = ["sleep", "infinity"]
 
 
 def write_bundle(kelso_env, version: str, tag: str = "latest", app: str = APP) -> None:
-  bundle = kelso_env.local_repo / f"{app}.klso"
-  bundle.mkdir(exist_ok=True)
-  (bundle / "manifest.toml").write_text(MANIFEST.format(version=version, tag=tag))
-
-
-def docker_calls(kelso_env) -> list[list[str]]:
-  lines = kelso_env.docker_log.read_text().splitlines()
-  return [json.loads(line)["args"] for line in lines]
+  kelso_env.write_bundle(app, MANIFEST.format(version=version, tag=tag))
 
 
 def test_update_pulls_first_then_backs_up_and_restarts(kelso_env):
@@ -43,7 +36,7 @@ def test_update_pulls_first_then_backs_up_and_restarts(kelso_env):
   assert "Updated upd-app from 1.0 to 1.1" in updated.stdout
   assert "Restarted upd-app" in updated.stdout
 
-  calls = docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   pull = next(
     i
     for i, c in enumerate(calls)
@@ -82,12 +75,12 @@ photos = "/photos"
 """
   )
 
-  before = docker_calls(kelso_env)
+  before = kelso_env.docker_calls()
   refused = kelso_env.run("update", APP, "--human-yes")
   assert refused.returncode != 0
   assert f"kelso config {path.parent} --edit" in refused.stderr
-  assert not any(c[0] == "pull" for c in docker_calls(kelso_env)[len(before) :])
-  assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
+  assert not any(c[0] == "pull" for c in kelso_env.docker_calls()[len(before) :])
+  assert not any(c[:2] == ["compose", "down"] for c in kelso_env.docker_calls())
   assert not (kelso_env.root / "backups" / "config").exists()
   assert "running" in kelso_env.run("ps").stdout
   assert kelso_env.run("config", APP, "city").returncode != 0
@@ -190,7 +183,7 @@ def test_update_refuses_a_source_that_no_longer_parses(kelso_env):
   assert refused.returncode == 1
   assert "Nothing changed" in refused.stderr
   assert not (kelso_env.root / "backups" / "config").exists()
-  assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
+  assert not any(c[:2] == ["compose", "down"] for c in kelso_env.docker_calls())
   assert "invalid" in kelso_env.run("repo", "list").stdout
 
 
@@ -246,15 +239,13 @@ def test_update_with_start_starts_a_stopped_app(kelso_env):
 @pytest.mark.parametrize("valid", [False, True])
 def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env, valid):
   from kelso.lib import activity
-  from kelso.lib.config import load_config_file
-  from kelso.lib.kelso import KelsoCtx
   from kelso.lib.observations import NEWER_IMAGES
 
   for app in (APP, "gone-app") if valid else ("gone-app",):
     write_bundle(kelso_env, "1.0", app=app)
     assert kelso_env.run("load", app).returncode == 0
   write_bundle(kelso_env, "1.1")
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   with ctx.app_lock("gone-app", "test") as store:
     store.set_meta(NEWER_IMAGES, ["alpine:latest"])
   shutil.rmtree(kelso_env.local_repo / "gone-app.klso")
@@ -265,7 +256,7 @@ def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env, valid):
   assert "gone-app: " in updated.stderr and "which is gone" in updated.stderr
   assert "does not parse" not in updated.stderr
   assert updated.stderr.count("which is gone") == 1
-  runs = activity.list_runs(KelsoCtx(load_config_file(kelso_env.config)), verb="update")
+  runs = activity.list_runs(kelso_env.ctx(), verb="update")
   if not valid:
     assert "1 of 1 apps failed" in updated.stderr
     assert not runs
@@ -335,9 +326,9 @@ def test_an_update_whose_start_fails_says_how_to_go_back_and_up_retries(
   assert f"To go back, run `kelso stop {APP} && kelso restore {APP} {name}`." in (
     failed.stderr
   )
-  before = docker_calls(kelso_env)
+  before = kelso_env.docker_calls()
   assert kelso_env.run("up").returncode == 0
-  assert ["compose", "up", "-d"] in docker_calls(kelso_env)[len(before) :]
+  assert ["compose", "up", "-d"] in kelso_env.docker_calls()[len(before) :]
 
 
 @pytest.mark.parametrize("load_first", [["load"], ["start"], ["start", "--dev"]])

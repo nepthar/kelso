@@ -1,9 +1,7 @@
 import pytest
 
 from kelso.lib.apps import AppID
-from kelso.lib.config import load_config_file
 from kelso.lib.docker import KelsoRunUnitStatus
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.logtab import LogTab
 from kelso.lib.observations import (
   DEGRADED,
@@ -17,30 +15,6 @@ from kelso.lib.observations import (
   changes_since_start,
   observe,
 )
-
-
-def _observed(**kwargs) -> AppObservation:
-  base = dict(
-    app_id=AppID("demo.app"),
-    bundle_path=None,
-    loaded=True,
-    run_dir_exists=True,
-    compose_exists=True,
-    config_exists=True,
-    volumes_exist=True,
-    containers=(
-      KelsoRunUnitStatus(
-        app_id="demo.app",
-        run_unit="main",
-        container_id="abc",
-        name="demo",
-        state="running",
-      ),
-    ),
-    db_present=True,
-    last_action="started",
-  )
-  return AppObservation(**{**base, **kwargs})
 
 
 def _log(tmp_path, *keys: str, rekeyed: tuple[str, ...] = ()):
@@ -107,7 +81,7 @@ def test_a_load_or_a_start_applies_what_was_pending(tmp_path, applied):
 
 
 def test_observing_an_app_kelso_holds_nothing_for_is_refused(kelso_env):
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   with pytest.raises(ValueError, match="No app state found"):
     observe(AppID("io.example.nothing"), ctx)
 

@@ -1,7 +1,6 @@
 import pytest
 
 from kelso.cli.configform import run_form
-from kelso.lib.config import load_config_file
 from kelso.lib.configflow import (
   EMPTY_CONFIG_RESPONSE,
   ConfigField,
@@ -14,7 +13,6 @@ from kelso.lib.configflow.gateway_provider import (
   secret_ref,
 )
 from kelso.lib.gateways import PROVIDERS, CloudflareTunnelGatewayProvider
-from kelso.lib.kelso import KelsoCtx
 from kelso.operations.config import apply_gateway_provider_config
 
 
@@ -174,12 +172,8 @@ CF_ANSWERS = {
 }
 
 
-def ctx_for(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
-
-
 def _configure_cf(kelso_env, values: dict[str, str]) -> list[str]:
-  ctx = ctx_for(kelso_env)
+  ctx = kelso_env.ctx()
   request = gateway_provider_config_request("cf", CF, ctx)
   return apply_gateway_provider_config("cf", CF, request.response(values), ctx)
 
@@ -195,7 +189,7 @@ def test_provider_fields_cover_required_args():
 
 
 def test_resolving_a_new_tag_needs_a_kind_and_refuses_an_unknown_one(kelso_env):
-  ctx = ctx_for(kelso_env)
+  ctx = kelso_env.ctx()
 
   assert resolve_gateway_provider("cf", ctx, "cloudflare_tunnel") is CF
   with pytest.raises(ValueError, match="needs a kind"):
@@ -208,7 +202,7 @@ def test_resolving_an_existing_tag_reads_its_kind_and_refuses_a_different_one(
   kelso_env,
 ):
   _configure_cf(kelso_env, CF_ANSWERS)
-  ctx = ctx_for(kelso_env)
+  ctx = kelso_env.ctx()
 
   assert resolve_gateway_provider("cf", ctx) is CF
   with pytest.raises(ValueError, match="already 'cloudflare_tunnel'"):
@@ -216,7 +210,7 @@ def test_resolving_an_existing_tag_reads_its_kind_and_refuses_a_different_one(
 
 
 def test_provider_request_asks_for_the_secret_not_its_reference(kelso_env):
-  request = gateway_provider_config_request("cf", CF, ctx_for(kelso_env))
+  request = gateway_provider_config_request("cf", CF, kelso_env.ctx())
 
   names = [f.name for f in request.fields]
   assert names[:2] == ["domain", "route_address"]
@@ -229,7 +223,7 @@ def test_applying_a_provider_response_writes_the_block_and_stores_the_secret(
 ):
   assert "api_token" in _configure_cf(kelso_env, CF_ANSWERS)
 
-  ctx = ctx_for(kelso_env)
+  ctx = kelso_env.ctx()
   written = ctx.config.gateway_providers["cf"]
   assert written.kind == "cloudflare_tunnel"
   assert written.domain == "example.com"
@@ -242,14 +236,14 @@ def test_applying_a_provider_response_writes_the_block_and_stores_the_secret(
 def test_a_second_pass_keeps_answers_it_was_not_given_again(kelso_env):
   _configure_cf(kelso_env, CF_ANSWERS)
 
-  request = gateway_provider_config_request("cf", CF, ctx_for(kelso_env))
+  request = gateway_provider_config_request("cf", CF, kelso_env.ctx())
   assert request.field("account_id").value == "acct-1"
   assert request.field("api_token").secret_set is True
   assert request.missing() == []
 
   _configure_cf(kelso_env, {"tunnel_id": "tun-2"})
 
-  written = ctx_for(kelso_env).config.gateway_providers["cf"]
+  written = kelso_env.ctx().config.gateway_providers["cf"]
   assert written.args["tunnel_id"] == "tun-2"
   assert written.args["account_id"] == "acct-1"
   assert written.domain == "example.com"
@@ -258,7 +252,7 @@ def test_a_second_pass_keeps_answers_it_was_not_given_again(kelso_env):
 def _app_request(kelso_env, app: str) -> tuple:
   from kelso.lib.configflow.app import app_config_request
 
-  ctx = ctx_for(kelso_env)
+  ctx = kelso_env.ctx()
   spec = ctx.bundle_spec(ctx.resolve_app_id(app))
   return spec, ctx, app_config_request(spec, ctx)
 

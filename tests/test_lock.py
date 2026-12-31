@@ -4,16 +4,13 @@ import os
 import pytest
 from filelock import FileLock
 
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
-
 
 def _holder(path) -> dict:
   return json.loads(path.read_text())
 
 
 def test_the_lock_is_recorded_in_the_lockfile(kelso_env):
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   assert (
     ctx.config.kelso_lockfile_path == kelso_env.root / "var" / "lock" / "kelso.lock"
   )
@@ -221,8 +218,8 @@ def test_a_lifecycle_verb_takes_the_app_lock_itself(kelso_env):
   from kelso.operations import run
 
   assert kelso_env.run("start", "ports-demo").returncode == 0
-  holder = KelsoCtx(load_config_file(kelso_env.config))
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  holder = kelso_env.ctx()
+  ctx = kelso_env.ctx()
   app = ctx.resolve_app_id("ports-demo")
   with holder.app_lock(app, f"cmd {app}"), pytest.raises(ValueError) as refused:
     run.stop(app, ctx)
@@ -231,7 +228,7 @@ def test_a_lifecycle_verb_takes_the_app_lock_itself(kelso_env):
 
 
 def test_a_nested_acquire_keeps_the_outer_holder(kelso_env):
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   app_lockfile = ctx.config.app_lockfile_path("ports-demo")
   with ctx.locked("down ports-demo", "ports-demo"):
     with ctx.locked("stop ports-demo", "ports-demo"):

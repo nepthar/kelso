@@ -1,9 +1,7 @@
 import pytest
 
 import kelso.lib.image_check as image_check
-from kelso.lib.config import load_config_file
 from kelso.lib.docker import DockerError
-from kelso.lib.kelso import KelsoCtx
 
 APP = "img-app"
 
@@ -13,11 +11,10 @@ NEW = "sha256:" + "1" * 64
 
 
 @pytest.fixture
-def app(kelso_env, monkeypatch):
-  bundle = kelso_env.local_repo / f"{APP}.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine:latest"\n'
+def app(kelso_env):
+  kelso_env.write_bundle(
+    APP,
+    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine:latest"\n',
   )
   kelso_env.set_registry(
     {
@@ -29,7 +26,7 @@ def app(kelso_env, monkeypatch):
     }
   )
   assert kelso_env.run("load", APP).returncode == 0
-  return lambda: image_check.check_images(KelsoCtx(load_config_file(kelso_env.config)))
+  return lambda: image_check.check_images(kelso_env.ctx())
 
 
 def registry_says(monkeypatch, digest: str | None) -> None:

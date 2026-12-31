@@ -77,13 +77,8 @@ def bundle_manifest(kelso_env) -> Path:
   return kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
 
 
-def docker_calls(kelso_env) -> list[list[str]]:
-  lines = kelso_env.docker_log.read_text().splitlines()
-  return [json.loads(line)["args"] for line in lines]
-
-
 def _compose_calls(kelso_env) -> list[list[str]]:
-  return [args for args in docker_calls(kelso_env) if args[:1] == ["compose"]]
+  return [args for args in kelso_env.docker_calls() if args[:1] == ["compose"]]
 
 
 def test_a_job_records_who_started_it(kelso_env, client, jobs):
@@ -509,7 +504,7 @@ def test_cmd_verb_runs_a_manifest_command_as_a_job(kelso_env, client, jobs):
   job = finish(client, jobs, "cmd", {"app": "cmd-demo", "command": "ping"})
   assert "ping" in read_log(job)
   assert any(
-    call[:3] == ["compose", "exec", "main"] for call in docker_calls(kelso_env)
+    call[:3] == ["compose", "exec", "main"] for call in kelso_env.docker_calls()
   )
 
   runs = client.get("/activity?app=cmd-demo").json()["activity"]
@@ -522,7 +517,7 @@ def test_cmd_verb_forwards_extra_arguments(kelso_env, client, jobs):
 
   args = {"app": "cmd-demo", "command": "ping", "args": 'extra "two words"'}
   finish(client, jobs, "cmd", args)
-  calls = docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   execs = [call for call in calls if call[:3] == ["compose", "exec", "main"]]
   assert execs
   assert execs[-1][-3:] == ["ping", "extra", "two words"]
