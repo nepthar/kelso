@@ -66,6 +66,11 @@ class BundleFolder:
     check_bundle_links(self.path)
     target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(self.path, target, dirs_exist_ok=True)
+    # uv can install kelso's own apps owner-only, and a build container reads
+    # the copy as another user.
+    for path in [target, *target.rglob("*")]:
+      mode = path.stat().st_mode
+      path.chmod(mode | 0o044 | (0o011 if mode & 0o100 else 0))
 
 
 @dataclass(frozen=True)
