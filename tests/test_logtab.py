@@ -139,7 +139,9 @@ def test_state_persists_across_instances(tmp_path):
   first = LogTab(path)
   first.write("a", "1")
   first.write("b", "2")
-  first.delete("b")
+  assert first.read("b").value == "2"
+  LogTab(path).delete("b")
+  assert first.read("b") is None
 
   reopened = LogTab(path)
   assert reopened.read("a").value == "1"
@@ -171,13 +173,13 @@ def test_history_is_append_only(tmp_path):
 
 def test_fresh_file_loads_clean(tmp_path):
   path = tmp_path / "t.logtab"
-  LogTab(path)
   assert LogTab(path).load() == {}
+  assert not path.exists()
 
 
 def test_title_written_into_header(tmp_path):
   path = tmp_path / "t.logtab"
-  LogTab(path, title="my table")
+  LogTab(path, title="my table").write("a", "1")
   assert "# my table" in path.read_text()
 
 
@@ -457,8 +459,8 @@ def test_auto_compact_clear_drops_matching_prefix(tmp_path):
 def test_logtab_files_are_owner_only(tmp_path):
   path = tmp_path / "secret.logtab"
   tab = LogTab(path)
-  assert path.stat().st_mode & 0o777 == 0o600
   tab.write("a", "1")
+  assert path.stat().st_mode & 0o777 == 0o600
   tab.compact(0)
   assert path.stat().st_mode & 0o777 == 0o600
 
@@ -479,46 +481,23 @@ def test_snapshot_reads_once_and_ignores_later_disk_writes(tmp_path):
   assert _values(snap.load()) == {"a/1": "x", "b/1": "y"}
 
 
-def test_json_store_uses_snapshot_callback_and_hooks(tmp_path):
-  from kelso.lib.store import JsonLogtabStore
+def test_reader_sees_append_after_compaction_fails(tmp_path, monkeypatch):
+  from filelock import FileLock
 
-  path = tmp_path / "store.logtab"
-  cache: list = []
-  guard_calls = 0
+  lock = FileLock(tmp_path / "test.lock")
+  table = LogTab(tmp_path / "test.logtab", lock=lock, auto_compact_size_bytes=1)
+  with lock:
+    table.write("key", "before")
+    before = table.snapshot()
 
-  def get_snap():
-    if not cache:
-      cache.append(LogTab(path).snapshot())
-    return cache[0]
+    def fail_replace(*args):
+      raise OSError("compaction failed")
 
-  def before_write():
-    nonlocal guard_calls
-    guard_calls += 1
-
-  store = JsonLogtabStore(
-    path,
-    snapshot=get_snap,
-    before_write=before_write,
-    after_write=cache.clear,
-  )
-  store.write("a/1", "one")
-  store.write("a/2", "two")
-  store.write("b/1", "three")
-  assert guard_calls == 3
-
-  assert store.read("a/1") == "one"
-  assert store.scan("a/") == {"1": "one", "2": "two"}
-  assert len(cache) == 1
-
-  store.write("a/1", "updated")
-  assert cache == []
-  assert store.read("a/1") == "updated"
-
-  store.delete("a/2")
-  assert store.read("a/2") is None
-  store.clear("a/")
-  assert store.scan("a/") == {}
-  assert store.read("b/1") == "three"
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="compaction failed"):
+      table.write("key", "after")
+    assert table.read("key").value == "after"
+    assert before.read("key").value == "before"
 
 
 def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
@@ -527,36 +506,41 @@ def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
 
-  with pytest.raises(RuntimeError, match="app_lock"):
-    ctx.write_app_store("demo")
-  with pytest.raises(RuntimeError, match="kelso_lock"):
-    ctx.write_kelso_db()
+  assert ctx.activity_log.read("event") is None
+  LogTab(ctx.config.activity_log).write("event", "external")
+  assert ctx.activity_log.read("event").value == "external"
+
+  reader = ctx.app_store("demo")
+  assert reader.get_meta("x") is None
+  assert not kelso_env.app_logtab("demo").exists()
 
   with ctx.app_lock("demo", "test") as store:
     store.set_meta("x", "before")
   # A handle kept past lock release still refuses writes.
-  with pytest.raises(RuntimeError, match="app_lock"):
+  with pytest.raises(RuntimeError, match="demo.lock"):
     store.set_meta("x", "escaped")
 
   loads = 0
-  real_snapshot = LogTab.snapshot
+  real_records = LogTab._records
 
-  def counting_snapshot(self, at=None):
+  def counting_records(self, at=None):
     nonlocal loads
     loads += 1
-    return real_snapshot(self, at)
+    return real_records(self, at)
 
-  monkeypatch.setattr(LogTab, "snapshot", counting_snapshot)
+  monkeypatch.setattr(LogTab, "_records", counting_records)
 
-  assert ctx.app_store("demo").get_meta("x") == "before"
-  assert ctx.app_store("demo").get_meta("x") == "before"
+  assert reader.get_meta("x") == "before"
+  assert reader.get_meta("x") == "before"
   assert loads == 1
 
   LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"from-outside"')
-  assert ctx.app_store("demo").get_meta("x") == "before"
+  assert reader.get_meta("x") == "before"
 
   with ctx.app_lock("demo", "test") as store:
     assert store.get_meta("x") == "from-outside"
+    with ctx.app_lock("demo", "nested") as nested:
+      assert nested.get_meta("x") == "from-outside"
     assert loads == 2
 
   with ctx.kelso_lock("test") as db:
@@ -570,4 +554,4 @@ def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
 
   LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"after-reload"')
   ctx.reload()
-  assert ctx.app_store("demo").get_meta("x") == "after-reload"
+  assert reader.get_meta("x") == "after-reload"

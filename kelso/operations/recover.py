@@ -147,7 +147,6 @@ def _copy_state(tree: Path, ctx: KelsoCtx) -> None:
     if target.exists():
       shutil.rmtree(target)
     shutil.copytree(local, target, symlinks=True)
-  ctx.reload()
 
 
 def _link_backups(ctx: KelsoCtx, source: Path) -> bool:

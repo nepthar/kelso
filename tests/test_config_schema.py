@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from kelso.lib.app_config import ConfigSource
 from kelso.lib.apps import AppID
 from kelso.lib.crypto import FernetCryptoEngine
+from kelso.lib.logtab import LogTab
 from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
 from kelso.lib.spec import AppSpec
@@ -44,7 +45,7 @@ def _spec_from(manifest_bytes):
 
 def test_store_secret_round_trip_encrypts(tmp_path):
   path = tmp_path / "config.logtab"
-  store = AppStore.from_path(path, FernetCryptoEngine("master-key"))
+  store = AppStore(LogTab(path), FernetCryptoEngine("master-key"))
   store.set_config("admin_pass", secret=True, value="hunter2")
 
   assert store.stored_config("admin_pass") == StoredConfig(
@@ -55,7 +56,7 @@ def test_store_secret_round_trip_encrypts(tmp_path):
 
 
 def test_store_plain_round_trip_is_plaintext(tmp_path):
-  store = AppStore.from_path(tmp_path / "config.logtab", NoopCryptoEngine())
+  store = AppStore(LogTab(tmp_path / "config.logtab"), NoopCryptoEngine())
   store.set_config("admin_user", secret=False, value="alice")
 
   assert store.stored_config("admin_user") == StoredConfig(
@@ -67,7 +68,7 @@ def test_store_plain_round_trip_is_plaintext(tmp_path):
 
 
 def test_store_keeps_binds_and_meta(tmp_path):
-  store = AppStore.from_path(tmp_path / "config.logtab", NoopCryptoEngine())
+  store = AppStore(LogTab(tmp_path / "config.logtab"), NoopCryptoEngine())
   store.set_bind("media", "nas_media")
   store.set_meta("origin", "/kelso/apps/io.test.example.klso")
 

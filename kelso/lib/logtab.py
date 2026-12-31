@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from filelock import FileLock
+
 from kelso.lib.util import now_ts
 
 logger = logging.getLogger("kelso.logtab")
@@ -45,21 +47,51 @@ class LogTab:
     if len(val) > LogTab.MAX_VAL_LENGTH or "\n" in val:
       raise ValueError(f"Invalid logtab value or comment: {val}")
 
-  @staticmethod
-  def write_entry(
-    path: Path, key: str, operation: Literal["set", "del", "clr"], value: str = ""
-  ) -> LogTab.Entry:
+  def __init__(
+    self,
+    path: Path,
+    *,
+    lock: FileLock | None = None,
+    title: str = "",
+    auto_compact_size_bytes: int = 0,
+    auto_compact_history: int = 0,
+  ):
+    self.path = path
+    self._compact_size = auto_compact_size_bytes
+    self._compact_history = auto_compact_history
+    self.lock = lock
+    self._title = title
+    self._snapshot: LogTabSnapshot | None = None
+
+  def invalidate(self) -> None:
+    self._snapshot = None
+
+  def _before_write(self) -> None:
+    if self.lock is not None and not self.lock.is_locked:
+      raise RuntimeError(f"Writing {self.path} requires holding {self.lock.lock_file}")
+    self.invalidate()
+
+  def _append(
+    self, key: str, operation: Literal["set", "del", "clr"], value: str = ""
+  ) -> None:
     LogTab.validate_key(key)
     LogTab.validate_value(value)
+    self._before_write()
     ts = now_ts()
     line = LogTab.FS.join((ts, operation, key, value))
 
-    data = (line + "\n").encode()
-    data_len = len(data)
-
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    one_call = True
+    self.path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
+      if os.fstat(fd).st_size == 0:
+        title = f"# {self._title}\n" if self._title else ""
+        line = (
+          f"{title}# {self.path.name}, created {ts}\n"
+          "# Format: <date>\\t<set|del|clr>\\t<key>\\t<value>\n" + line
+        )
+      data = (line + "\n").encode()
+      data_len = len(data)
+      one_call = True
       offset = 0
       while offset < data_len:
         written = os.write(fd, data[offset:])
@@ -73,31 +105,10 @@ class LogTab:
       logger.error(
         "Adding entry %s to %s did not happen atomically - corruption possible",
         line,
-        path,
+        self.path,
       )
-    return LogTab.Entry(ts=ts, value=value)
-
-  def __init__(
-    self,
-    path: Path,
-    *,
-    title: str = "",
-    auto_compact_size_bytes: int = 0,
-    auto_compact_history: int = 0,
-  ):
-    self.path = path
-    self._compact_size = auto_compact_size_bytes
-    self._compact_history = auto_compact_history
-    if not path.is_file():
-      header = []
-      if title:
-        header.append(f"# {title}")
-      header.append(f"# {path.name}, created {now_ts()}")
-      header.append("# Format: <date>\\t<set|del|clr>\\t<key>\\t<value>\\n")
-      header = "\n".join(header)
-      fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-      with os.fdopen(fd, "w") as f:
-        f.write(header + "\n")
+    if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:
+      self.compact(self._compact_history)
 
   @staticmethod
   def _iter_records(
@@ -123,7 +134,11 @@ class LogTab:
       yield split
 
   def _records(self, at: str | None = None) -> Iterator[list[str]]:
-    with open(self.path) as f:
+    try:
+      f = self.path.open()
+    except FileNotFoundError:
+      return
+    with f:
       yield from LogTab._iter_records(f, source=str(self.path), at=at)
 
   @staticmethod
@@ -145,30 +160,26 @@ class LogTab:
     return results
 
   def load(self, at: str | None = None) -> dict[str, Entry]:
-    return self._replay(self._records(at))
+    return self.snapshot(at).load()
 
   def snapshot(self, at: str | None = None) -> LogTabSnapshot:
-    return LogTabSnapshot(self.load(at))
+    if at is not None or self.lock is None:
+      return LogTabSnapshot(self._replay(self._records(at)))
+    if self._snapshot is None:
+      self._snapshot = LogTabSnapshot(self._replay(self._records()))
+    return self._snapshot
 
-  def _maybe_compact(self) -> None:
-    if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:
-      self.compact(self._compact_history)
-
-  def write(self, key: str, value: str) -> Entry:
-    entry = LogTab.write_entry(self.path, key, "set", value)
-    self._maybe_compact()
-    return entry
+  def write(self, key: str, value: str) -> None:
+    self._append(key, "set", value)
 
   def read(self, key: str) -> Entry | None:
     return self.snapshot().read(key)
 
   def clear(self, prefix: str, comment: str = "") -> None:
-    LogTab.write_entry(self.path, prefix, "clr", comment)
-    self._maybe_compact()
+    self._append(prefix, "clr", comment)
 
   def delete(self, key: str, comment: str = "") -> None:
-    LogTab.write_entry(self.path, key, "del", comment)
-    self._maybe_compact()
+    self._append(key, "del", comment)
 
   def history(self, prefix: str = "", suffix: str = "") -> list[tuple[str, Entry]]:
     if prefix:
@@ -192,6 +203,7 @@ class LogTab:
     if history < 0:
       raise ValueError(f"history must be >= 0, got {history}")
 
+    self._before_write()
     records = list(self._records())
     if len(records) < history:
       return

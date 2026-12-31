@@ -529,7 +529,7 @@ def test_reload_failure_keeps_running_app_and_load_holds_only_app_lock(
 
   def spy_resolve(*args, **kwargs):
     lock_states.append(
-      (ctx._app_filelock("lock-app").is_locked, ctx._kelso_lock.is_locked)
+      (ctx._app_table("lock-app").lock.is_locked, ctx._host_table.lock.is_locked)
     )
     return real_resolve(*args, **kwargs)
 

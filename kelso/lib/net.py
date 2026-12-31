@@ -14,6 +14,7 @@ from kelso.lib.lists import AppFacts
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import AppStore
 
 logger = logging.getLogger("kelso.net")
 
@@ -44,14 +45,13 @@ def _proxy_running(app: AppID, mode: str, ctx: KelsoCtx) -> bool:
 
 
 def decide_many(
-  spec: AppSpec, decisions: Mapping[str, str | None], ctx: KelsoCtx
+  spec: AppSpec, decisions: Mapping[str, str | None], ctx: KelsoCtx, store: AppStore
 ) -> list[str]:
   named = {}
   for host, verdict in decisions.items():
     if verdict not in ("allow", "deny", None):
       raise ValueError(f"{host}: decide allow, deny, or null to forget")
     named[kproxy.endpoint_name(host)] = verdict
-  store = ctx.write_app_store(spec.app)
   for name, verdict in named.items():
     store.set_host(name, verdict)
   if named and _proxy_running(spec.app, resolved_network_mode(spec, store), ctx):

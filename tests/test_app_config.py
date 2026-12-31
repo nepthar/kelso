@@ -52,7 +52,7 @@ def spec() -> AppSpec:
 
 @pytest.fixture
 def store(tmp_path) -> AppStore:
-  return AppStore.from_path(tmp_path / "app.logtab", NoopCryptoEngine())
+  return AppStore(LogTab(tmp_path / "app.logtab"), NoopCryptoEngine())
 
 
 def _sources(spec, store):
@@ -110,12 +110,12 @@ def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
   spec, tmp_path, engine, says
 ):
   path = tmp_path / "app.logtab"
-  writer = AppStore.from_path(path, FernetCryptoEngine("mine"))
+  writer = AppStore(LogTab(path), FernetCryptoEngine("mine"))
   writer.set_config("admin_user", False, "alice")
   generate_missing_config(spec, writer)
   made = writer.stored_config("db_pass")
 
-  reader = AppStore.from_path(path, engine)
+  reader = AppStore(LogTab(path), engine)
   resolved = resolve_value(spec, reader, "db_pass")
   assert resolved.value is None
   assert says in (resolved.problem or "")

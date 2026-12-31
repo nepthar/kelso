@@ -46,7 +46,7 @@ def add(ctx: KelsoCtx, location: str, *, name: str = "") -> AddResult:
   if not name:
     raise ValueError(f"Repo {location} needs a name of its own; pass --name")
 
-  with ctx.locked(f"repo add {name}"):
+  with ctx.kelso_lock(f"repo add {name}"):
     add_repo(ctx, name, url=location) if remote else add_repo(ctx, name, path=location)
     ctx.reload()
     repo = ctx.config.repos[name]
@@ -62,7 +62,7 @@ def update(ctx: KelsoCtx, name: str = "") -> tuple[MirrorResult, ...]:
   mirrored = [repo for repo in wanted if repo.mirrored]
   if name and not mirrored:
     raise ValueError(f"Repo {name!r} is a local directory; there is nothing to update")
-  with ctx.locked("repo update"):
+  with ctx.kelso_lock("repo update"):
     results = tuple(mirror(repo, ctx) for repo in mirrored)
   if results:
     ctx.reload()
@@ -91,11 +91,11 @@ def remove(ctx: KelsoCtx, name: str) -> str:
     raise ValueError(f"{LOCAL_REPO} is built in and cannot be removed")
 
   bound = bound_apps(ctx, repo.name)
-  with ctx.locked(f"repo remove {name}"):
+  with ctx.kelso_lock(f"repo remove {name}") as db:
     remove_repo(ctx, repo.name)
     if repo.checkout is not None:
       shutil.rmtree(repo.checkout, ignore_errors=True)
-      ctx.write_kelso_db().del_repo_state(repo.name)
+      db.del_repo_state(repo.name)
   if bound:
     logger.warning(
       "These apps were loaded from %s: %s. They keep running, "

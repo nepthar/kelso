@@ -150,7 +150,7 @@ def update(
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
         try:
-          start_loaded(loaded, ctx)
+          start_loaded(loaded, ctx, store)
         except (ValueError, RuntimeError) as e:
           if name is None:
             raise

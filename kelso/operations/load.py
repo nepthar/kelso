@@ -30,7 +30,7 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import ROUTES_UNPUBLISHED, AppStore
+from kelso.lib.store import ROUTES_UNPUBLISHED, AppReader, AppStore, KelsoStore
 from kelso.lib.util import now_ts, same_path
 from kelso.operations._common import logger, require_stopped
 from kelso.operations.routes import take_down_routes
@@ -105,14 +105,14 @@ def _hold_subdomain(spec: AppSpec, store: AppStore, published: bool) -> str | No
   return current.value
 
 
-def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
-  hdb = ctx.write_kelso_db()
+def _clear_and_reallocate_ports(
+  spec: AppSpec, store: AppStore, hdb: KelsoStore
+) -> None:
   hdb.clear_routes(spec.app)
   hdb.clear_ports(spec.app)
   if spec.network_mode == "host":
     return
 
-  store = ctx.write_app_store(spec.app)
   free = hdb.free_ports(
     item.host_port
     for item in (*spec.routes.values(), *spec.ports.values())
@@ -276,9 +276,11 @@ def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
   )
 
 
-def materialize(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
-  _clear_and_reallocate_ports(spec, ctx)
-  _allocate_subnet(spec, ctx)
+def materialize(
+  spec: AppSpec, ctx: KelsoCtx, store: AppStore, db: KelsoStore
+) -> AppRunData:
+  _clear_and_reallocate_ports(spec, store, db)
+  _allocate_subnet(spec, store, db)
 
   run_data = load_run_data(spec, ctx)
   blockers = [issue for issue in run_data.start_blockers if issue.load_blocking]
@@ -309,9 +311,8 @@ def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
   return binds
 
 
-def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
-  db = ctx.write_kelso_db()
-  mode = resolved_network_mode(spec, ctx.existing_app_store(spec.app))
+def _allocate_subnet(spec: AppSpec, store: AppReader, db: KelsoStore) -> None:
+  mode = resolved_network_mode(spec, store)
   if mode not in PROXIED_MODES:
     db.clear_subnet(spec.app)
   elif db.get_subnet(spec.app) is None:
@@ -449,7 +450,7 @@ def load(
       _discard_incoming(run_path)
       raise
 
-    with ctx.kelso_lock(by):
+    with ctx.kelso_lock(by) as db:
       try:
         loaded = paths.bundle_path_in_run
         if loaded.exists():
@@ -490,7 +491,7 @@ def load(
             store.set_route_assignment(name, tags)
 
       try:
-        run_data = materialize(spec, ctx)
+        run_data = materialize(spec, ctx, store, db)
       except Exception:
         record_app_status("load-failed", app, ctx)
         raise

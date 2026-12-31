@@ -27,8 +27,9 @@ from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS
+from kelso.lib.logtab import LogTab
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import KELSO_ID_KEY, JsonLogtabStore
+from kelso.lib.store import KELSO_ID_KEY
 
 from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 
@@ -149,7 +150,8 @@ class KelsoEnv:
 
   def read_db(self) -> dict[str, Any]:
     db: dict[str, Any] = {}
-    for key, value in JsonLogtabStore(self.db_path).scan().items():
+    for key, entry in LogTab(self.db_path).load().items():
+      value = json.loads(entry.value)
       parts = key.split("/")
       if parts[0] == "apps":
         app_id, section, rest = parts[1], parts[2], "/".join(parts[3:])
@@ -166,9 +168,9 @@ class KelsoEnv:
     return db
 
   def seed_db(self, entries: dict[str, Any]) -> None:
-    store = JsonLogtabStore(self.db_path)
+    store = LogTab(self.db_path)
     for key, value in entries.items():
-      store.write(key, value)
+      store.write(key, json.dumps(value))
 
   def run(self, *args: str, input: str | None = None, tty: bool = False) -> Result:
     out, err = io.StringIO(), io.StringIO()

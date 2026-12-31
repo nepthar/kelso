@@ -1178,7 +1178,7 @@ def test_restore_failures_after_writes_preserve_safety_id(kelso_env, monkeypatch
   assert kelso_env.run("load", "ports-demo").returncode == 0
   backup_id = _back_up(kelso_env, "ports-demo")
 
-  def boom(_spec, _ctx):
+  def boom(*args):
     raise RuntimeError("compose exploded")
 
   monkeypatch.setattr(restore_ops, "materialize", boom)
