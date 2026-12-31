@@ -150,7 +150,6 @@ def _locations(ctx: KelsoCtx) -> str:
   ]
   rows = [("$kelso", str(root))]
   rows += [(name, _where(path, root)) for name, path in places]
-  # Host volumes are the operator's own folders: kelso never creates them.
   for tag, volume in sorted(ctx.config.host_volumes.items()):
     missing = "" if volume.path.is_dir() else " (missing)"
     rows.append((f"{tag} (host)", f"{_short(volume.path, root)}{missing}"))
@@ -226,7 +225,6 @@ def _health_summary(
 class _Target:
   app: AppID
   entry: CatalogEntry | None
-  # The bundle's own spec, for one named by path.
   spec: AppSpec | None = None
 
 

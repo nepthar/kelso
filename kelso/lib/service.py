@@ -1,7 +1,6 @@
 """kelsod as a systemd system service that runs as the person who installed it.
-
-Not a user service: the per-user manager keeps the groups it started with, so
-kelsod could not reach docker until a reboot after joining the `docker` group.
+Not a user service: that manager keeps the groups it started with, so kelsod
+could not reach docker until a reboot after joining the `docker` group.
 """
 
 import getpass

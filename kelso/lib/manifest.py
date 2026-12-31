@@ -182,7 +182,6 @@ class PortEntry(BaseModel):
     return PortSpec.parse(self.port)
 
 
-# [run.<unit>.compose] may not shadow these.
 _COMPOSE_MANAGED_KEYS = frozenset(
   {
     "image",

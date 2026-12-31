@@ -1,7 +1,6 @@
 """Signing a visitor in to an app as one of its accounts, from a route's
-`[sign_in.<route>]`.
-
-Kelso works out what a sign-in takes; a gateway app decides who gets one.
+`[sign_in.<route>]`. Kelso works out what a sign-in takes; a gateway app decides
+who gets one.
 """
 
 import json

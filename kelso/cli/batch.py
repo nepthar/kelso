@@ -31,7 +31,6 @@ def each(
   specs: Mapping[AppID, AppSpec] = {},
 ) -> list[str]:
   apps = list(apps)
-  # One app alone raises; several go on past a failure and return the problems.
   if len(apps) == 1:
     act(apps[0])
     return []

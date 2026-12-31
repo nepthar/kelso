@@ -40,8 +40,6 @@ STORE_MAX_BYTES = 1024 * 1024
 ACTIVITY_LOG_MAX_BYTES = 10 * 1024 * 1024
 ACTIVITY_LOG_HISTORY = 2000  # records
 
-# Lives in the app's config store, so `--purge` clears it and nothing else does.
-
 LIVE_METRIC_CUTOFF_AGE_SECONDS = 60 * 60 * 2
 
 
