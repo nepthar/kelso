@@ -31,6 +31,8 @@ from kelso.lib.options import DEFAULT_RUN_GROUP
 from kelso.lib.resolved_images import load_resolved_images
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
+  KELSO_APP_ID_LABEL,
+  KELSO_RUN_UNIT_LABEL,
   KELSO_SUBDOMAIN_LABEL,
   PRIMARY_ROUTE_NAME,
   AppCommand,
@@ -670,6 +672,12 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       ],
     )
     services[kproxy.KPROXY_SERVICE]["security_opt"] = list(SECURITY_OPT)
+    # Without these the proxy is missing from every status, and a dead one
+    # leaves the app looking fully up.
+    services[kproxy.KPROXY_SERVICE]["labels"] = {
+      KELSO_APP_ID_LABEL: str(spec.app),
+      KELSO_RUN_UNIT_LABEL: kproxy.KPROXY_SERVICE,
+    }
     compose["networks"] = kproxy.compose_networks(restricted.subnet)
   return compose
 

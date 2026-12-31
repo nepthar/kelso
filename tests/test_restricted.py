@@ -96,8 +96,9 @@ def test_rules_file_allows_every_connection_and_relays_every_route(kelso_env):
     "ingress tcp :20001 main main:8080",
   ]
   spec = _spec("restricted-demo")
-  ports = make_compose_dict(spec, data)["services"]["kproxy"]["ports"]
-  assert [p.split(":")[-1] for p in ports] == ["20000/udp", "20001"]
+  proxy = make_compose_dict(spec, data)["services"]["kproxy"]
+  assert [p.split(":")[-1] for p in proxy["ports"]] == ["20000/udp", "20001"]
+  assert proxy["labels"] == {"kelso.app_id": spec.app, "kelso.run_unit": "kproxy"}
 
 
 @pytest.mark.parametrize(
