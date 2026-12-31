@@ -17,7 +17,12 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
 from kelso.lib.run_layout import ConfigIssue, command_argv, load_run_data
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR, AppStore
+from kelso.lib.store import (
+  FAILURE,
+  ROUTES_UNPUBLISHED,
+  STOPPED_BY_OPERATOR,
+  AppStateWriter,
+)
 from kelso.lib.util import now_ts
 from kelso.operations._common import container_recovery_message, logger
 from kelso.operations.load import (
@@ -49,7 +54,7 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
   return lines
 
 
-def _start_failed(app: AppID, ctx: KelsoCtx, store: AppStore) -> None:
+def _start_failed(app: AppID, ctx: KelsoCtx, store: AppStateWriter) -> None:
   store.set_meta(FAILURE, "start")
   record_app_status("start-failed", app, ctx)
 
@@ -84,7 +89,11 @@ def start(
 
 # Caller holds the app and Kelso locks.
 def start_loaded(
-  result: LoadResult, ctx: KelsoCtx, store: AppStore, *, refresh_files: bool = False
+  result: LoadResult,
+  ctx: KelsoCtx,
+  store: AppStateWriter,
+  *,
+  refresh_files: bool = False,
 ) -> LoadResult:
   spec, run_data = result.spec, result.run_data
   app = spec.app
@@ -136,7 +145,7 @@ def start_loaded(
 
 
 def _start_containers(
-  result: LoadResult, ctx: KelsoCtx, store: AppStore, refresh_files: bool
+  result: LoadResult, ctx: KelsoCtx, store: AppStateWriter, refresh_files: bool
 ) -> None:
   spec, run_data = result.spec, result.run_data
   app = spec.app
@@ -172,7 +181,7 @@ def _run_awaited(
   run_path: Path,
   env: dict[str, str],
   ctx: KelsoCtx,
-  store: AppStore,
+  store: AppStateWriter,
 ) -> None:
   was_running = bool(ctx.run_state(app).running_count)
   logger.info("Running %s before the rest of %s", unit, app)

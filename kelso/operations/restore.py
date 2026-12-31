@@ -33,7 +33,7 @@ from kelso.lib.resolved_images import (
 from kelso.lib.restic import Restic, ResticError
 from kelso.lib.rootfs import run_as_root
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import ROUTES_UNPUBLISHED, AppStore
+from kelso.lib.store import ROUTES_UNPUBLISHED, AppStateWriter
 from kelso.operations._common import remove_as_root, require_stopped
 from kelso.operations.backup import backup_app
 from kelso.operations.load import materialize
@@ -467,7 +467,7 @@ def _restore_from(
   tree: Path,
   ctx: KelsoCtx,
   restic: Restic,
-  store: AppStore,
+  store: AppStateWriter,
   *,
   backup_first: bool,
 ) -> RestoreResult:

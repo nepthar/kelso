@@ -37,7 +37,7 @@ from kelso.lib.spec import (
   AppRunUnit,
   AppSpec,
 )
-from kelso.lib.store import AppReader
+from kelso.lib.store import AppStateReader
 from kelso.lib.util import (
   KLSO_KEY_PREFIX,
   PUBLIC_ROUTE_SCHEME,
@@ -192,7 +192,7 @@ class AppRunData:
 
 
 def _load_config_values(
-  spec: AppSpec, store: AppReader, issues: list[ConfigIssue]
+  spec: AppSpec, store: AppStateReader, issues: list[ConfigIssue]
 ) -> dict[str, ResolvedValue]:
   result = resolve_config(spec, store)
   for name, resolved in result.items():
@@ -814,7 +814,7 @@ def _restricted(
   spec: AppSpec,
   mode: str,
   subnet: str | None,
-  store: AppReader,
+  store: AppStateReader,
   issues: list[ConfigIssue],
   forwards: Mapping[str, str],
   routes: Mapping[str, AssignedRoute],

@@ -207,16 +207,16 @@ def test_rekey_keeps_a_change_that_was_already_pending(kelso_env, monkeypatch):
   assert row[2] == "restart"
 
 
-def _store(tmp_path):
+def _store(tmp_path, state_lock):
   from kelso.lib.crypto import FernetCryptoEngine
-  from kelso.lib.store import AppStore
+  from kelso.lib.store import AppStateWriter
 
   path = tmp_path / "app.logtab"
-  return path, AppStore(LogTab(path), FernetCryptoEngine(OLD_KEY))
+  return path, AppStateWriter(LogTab(path), FernetCryptoEngine(OLD_KEY), state_lock)
 
 
-def test_setting_what_is_on_file_records_no_change(tmp_path):
-  path, store = _store(tmp_path)
+def test_setting_what_is_on_file_records_no_change(tmp_path, state_lock):
+  path, store = _store(tmp_path, state_lock)
   store.set_config("pw", True, "a")
   store.set_bind("media", "nas")
   store.set_route_assignment("main", ["web"])
@@ -238,10 +238,10 @@ def test_setting_what_is_on_file_records_no_change(tmp_path):
     (lambda s: s.set_route_assignment("main", ["web", "cloud"]), "routes"),
   ],
 )
-def test_each_real_change_records_its_kind(tmp_path, change, kind):
+def test_each_real_change_records_its_kind(tmp_path, change, kind, state_lock):
   from kelso.lib.observations import changes_since_start
 
-  path, store = _store(tmp_path)
+  path, store = _store(tmp_path, state_lock)
   store.set_meta("started_at", "now")
   change(store)
   pending = changes_since_start(path)

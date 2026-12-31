@@ -528,8 +528,10 @@ def test_reload_failure_keeps_running_app_and_load_holds_only_app_lock(
   ctx = _ctx(kelso_env)
 
   def spy_resolve(*args, **kwargs):
+    paths = (ctx.config.app_lockfile_path("lock-app"), ctx.config.kelso_lockfile_path)
+    app_lock, host_lock = (ctx._locks.get(path) for path in paths)
     lock_states.append(
-      (ctx._app_table("lock-app").lock.is_locked, ctx._host_table.lock.is_locked)
+      (bool(app_lock and app_lock.is_locked), bool(host_lock and host_lock.is_locked))
     )
     return real_resolve(*args, **kwargs)
 

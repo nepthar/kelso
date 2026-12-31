@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from filelock import FileLock
 
 import kelso.lib.docker
 import kelso.lib.doctor
@@ -35,6 +36,13 @@ from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 
 # `kelso.cli.main` the attribute is the function; this is the module.
 cli_main = importlib.import_module("kelso.cli.main")
+
+
+@pytest.fixture
+def state_lock(tmp_path):
+  with FileLock(tmp_path / "state.lock") as lock:
+    yield lock
+
 
 # No waiting: a lock that is held is refused on the first try.
 LOCK_TIMEOUT = 0

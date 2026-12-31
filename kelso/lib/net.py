@@ -14,7 +14,7 @@ from kelso.lib.lists import AppFacts
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import AppStateWriter
 
 logger = logging.getLogger("kelso.net")
 
@@ -45,7 +45,10 @@ def _proxy_running(app: AppID, mode: str, ctx: KelsoCtx) -> bool:
 
 
 def decide_many(
-  spec: AppSpec, decisions: Mapping[str, str | None], ctx: KelsoCtx, store: AppStore
+  spec: AppSpec,
+  decisions: Mapping[str, str | None],
+  ctx: KelsoCtx,
+  store: AppStateWriter,
 ) -> list[str]:
   named = {}
   for host, verdict in decisions.items():

@@ -9,8 +9,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from filelock import FileLock
-
 from kelso.lib.util import now_ts
 
 logger = logging.getLogger("kelso.logtab")
@@ -51,7 +49,6 @@ class LogTab:
     self,
     path: Path,
     *,
-    lock: FileLock | None = None,
     title: str = "",
     auto_compact_size_bytes: int = 0,
     auto_compact_history: int = 0,
@@ -59,24 +56,18 @@ class LogTab:
     self.path = path
     self._compact_size = auto_compact_size_bytes
     self._compact_history = auto_compact_history
-    self.lock = lock
     self._title = title
     self._snapshot: LogTabSnapshot | None = None
 
-  def invalidate(self) -> None:
+  def refresh(self) -> None:
     self._snapshot = None
-
-  def _before_write(self) -> None:
-    if self.lock is not None and not self.lock.is_locked:
-      raise RuntimeError(f"Writing {self.path} requires holding {self.lock.lock_file}")
-    self.invalidate()
 
   def _append(
     self, key: str, operation: Literal["set", "del", "clr"], value: str = ""
   ) -> None:
     LogTab.validate_key(key)
     LogTab.validate_value(value)
-    self._before_write()
+    self.refresh()
     ts = now_ts()
     line = LogTab.FS.join((ts, operation, key, value))
 
@@ -163,7 +154,7 @@ class LogTab:
     return self.snapshot(at).load()
 
   def snapshot(self, at: str | None = None) -> LogTabSnapshot:
-    if at is not None or self.lock is None:
+    if at is not None:
       return LogTabSnapshot(self._replay(self._records(at)))
     if self._snapshot is None:
       self._snapshot = LogTabSnapshot(self._replay(self._records()))
@@ -203,7 +194,7 @@ class LogTab:
     if history < 0:
       raise ValueError(f"history must be >= 0, got {history}")
 
-    self._before_write()
+    self.refresh()
     records = list(self._records())
     if len(records) < history:
       return

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from filelock import FileLock
 
 from kelso.lib.app_config import ConfigSource
 from kelso.lib.config import Config
@@ -54,8 +55,20 @@ def _scan(table: LogTab, prefix: str, suffix: str = "") -> dict[str, Any]:
   }
 
 
-def _write(table: LogTab, key: str, value: Any) -> None:
-  table.write(key, json.dumps(value, separators=(",", ":")))
+class _StateWriter:
+  _table: LogTab
+  _lock: FileLock
+
+  @property
+  def _writable(self) -> LogTab:
+    if not self._lock.is_locked:
+      raise RuntimeError(
+        f"Writing {self._table.path} requires holding {self._lock.lock_file}"
+      )
+    return self._table
+
+  def _write(self, key: str, value: Any) -> None:
+    self._writable.write(key, json.dumps(value, separators=(",", ":")))
 
 
 def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
@@ -65,7 +78,7 @@ def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
     return None
 
 
-class KelsoReader:
+class KelsoStateReader:
   def __init__(self, table: LogTab, config: Config):
     self._table = table
     self._crypto = crypto_from_config(config)
@@ -171,51 +184,54 @@ class KelsoReader:
     return sorted(routes | ports | set(_scan(self._table, "subnets/")))
 
 
-class KelsoStore(KelsoReader):
+class KelsoStateWriter(KelsoStateReader, _StateWriter):
+  def __init__(self, table: LogTab, config: Config, lock: FileLock):
+    super().__init__(table, config)
+    self._lock = lock
+
   def set_route(self, app_id: str, route_name: str, entry: dict[str, Any]) -> None:
-    _write(self._table, f"routes/{app_id}/{route_name}", entry)
+    self._write(f"routes/{app_id}/{route_name}", entry)
 
   def clear_routes(self, app_id: str) -> None:
-    self._table.clear(f"routes/{app_id}/")
+    self._writable.clear(f"routes/{app_id}/")
 
   def set_port(self, app_id: str, port_name: str, entry: dict[str, Any]) -> None:
-    _write(self._table, f"ports/{app_id}/{port_name}", entry)
+    self._write(f"ports/{app_id}/{port_name}", entry)
 
   def clear_ports(self, app_id: str) -> None:
-    self._table.clear(f"ports/{app_id}/")
+    self._writable.clear(f"ports/{app_id}/")
 
   def set_subnet(self, app_id: str, subnet: str) -> None:
-    _write(self._table, f"subnets/{app_id}", subnet)
+    self._write(f"subnets/{app_id}", subnet)
 
   def clear_subnet(self, app_id: str) -> None:
     if self.get_subnet(app_id) is not None:
-      self._table.delete(f"subnets/{app_id}")
+      self._writable.delete(f"subnets/{app_id}")
 
   def ensure_kelso_id(self) -> str:
     found = self.kelso_id()
     if found:
       return found
     made = secrets.token_hex(8)
-    _write(self._table, KELSO_ID_KEY, made)
+    self._write(KELSO_ID_KEY, made)
     return made
 
   def record_backup_run(self, run: dict[str, Any], *, succeeded: bool) -> None:
     run = _fitted(run)
-    _write(self._table, BACKUP_RUN_KEY, run)
-    _write(self._table, f"{BACKUP_RUN_KEY}/{run['reason']}", run)
+    self._write(BACKUP_RUN_KEY, run)
+    self._write(f"{BACKUP_RUN_KEY}/{run['reason']}", run)
     if succeeded:
-      _write(self._table, BACKUP_OK_KEY, run)
-      _write(self._table, f"{BACKUP_OK_KEY}/{run['reason']}", run)
+      self._write(BACKUP_OK_KEY, run)
+      self._write(f"{BACKUP_OK_KEY}/{run['reason']}", run)
 
   def set_token(self, key: str, value: str, expire_at_epoch_s: int = -1) -> None:
-    _write(
-      self._table,
+    self._write(
       f"system/tokens/{key}",
       {"tok": self._crypto.encrypt(value), "exp": expire_at_epoch_s},
     )
 
   def set_secret(self, name: str, value: str) -> None:
-    _write(self._table, f"system/secrets/{name}", self._crypto.encrypt(value))
+    self._write(f"system/secrets/{name}", self._crypto.encrypt(value))
 
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
     written, unreadable = 0, []
@@ -224,7 +240,7 @@ class KelsoStore(KelsoReader):
       if plain is None:
         unreadable.append(f"system/secrets/{name}")
         continue
-      _write(self._table, f"system/secrets/{name}", self._crypto.encrypt(plain))
+      self._write(f"system/secrets/{name}", self._crypto.encrypt(plain))
       written += 1
     for name, token in _scan(self._table, "system/tokens/").items():
       plain = _decrypt_or_none(old, token["tok"])
@@ -232,24 +248,24 @@ class KelsoStore(KelsoReader):
         unreadable.append(f"system/tokens/{name}")
         continue
       rekeyed = {**token, "tok": self._crypto.encrypt(plain)}
-      _write(self._table, f"system/tokens/{name}", rekeyed)
+      self._write(f"system/tokens/{name}", rekeyed)
       written += 1
     return written, unreadable
 
   def del_secret(self, name: str) -> None:
-    self._table.delete(f"system/secrets/{name}")
+    self._writable.delete(f"system/secrets/{name}")
 
   def set_repo_state(self, name: str, *, sha: str, at: str) -> None:
-    _write(self._table, f"repo/{name}", {"sha": sha, "at": at})
+    self._write(f"repo/{name}", {"sha": sha, "at": at})
 
   def del_repo_state(self, name: str) -> None:
-    self._table.delete(f"repo/{name}")
+    self._writable.delete(f"repo/{name}")
 
   def set_builtin_disabled(self, verb: str, disabled: bool) -> None:
     if disabled:
-      _write(self._table, f"disabled/{verb}", True)
+      self._write(f"disabled/{verb}", True)
     else:
-      self._table.delete(f"disabled/{verb}")
+      self._writable.delete(f"disabled/{verb}")
 
   def purge_app(self, app_id: str) -> bool:
     had = (
@@ -263,7 +279,7 @@ class KelsoStore(KelsoReader):
     return had
 
 
-class AppReader:
+class AppStateReader:
   def __init__(self, table: LogTab, crypto: CryptoEngine) -> None:
     self._table = table
     self._crypto = crypto
@@ -315,7 +331,11 @@ class AppReader:
     return {unit: ref for unit, ref in raw.items() if isinstance(ref, str)}
 
 
-class AppStore(AppReader):
+class AppStateWriter(AppStateReader, _StateWriter):
+  def __init__(self, table: LogTab, crypto: CryptoEngine, lock: FileLock):
+    super().__init__(table, crypto)
+    self._lock = lock
+
   def set_config(
     self,
     name: str,
@@ -331,7 +351,7 @@ class AppStore(AppReader):
     }
     if source is not ConfigSource.SET:
       entry["source"] = str(source)
-    _write(self._table, f"config/{name}", entry)
+    self._write(f"config/{name}", entry)
 
   def _config_is(
     self, name: str, secret: bool, value: str, source: ConfigSource
@@ -344,7 +364,7 @@ class AppStore(AppReader):
 
   def unset_config(self, name: str) -> None:
     if self.has_config(name):
-      self._table.delete(f"config/{name}")
+      self._writable.delete(f"config/{name}")
 
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
     written, unreadable = 0, []
@@ -355,8 +375,7 @@ class AppStore(AppReader):
       if plain is None:
         unreadable.append(f"config/{name}")
         continue
-      _write(
-        self._table,
+      self._write(
         f"config/{name}",
         {**entry, "value": self._crypto.encrypt(plain), REKEY_FIELD: True},
       )
@@ -366,38 +385,38 @@ class AppStore(AppReader):
   def set_bind(self, volume_name: str, host_volume: str) -> None:
     if _read(self._table, f"binds/{volume_name}") == host_volume:
       return
-    _write(self._table, f"binds/{volume_name}", host_volume)
+    self._write(f"binds/{volume_name}", host_volume)
 
   def set_network_mode(self, mode: str | None) -> None:
     if self.get_network_mode() == mode:
       return
     if mode is None:
-      self._table.delete("network/mode")
+      self._writable.delete("network/mode")
     else:
-      _write(self._table, "network/mode", mode)
+      self._write("network/mode", mode)
 
   def set_host(self, name: str, verdict: str | None) -> None:
     key = f"hosts/{name}"
     if _read(self._table, key) == verdict:
       return
     if verdict is None:
-      self._table.delete(key)
+      self._writable.delete(key)
     else:
-      _write(self._table, key, verdict)
+      self._write(key, verdict)
 
   def set_route_assignment(self, route_name: str, tags: list[str]) -> None:
     if self.get_route_assignment(route_name) == tags:
       return
-    _write(self._table, f"routes/{route_name}", tags)
+    self._write(f"routes/{route_name}", tags)
 
   def set_backup_bulk(self, volume_name: str, on: bool) -> None:
-    _write(self._table, f"backup/{volume_name}", on)
+    self._write(f"backup/{volume_name}", on)
 
   def set_cron_disabled(self, job: str, disabled: bool) -> None:
     if disabled:
-      _write(self._table, f"cron/{job}/disabled", True)
+      self._write(f"cron/{job}/disabled", True)
     else:
-      self._table.delete(f"cron/{job}/disabled")
+      self._writable.delete(f"cron/{job}/disabled")
 
   def clear_flags(self, *flags: str) -> None:
     for flag in flags:
@@ -405,15 +424,15 @@ class AppStore(AppReader):
         self.set_meta(flag, None)
 
   def set_meta(self, name: str, value: Any) -> None:
-    _write(self._table, f"meta/{name}", value)
+    self._write(f"meta/{name}", value)
 
   def set_resolved_images(self, resolved: Mapping[str, str]) -> None:
     current = self.list_resolved_images()
     for unit in sorted(current.keys() - resolved.keys()):
-      self._table.delete(f"meta/images/{unit}")
+      self._writable.delete(f"meta/images/{unit}")
     for unit, ref in sorted(resolved.items()):
       if current.get(unit) != ref:
-        _write(self._table, f"meta/images/{unit}", ref)
+        self._write(f"meta/images/{unit}", ref)
 
 
 def _fitted(run: dict[str, Any]) -> dict[str, Any]:

@@ -141,6 +141,8 @@ def test_state_persists_across_instances(tmp_path):
   first.write("b", "2")
   assert first.read("b").value == "2"
   LogTab(path).delete("b")
+  assert first.read("b").value == "2"
+  first.refresh()
   assert first.read("b") is None
 
   reopened = LogTab(path)
@@ -482,22 +484,18 @@ def test_snapshot_reads_once_and_ignores_later_disk_writes(tmp_path):
 
 
 def test_reader_sees_append_after_compaction_fails(tmp_path, monkeypatch):
-  from filelock import FileLock
+  table = LogTab(tmp_path / "test.logtab", auto_compact_size_bytes=1)
+  table.write("key", "before")
+  before = table.snapshot()
 
-  lock = FileLock(tmp_path / "test.lock")
-  table = LogTab(tmp_path / "test.logtab", lock=lock, auto_compact_size_bytes=1)
-  with lock:
-    table.write("key", "before")
-    before = table.snapshot()
+  def fail_replace(*args):
+    raise OSError("compaction failed")
 
-    def fail_replace(*args):
-      raise OSError("compaction failed")
-
-    monkeypatch.setattr(os, "replace", fail_replace)
-    with pytest.raises(OSError, match="compaction failed"):
-      table.write("key", "after")
-    assert table.read("key").value == "after"
-    assert before.read("key").value == "before"
+  monkeypatch.setattr(os, "replace", fail_replace)
+  with pytest.raises(OSError, match="compaction failed"):
+    table.write("key", "after")
+  assert table.read("key").value == "after"
+  assert before.read("key").value == "before"
 
 
 def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
@@ -542,6 +540,12 @@ def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
     with ctx.app_lock("demo", "nested") as nested:
       assert nested.get_meta("x") == "from-outside"
     assert loads == 2
+    store.set_meta("x", "updated")
+    store.set_meta("y", "another write")
+    assert loads == 2
+    assert reader.get_meta("x") == "updated"
+    assert reader.get_meta("y") == "another write"
+    assert loads == 3
 
   with ctx.kelso_lock("test") as db:
     db.set_subnet("demo", "10.0.0.0/24")

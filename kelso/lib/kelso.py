@@ -26,10 +26,10 @@ from kelso.lib.observations import (
 )
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import (
-  AppReader,
-  AppStore,
-  KelsoReader,
-  KelsoStore,
+  AppStateReader,
+  AppStateWriter,
+  KelsoStateReader,
+  KelsoStateWriter,
 )
 
 logger = logging.getLogger("kelso")
@@ -103,40 +103,44 @@ class KelsoCtx:
     self.config.lock_root.mkdir(parents=True, exist_ok=True)
     self._host_table = LogTab(
       config.kelsodb_path,
-      lock=FileLock(config.kelso_lockfile_path),
       auto_compact_size_bytes=STORE_MAX_BYTES,
     )
     self._app_tables: dict[str, LogTab] = {}
 
-    self.activity_log = LogTab(
-      config.activity_log,
+    self._locks: dict[Path, FileLock] = {}
+    self.metrics_db = MetricDB(config.metrics_db)
+
+  @property
+  def activity_log(self) -> LogTab:
+    # Each query sees activity appended by other processes.
+    return LogTab(
+      self.config.activity_log,
       auto_compact_size_bytes=ACTIVITY_LOG_MAX_BYTES,
       auto_compact_history=ACTIVITY_LOG_HISTORY,
     )
-
-    self.metrics_db = MetricDB(config.metrics_db)
 
   def _app_table(self, app: str) -> LogTab:
     if app not in self._app_tables:
       self._app_tables[app] = LogTab(
         self.config.app_config_path(app),
-        lock=FileLock(self.config.app_lockfile_path(app)),
         auto_compact_size_bytes=STORE_MAX_BYTES,
       )
     return self._app_tables[app]
 
   @contextmanager
-  def _acquire(self, table: LogTab, by: str, what: str) -> Generator[None]:
-    lock = table.lock
-    assert lock is not None
-    path = Path(lock.lock_file)
+  def _acquire(
+    self, path: Path, table: LogTab, by: str, what: str
+  ) -> Generator[FileLock]:
+    if path not in self._locks:
+      self._locks[path] = FileLock(path)
+    lock = self._locks[path]
     timeout = lock_timeout()
     try:
       with lock.acquire(timeout=timeout):
         if lock.lock_counter == 1:
-          table.invalidate()
+          table.refresh()
           write_lock_holder(path, by)
-        yield
+        yield lock
     except Timeout:
       raise ValueError(
         f"Another process has locked {what}. Giving up after "
@@ -146,25 +150,31 @@ class KelsoCtx:
       ) from None
 
   @contextmanager
-  def kelso_lock(self, by: str) -> Generator[KelsoStore]:
-    with self._acquire(self._host_table, by, "kelso"):
-      yield KelsoStore(self._host_table, self.config)
+  def kelso_lock(self, by: str) -> Generator[KelsoStateWriter]:
+    with self._acquire(
+      self.config.kelso_lockfile_path, self._host_table, by, "kelso"
+    ) as lock:
+      yield KelsoStateWriter(self._host_table, self.config, lock)
 
   # Always acquire before the kelso lock.
   @contextmanager
-  def app_lock(self, app: str, by: str) -> Generator[AppStore]:
+  def app_lock(self, app: str, by: str) -> Generator[AppStateWriter]:
     table = self._app_table(app)
-    with self._acquire(table, by, f"app {app}"):
-      yield AppStore(table, crypto_from_config(self.config))
+    with self._acquire(
+      self.config.app_lockfile_path(app), table, by, f"app {app}"
+    ) as lock:
+      yield AppStateWriter(table, crypto_from_config(self.config), lock)
 
   @contextmanager
-  def locked(self, by: str, app: str) -> Generator[tuple[AppStore, KelsoStore]]:
+  def locked(
+    self, by: str, app: str
+  ) -> Generator[tuple[AppStateWriter, KelsoStateWriter]]:
     with self.app_lock(app, by) as store, self.kelso_lock(by) as db:
       yield store, db
 
   @property
-  def kelso_db(self) -> KelsoReader:
-    return KelsoReader(self._host_table, self.config)
+  def kelso_db(self) -> KelsoStateReader:
+    return KelsoStateReader(self._host_table, self.config)
 
   def kelso_id(self) -> str:
     return self.kelso_db.kelso_id()
@@ -227,19 +237,19 @@ class KelsoCtx:
     return load_bundle(entry.path).app_spec()
 
   def reload_app_store(self, app: str) -> None:
-    self._app_table(app).invalidate()
+    self._app_table(app).refresh()
 
   def reload(self) -> None:
     self.config = load_config_file(self.config.config_path)
     self.__dict__.pop("inventory", None)
-    self._host_table.invalidate()
+    self._host_table.refresh()
     for table in self._app_tables.values():
-      table.invalidate()
+      table.refresh()
 
-  def app_store(self, app: str) -> AppReader:
-    return AppReader(self._app_table(app), crypto_from_config(self.config))
+  def app_store(self, app: str) -> AppStateReader:
+    return AppStateReader(self._app_table(app), crypto_from_config(self.config))
 
-  def existing_app_store(self, app: str) -> AppReader | None:
+  def existing_app_store(self, app: str) -> AppStateReader | None:
     if not self.config.app_config_path(app).is_file():
       return None
     return self.app_store(app)

@@ -16,7 +16,7 @@ from kelso.lib.options import validate_option
 
 if TYPE_CHECKING:
   from kelso.lib.spec import AppConfig, AppSpec
-  from kelso.lib.store import AppReader, AppStore
+  from kelso.lib.store import AppStateReader, AppStateWriter
 
 
 class ConfigSource(StrEnum):
@@ -46,12 +46,14 @@ class ResolvedValue:
     )
 
 
-def resolved_network_mode(spec: AppSpec, store: AppReader | None) -> str:
+def resolved_network_mode(spec: AppSpec, store: AppStateReader | None) -> str:
   saved = store.get_network_mode() if store is not None else None
   return saved or spec.network_mode
 
 
-def resolve_value(spec: AppSpec, store: AppReader | None, name: str) -> ResolvedValue:
+def resolve_value(
+  spec: AppSpec, store: AppStateReader | None, name: str
+) -> ResolvedValue:
   config = spec.config[name]
   try:
     entry = store.stored_config(name) if store is not None else None
@@ -80,7 +82,9 @@ def resolve_value(spec: AppSpec, store: AppReader | None, name: str) -> Resolved
   return ResolvedValue(config, None, ConfigSource.MISSING, problem)
 
 
-def resolve_config(spec: AppSpec, store: AppReader | None) -> dict[str, ResolvedValue]:
+def resolve_config(
+  spec: AppSpec, store: AppStateReader | None
+) -> dict[str, ResolvedValue]:
   return {name: resolve_value(spec, store, name) for name in spec.config}
 
 
@@ -112,7 +116,7 @@ def unset_refusal(spec: AppSpec, name: str, command: str | None = None) -> str |
   return None
 
 
-def unset_config(spec: AppSpec, store: AppStore, name: str) -> bool:
+def unset_config(spec: AppSpec, store: AppStateWriter, name: str) -> bool:
   if refusal := unset_refusal(spec, name):
     raise ValueError(refusal)
   if store.stored_config(name) is None:

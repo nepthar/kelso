@@ -10,7 +10,7 @@ from kelso.lib.configflow import ConfigField
 from kelso.lib.manifest import Scheme, SignInSpec
 from kelso.lib.route_address import RouteAddressError
 from kelso.lib.spec import PRIMARY_ROUTE_NAME
-from kelso.lib.store import KelsoReader
+from kelso.lib.store import KelsoStateReader
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -98,7 +98,7 @@ class GatewayProvider:
     return dict(conf.args)
 
   @staticmethod
-  def _secret(kelso_db: KelsoReader, ref: str) -> str:
+  def _secret(kelso_db: KelsoStateReader, ref: str) -> str:
     value = kelso_db.get_secret(ref)
     if not value:
       raise GatewayProviderError(
