@@ -16,7 +16,7 @@
 
 {% block headnote %}{{ app_status(app) }}
 {%- set facts = [] %}
-{%- if loaded and containers.get('total') %}{% do facts.append(containers.get('running', 0) ~ '/' ~ containers.total ~ ' units') %}{% endif %}
+{%- if loaded and containers.get('total') %}{% do facts.append(containers.get('running', 0) ~ '/' ~ containers.total ~ ' containers') %}{% endif %}
 {%- if app.get('version') %}{% do facts.append('v' ~ app.version) %}{% endif %}
 {%- if facts %} <span class="mono">{{ facts|join(' · ') }}</span>{% endif %}{% endblock %}
 

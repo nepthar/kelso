@@ -1,8 +1,11 @@
 import json
 
+import pytest
+
 from kelso.lib import kproxy
 from kelso.lib.net import domain_rows
 from kelso.lib.run_layout import AssignedPort
+from kelso.lib.shell import shell_command
 from tests.conftest import spec_of
 from tests.test_restricted import RESTRICTED, _write
 
@@ -328,6 +331,34 @@ def test_a_stopped_app_shows_its_last_run(kelso_env):
   assert 'example_site = { kind = "web", hosts = ["example-site.org"] }' in shown.stdout
   assert "weather = {" not in shown.stdout
   assert _admin_calls(kelso_env) == []
+
+
+def test_an_app_whose_kproxy_exited_is_treated_as_having_no_proxy(kelso_env):
+  _write(kelso_env, RESTRICTED)
+  assert kelso_env.run("start", APP).returncode == 0
+  units = json.loads(kelso_env.docker_state.read_text())
+  assert {u["run_unit"] for u in units} == {"main", "kproxy"}
+  kelso_env.set_containers(
+    [
+      {**u, "state": "exited", "status": "Exited (0) 1 minute ago"}
+      if u["run_unit"] == "kproxy"
+      else u
+      for u in units
+    ]
+  )
+
+  assert "degraded" in kelso_env.run("ps").stdout
+  view = _client().get(f"/apps/{APP}/net")
+  assert view.status_code == 200
+  assert view.json()["source"] is None
+  assert kelso_env.run("net", APP, "allow", "tmdb.org").returncode == 0
+  assert _admin_calls(kelso_env) == []
+
+  status = kelso_env.run("status", APP).stdout
+  assert "kproxy: Exited (0) 1 minute ago" in status
+
+  with pytest.raises(ValueError, match="kproxy is not running.*running units: main$"):
+    shell_command(APP, "kproxy", kelso_env.ctx())
 
 
 def test_the_network_mode_is_an_app_option(kelso_env):

@@ -696,11 +696,11 @@ def test_app_page_order_and_one_address_per_route_in_the_info_box(client, fake):
   assert 'target="_blank"' in info
 
 
-def test_app_header_names_its_status_units_version_and_id(client, fake):
+def test_app_header_names_its_status_containers_version_and_id(client, fake):
   text = client.get("/apps/kelso-ui").text
   bar = text.split('<header class="bar">')[1].split("</header>")[0]
   assert '<img class="app-icon" src="/icons/kelso-ui"' in bar
-  assert '<span class="mono">1/1 units · v0.6.0</span>' in bar
+  assert '<span class="mono">1/1 containers · v0.6.0</span>' in bar
   assert '<div class="bar-actions"><span class="mono muted">kelso-ui</span>' in bar
 
 

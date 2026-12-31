@@ -41,7 +41,10 @@ def kproxy_admin(app: AppID, ctx: KelsoCtx, method: str, path: str, body=None) -
 
 
 def _proxy_running(app: AppID, mode: str, ctx: KelsoCtx) -> bool:
-  return mode in PROXIED_MODES and bool(ctx.run_state(app).running_count)
+  return mode in PROXIED_MODES and any(
+    c.run_unit == kproxy.KPROXY_SERVICE and c.state.lower() == "running"
+    for c in ctx.run_state(app).containers
+  )
 
 
 def decide_many(
