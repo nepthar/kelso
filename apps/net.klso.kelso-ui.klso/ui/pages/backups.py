@@ -43,7 +43,9 @@ def backups(page: PageDep, app: str = ""):
     "Backups",
     back=back,
     view={**view, "backups": shown},
-    apps=sorted({*(b["app_id"] for b in all_backups), selected} - {""}),
+    apps=sorted({*(b["app_id"] for b in all_backups), selected} - {""})
+    if all_backups
+    else [],
     lane=timeline.week(marks, selected),
     selected_app=selected,
     loaded_apps=loaded_apps,

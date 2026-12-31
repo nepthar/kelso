@@ -378,8 +378,11 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
 def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
   shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
   times = sorted({t for b in shown.values() for t in b})
-  if len(times) < 2:
+  if not times:
     return Graph(title, 0.0, series=[], stacked=True)
+  if len(times) == 1:
+    shown = {name: {**b, until: b.get(times[0], 0.0)} for name, b in shown.items()}
+    times.append(until)
   peak = max(sum(b.get(t, 0.0) for b in shown.values()) for t in times)
   floor = [0.0] * len(times)
   series = []
@@ -404,18 +407,24 @@ def _short(v: float) -> str:
 # its name gives.
 def _graph_lines(title, by: dict[str, list], since, until) -> Graph:
   series = [
-    (f"{name}, peak {_short(peak)}", _line(points, peak, since, until))
+    (f"{name}, peak {_short(peak)}", _line(_to_now(points, until), peak, since, until))
     for name, points in by.items()
-    if len(points) > 1 and (peak := max(v for _, v in points))
+    if points and (peak := max(v for _, v in points))
   ]
   return Graph(title, 0.0, series=series)
+
+
+# A month's first day is one point, which draws nothing until it runs to now.
+def _to_now(points, until):
+  return [*points, (until, points[0][1])] if len(points) == 1 else points
 
 
 def _line(points, peak, since, until) -> str:
   span = max(until - since, 1)
 
   def xy(t, v):
-    x = (t - since) / span * GRAPH_WIDTH
+    # kelsod's first bucket starts before `since`.
+    x = min(max((t - since) / span, 0), 1) * GRAPH_WIDTH
     y = GRAPH_HEIGHT - (v / peak * GRAPH_HEIGHT if peak else 0)
     return f"{x:.1f},{y:.1f}"
 

@@ -18,7 +18,6 @@ code.select-all { user-select: all; }
 .password-link { overflow-wrap: anywhere; }
 
 /* --- cards and tables ----------------------------------------------------- */
-/* A card's buttons, under its table. */
 table.kv td.field input { width: 16em; max-width: 100%; }
 td :is(input, select) { height: 22px; }
 table.rows tr[data-href] { cursor: pointer; }
@@ -208,7 +207,7 @@ table.rows tr.pick:hover td { background: var(--strip); }
 .manual li { margin: 4px 0; }
 .manual .urgent .card-head { border-left: 3px solid var(--danger); }
 
-/* --- Live: tables on the left, a day of history on the right ---------------- */
+/* --- Live: tables on the left, history on the right ------------------------ */
 .live-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 10px; align-items: start; }
 .stack { display: grid; gap: 10px; min-width: 0; }
 /* Five rows and the heading; the rest scroll. */

@@ -1,6 +1,7 @@
 import asyncio
 import time
 
+import metrics as metrics_module
 from starlette.testclient import TestClient
 from test_visitor import MEALIE_HOST, forward_auth, post_password, setup_mealie
 
@@ -157,6 +158,18 @@ def test_live_graphs_cover_a_day_a_week_or_a_month(gateway, admin):
   assert "peak 8" in month
   assert asked == [24, 720]
   assert admin.get("/admin/live?span=year").status_code == 422
+  denied = admin.get("/admin/live?show=denied&span=week").text
+  assert '<a href="/admin/live?show=denied">Day</a>' in denied
+  assert 'href="/admin/live?span=month&amp;show=denied">Month</a>' in denied
+
+
+def test_a_graph_with_one_early_point_runs_to_now():
+  # kelsod's first daily bucket starts before `since`.
+  early = {"mealie": {900: 2.0}}
+  stacked = metrics_module._graph_stacked("Requests", early, 1000, 2000)
+  assert stacked.series == [("mealie", "0.0,0.0 1000.0,0.0 1000.0,100.0 0.0,100.0")]
+  lines = metrics_module._graph_lines("Relay", {"open": [(900, 2.0)]}, 1000, 2000)
+  assert lines.series == [("open, peak 2", "0.0,0.0 1000.0,0.0")]
 
 
 def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):

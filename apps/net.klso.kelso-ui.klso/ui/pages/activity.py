@@ -23,15 +23,14 @@ def activity(page: PageDep, app: str = ""):
     for r, owner in zip(runs, owners, strict=True)
     if owner == selected or not selected
   ]
-  share = timeline.REST if selected == KELSO else selected
   return page.render(
     "pages/activity.html",
     "Activity",
     runs=shown[:LISTED],
     total=len(shown),
-    apps=sorted({*owners, selected} - {""}),
+    apps=sorted({*owners, selected} - {""}) if runs else [],
     selected_app=selected,
-    lane=timeline.week(timeline.runs(runs, {}), share),
+    lane=timeline.week(timeline.runs(runs, {}, rest=KELSO), selected),
   )
 
 

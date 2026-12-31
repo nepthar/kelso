@@ -619,10 +619,29 @@ def test_activity_filters_by_app_and_keeps_kelso_runs_under_all(
 
   kelso = client.get("/activity?app=kelso").text
   assert kelso.split("<tbody>")[-1].count("<tr>") == 2
-  assert '<g class="share shown" data-share="*">' in _track(kelso, "Activity")
+  assert '<g class="share shown" data-share="kelso">' in _track(kelso, "Activity")
+  # Overview's name for runs that belong to no app is no app here.
+  star = client.get("/activity?app=*").text
+  assert "Nothing recorded for * yet." in star
+  assert '<span class="mono">0</span> runs' in _track(star, "Activity")
   missing = client.get("/activity?app=mealie2").text
   assert "Nothing recorded for mealie2 yet." in missing
   assert "<option selected>mealie2</option>" in missing
+
+
+@pytest.mark.parametrize(
+  "path,fixture,key",
+  [
+    ("/activity?app=mealie", "/activity?limit=2000", "activity"),
+    ("/backups?app=mealie", "/backups", "backups"),
+  ],
+)
+def test_an_empty_list_has_no_timeline_or_filter(
+  client, fake, monkeypatch, path, fixture, key
+):
+  monkeypatch.setitem(fakekelsod.GET, fixture, {**fakekelsod.GET[fixture], key: []})
+  text = client.get(path).text
+  assert 'class="tracks' not in text and '<form method="get"' not in text
 
 
 def test_activity_lists_the_newest_hundred_and_marks_only_the_last_week(

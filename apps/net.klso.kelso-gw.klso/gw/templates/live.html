@@ -3,8 +3,8 @@
 {% from "shared.html" import card, empty %}
 {% block subnav %}
 <nav class="linetabs" aria-label="Time the graphs cover">
-  {%- for key, label in spans %}
-  <a href="/admin/live{{ '?span=' ~ key if key != 'day' }}"{% if key == span %} aria-current="page"{% endif %}>{{ label }}</a>
+  {%- for key, label, href in spans %}
+  <a href="{{ href }}"{% if key == span %} aria-current="page"{% endif %}>{{ label }}</a>
   {%- endfor %}
 </nav>
 {% endblock %}

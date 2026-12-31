@@ -17,7 +17,8 @@ def at(ts):
   return int(datetime.fromisoformat(ts).timestamp())
 
 
-def runs(activity, names):
+# `rest` is the share of a run that belongs to no app.
+def runs(activity, names, rest=REST):
   marks = []
   for run in activity:
     app_id = run.get("app_id")
@@ -27,7 +28,7 @@ def runs(activity, names):
         # kelsod stamps a run when it ends.
         "t": at(run["ts"]),
         "ms": run.get("duration_ms") or 0,
-        "share": app_id or REST,
+        "share": app_id or rest,
         "name": names.get(app_id, app_id) if app_id else "kelso",
         "what": f"{run['verb']} {job}" if job else run["verb"],
         "status": run.get("status") or "",

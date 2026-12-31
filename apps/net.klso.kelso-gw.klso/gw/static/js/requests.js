@@ -57,15 +57,15 @@ if (requests) {
     const name = cell("", "name");
     name.append(link);
     tr.append(name, cell("", "mono rate"), cell(""), cell(""));
+    tr.dataset.host = host;
     tr.classList.toggle("kept", host === only.value);
     byHost.set(host, tr);
     return tr;
   }
   // A row lists only its host's requests; the same row again lists every host's.
   traffic.addEventListener("click", event => {
-    const tr = event.target.closest("tr");
-    if (!tr || event.target.closest("a") || window.getSelection().toString()) return;
-    const [host] = [...byHost].find(([, row]) => row === tr);
+    const host = event.target.closest("tr")?.dataset.host;
+    if (!host || event.target.closest("a") || window.getSelection().toString()) return;
     showHost(host === only.value ? "" : host);
   });
   function showHost(host) {
@@ -74,6 +74,8 @@ if (requests) {
     only.dispatchEvent(new Event("change", { bubbles: true }));
   }
   anyHost.addEventListener("click", () => showHost(""));
+  // The browser can bring a picked host back with the page.
+  anyHost.hidden = !only.value;
   function renderTraffic() {
     latest.sort(order);
     const hosts = new Set(latest.map(r => r.host));
