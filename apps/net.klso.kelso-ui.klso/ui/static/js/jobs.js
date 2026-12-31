@@ -225,7 +225,6 @@ if (dialog) {
       if (spec !== s || !dialog.open) return;
       if (!response.ok) throw new Error(result.error || response.statusText);
       const lines = result.changes.map(changeLine);
-      if (readOnly && !lines.length && result.text_diff) lines.push(result.text_diff);
       if (lines.length && !readOnly) lines.unshift("Manifest changes");
       diffEl.textContent = lines.join("\n") || "No manifest changes.";
       diffEl.hidden = !readOnly && !lines.length;

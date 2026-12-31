@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest_diff import compare_manifests
 from kelso.lib.observations import (
   DEGRADED,
   DOWN,
@@ -98,7 +99,11 @@ def app_facts(observation: AppObservation, ctx: KelsoCtx) -> AppFacts:
     else run_group(ctx, spec),
     status=observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
     needs_config=spec is None or bool(run_data and run_data.start_blockers),
-    needs_reload=spec is not None and ctx.manifest_stale(spec),
+    needs_reload=bool(
+      spec
+      and observation.source_spec
+      and compare_manifests(spec.manifest, observation.source_spec.manifest)
+    ),
     dev=run_data.dev_source is not None
     if run_data
     else ctx.dev_source(app) is not None,

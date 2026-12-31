@@ -27,7 +27,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   elif view.get("text_diff"):
     print(view["text_diff"], end="")
   else:
-    print(f"No manifest properties changed for {app}.")
+    print(f"No manifest changes for {app}.")
 
 
 def print_changes(view: dict) -> None:

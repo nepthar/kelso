@@ -17,7 +17,6 @@ from kelso.lib.config import Config, load_config_file
 from kelso.lib.crypto import crypto_from_config
 from kelso.lib.docker import load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
-from kelso.lib.manifest_diff import compare_manifests
 from kelso.lib.metricdb import MetricDB, Reading
 from kelso.lib.observations import (
   AppObservation,
@@ -271,16 +270,6 @@ class KelsoCtx:
     if store is None or not store.get_meta("dev"):
       return None
     return self.loaded_origin(app)
-
-  def manifest_stale(self, loaded: AppSpec) -> bool:
-    origin = self.loaded_origin(loaded.app)
-    if origin is None or not origin.exists():
-      return False
-    try:
-      incoming = load_bundle(origin).app_spec()
-    except (OSError, ValueError):
-      return False
-    return bool(compare_manifests(loaded.manifest, incoming.manifest))
 
   def run_state(self, app: AppID) -> RunState:
     paths = self.loaded_paths(app)
