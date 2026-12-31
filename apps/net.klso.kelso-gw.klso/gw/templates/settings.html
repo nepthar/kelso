@@ -100,7 +100,7 @@
 <p>On a dedicated Linux VPS, allow TCP 80, TCP 443 and UDP 43010 in. Stop any previous relay using these ports before switching.</p>
 {% if relay_build %}
 <p>Choose one setup below. Both build Bouncer from the kelso that loaded this gateway, commit <code title="{{ relay_build.commit }}">{{ relay_build.commit[:7] }}</code>.</p>
-<p><b>systemd 250 or newer</b> (recommended). Install Git, Go 1.21 or newer and sudo. Run this on the VPS. Paste the relay key when asked.</p>
+<p><b>systemd 250 or newer</b> (recommended). Install Git, Go 1.21 or newer and sudo. Run this on the VPS. Paste the relay key when asked. It ends by saying whether this gateway connected.</p>
 <pre class="select-all" id="relay-systemd">(
   set -e
   src=$(mktemp -d)

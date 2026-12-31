@@ -30,7 +30,12 @@ with this machine's host key in `/etc/credstore.encrypted/bouncer-key`.
 systemd supplies the credential at startup. The relay runs under a dynamic
 UID with only the capability to bind low ports. The service has a 128 MiB
 memory limit and no swap allowance for the default 256 slots. Raise the
-memory limit too if you increase `-slots`. Then [check the service](#checking-the-service).
+memory limit too if you increase `-slots`.
+
+The installer then says whether the relay stayed up and whether the gateway
+connected with the key. It waits up to 45 seconds for the gateway. If the
+relay's address is not saved in Settings yet, save it; Settings then shows
+the connection. To look closer, [check the service](#checking-the-service).
 
 To upgrade without changing the key, build the new binary and run
 `./install.sh --keep-key`. To rotate, choose **New key** in Settings and run

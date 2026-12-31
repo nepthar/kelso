@@ -56,6 +56,30 @@ def test_load_bundle_folder_still_loads(tmp_path: Path):
   assert str(bundle.app_id) == "plain"
 
 
+def test_folder_extract_opens_owner_only_files_to_other_users(tmp_path: Path):
+  folder = tmp_path / "plain.klso"
+  (folder / "src").mkdir(parents=True)
+  (folder / "manifest.toml").write_text("[app]\nversion = '0.1.0'\n")
+  (folder / "src" / "main.go").write_text("package main\n")
+  (folder / "src" / "run.sh").write_text("#!/bin/sh\n")
+  (folder / "manifest.toml").chmod(0o600)
+  (folder / "src" / "main.go").chmod(0o600)
+  (folder / "src" / "run.sh").chmod(0o700)
+  (folder / "src").chmod(0o700)
+  target = tmp_path / "out"
+  load_bundle(folder).extract_to(target)
+
+  modes = {
+    str(p.relative_to(target)): p.stat().st_mode & 0o777 for p in target.rglob("*")
+  }
+  assert modes == {
+    "manifest.toml": 0o644,
+    "src": 0o755,
+    "src/main.go": 0o644,
+    "src/run.sh": 0o755,
+  }
+
+
 def test_md_extract_writes_files_and_exec_bit(tmp_path: Path):
   bundle = load_bundle(write_md_bundle(tmp_path))
   target = tmp_path / "out"
