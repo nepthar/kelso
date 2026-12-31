@@ -98,7 +98,7 @@ def app_facts(observation: AppObservation, ctx: KelsoCtx) -> AppFacts:
     else run_group(ctx, spec),
     status=observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
     needs_config=spec is None or bool(run_data and run_data.start_blockers),
-    needs_reload=ctx.manifest_stale(app),
+    needs_reload=spec is not None and ctx.manifest_stale(spec),
     dev=run_data.dev_source is not None
     if run_data
     else ctx.dev_source(app) is not None,

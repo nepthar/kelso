@@ -25,7 +25,7 @@ from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.gateways import get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
-from kelso.lib.manifest_diff import manifest_diff_view as manifest_diff_view
+from kelso.lib.manifest_diff import compare_manifests
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, finished_one_shots, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
@@ -108,7 +108,7 @@ def catalog_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
   spec, error = _catalog_spec(entry)
   store = ctx.existing_app_store(entry.app_id) if spec is not None else None
-  manifest = manifest_text(entry.path)
+  loaded = ctx.readable_spec(entry.app_id) if spec else None
   return {
     "app_id": entry.app_id,
     "display_name": spec.display_name if spec else "",
@@ -120,22 +120,14 @@ def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
     "repo": entry.repo,
     "state": ctx.app_state(entry.app_id),
     "configured": config_status(spec, store) if spec else None,
-    "manifest": manifest,
+    "manifest": manifest_text(entry.path),
     "text": bundle_text(entry.path),
     "markdown": entry.path.name.endswith(KLSO_MD_SUFFIX),
-    "manifest_stale": _catalog_manifest_stale(entry, manifest, ctx),
+    "manifest_stale": bool(
+      loaded and spec and compare_manifests(loaded.manifest, spec.manifest)
+    ),
     "access": access_view(spec, ctx) if spec else [],
   }
-
-
-def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -> bool:
-  loaded = ctx.loaded_paths(entry.app_id).manifest_path
-  if not manifest or not loaded.is_file():
-    return False
-  try:
-    return loaded.read_text() != manifest
-  except OSError:
-    return False
 
 
 def config_status(spec: AppSpec, store: AppStateReader | None) -> str:

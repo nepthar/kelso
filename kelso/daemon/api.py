@@ -17,7 +17,7 @@ from kelso.daemon.jobs import JobRunner
 from kelso.lib import backup as backup_lib
 from kelso.lib import views
 from kelso.lib.apps import AppID
-from kelso.lib.bundle import load_bundle, manifest_text
+from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import app_config_request
 from kelso.lib.configflow.gateway_provider import (
@@ -26,7 +26,7 @@ from kelso.lib.configflow.gateway_provider import (
   resolve_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest_diff import manifest_text_diff
+from kelso.lib.manifest_diff import source_diff_view
 from kelso.lib.net import net_view
 from kelso.lib.shell import shell_command
 from kelso.lib.util import Identifier, validate_identifier
@@ -199,12 +199,9 @@ def create_app(jobs: JobRunner) -> FastAPI:
         incoming = load_bundle(source).app_spec()
       else:
         source, incoming = update_bundle(app, ctx)
-      view = views.manifest_diff_view(loaded, incoming)
-      if not view["changes"]:
-        before = ctx.loaded_paths(app).manifest_path.read_text()
-        if diff := manifest_text_diff(before, manifest_text(source)):
-          view["text_diff"] = diff
-      return view
+      return source_diff_view(
+        loaded, incoming, ctx.loaded_paths(app).manifest_path, source
+      )
 
   @app.get("/apps/{app_id}/net", tags=["apps"])
   def get_app_net(app_id: str, ctx: Ctx) -> dict:

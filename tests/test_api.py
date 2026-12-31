@@ -150,10 +150,26 @@ def test_catalog_reports_loaded_and_manifest_drift(kelso_env, client, jobs, mark
   assert catalog_apps(client)[app]["manifest_stale"] is False
 
   manifest.write_text(manifest.read_text().replace("[app]", "[app]\n# new comment", 1))
-  assert catalog_apps(client)[app]["manifest_stale"] is True
+  assert catalog_apps(client)[app]["manifest_stale"] is False
+  assert "needs_reload" not in client.get(f"/apps/{app}").json()["lists"]
   view = client.get(f"/apps/{app}@local/diff").json()
   assert view["changes"] == []
   assert "+# new comment" in view["text_diff"].splitlines()
+  assert view["text_diff"] in kelso_env.run("diff", app).stdout
+
+  manifest.write_text(
+    re.sub(
+      r"(?m)^display_name\s*=.*",
+      'display_name = "Renamed"',
+      manifest.read_text(),
+      count=1,
+    )
+  )
+  assert catalog_apps(client)[app]["manifest_stale"] is True
+  assert "needs_reload" in client.get(f"/apps/{app}").json()["lists"]
+  assert (
+    client.get(f"/apps/{app}@local/diff").json()["changes"][0]["after"] == "Renamed"
+  )
 
   finish(client, jobs, "load", {"app": app})
   assert catalog_apps(client)[app]["manifest_stale"] is False
