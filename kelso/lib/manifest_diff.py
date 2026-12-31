@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass, field
+from difflib import unified_diff
 from typing import TYPE_CHECKING, Any
 
 from kelso.lib.manifest import Manifest
@@ -77,6 +78,19 @@ def manifest_diff_view(loaded: "AppSpec", incoming: "AppSpec") -> dict[str, Any]
       row.update(before=change.before, after=change.after)
     changes.append(row)
   return {"app": loaded.app, "changes": changes}
+
+
+def manifest_text_diff(loaded: str, source: str) -> str:
+  lines = unified_diff(
+    loaded.splitlines(keepends=True),
+    source.splitlines(keepends=True),
+    fromfile="loaded/manifest.toml",
+    tofile="source/manifest.toml",
+  )
+  return "".join(
+    line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+    for line in lines
+  )
 
 
 def _value(value: object) -> str:
