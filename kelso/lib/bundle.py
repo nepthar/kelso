@@ -74,6 +74,10 @@ class MdFile:
   executable: bool
   content: str
 
+  @property
+  def file_text(self) -> str:
+    return self.content + "\n"
+
 
 @dataclass(frozen=True)
 class MdFileList:
@@ -96,7 +100,7 @@ class BundleMdFile:
     for md_file in self.files:
       dest = target / md_file.path
       dest.parent.mkdir(parents=True, exist_ok=True)
-      dest.write_text(md_file.content + "\n")
+      dest.write_text(md_file.file_text)
       if md_file.executable:
         dest.chmod(dest.stat().st_mode | 0o111)
 
@@ -152,7 +156,7 @@ def manifest_text(path: Path) -> str:
       return ""
     for md_file in files.files:
       if md_file.path == "manifest.toml":
-        return md_file.content
+        return md_file.file_text
   return ""
 
 

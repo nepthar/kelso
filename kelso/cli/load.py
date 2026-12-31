@@ -9,10 +9,10 @@ from kelso.lib.access import access_card, format_access_card
 from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest_diff import manifest_diff_view
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
-from kelso.lib.views import manifest_diff_view
 from kelso.operations.load import load_target, refuse_dev_load
 from kelso.operations.run import reload_app
 

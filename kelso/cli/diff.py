@@ -2,7 +2,7 @@ import argparse
 import json
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest_diff import format_change, manifest_diff_view
+from kelso.lib.manifest_diff import format_change, source_diff_view
 from kelso.operations.update import update_bundle
 
 
@@ -18,17 +18,16 @@ def register(subparsers) -> None:
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app, prefer_loaded=True)
   loaded = ctx.require_loaded_spec(app)
-  _, incoming = update_bundle(app, ctx)
-  view = manifest_diff_view(loaded, incoming)
+  source, incoming = update_bundle(app, ctx)
+  view = source_diff_view(loaded, incoming, ctx.loaded_paths(app).manifest_path, source)
   if args.json:
     print(json.dumps(view, default=str))
   elif view["changes"]:
     print_changes(view)
+  elif view.get("text_diff"):
+    print(view["text_diff"], end="")
   else:
-    print(
-      f"No manifest properties changed for {app}. "
-      "Comments, formatting and table order are ignored."
-    )
+    print(f"No manifest changes for {app}.")
 
 
 def print_changes(view: dict) -> None:

@@ -271,16 +271,6 @@ class KelsoCtx:
       return None
     return self.loaded_origin(app)
 
-  def manifest_stale(self, app: AppID) -> bool:
-    paths = self.loaded_paths(app)
-    origin = self.loaded_origin(app)
-    if origin is None or not paths.manifest_path.is_file():
-      return False
-    source = origin / "manifest.toml"
-    if not source.is_file():
-      return False
-    return source.read_bytes() != paths.manifest_path.read_bytes()
-
   def run_state(self, app: AppID) -> RunState:
     paths = self.loaded_paths(app)
     statuses = load_kelso_run_unit_status(check=True)

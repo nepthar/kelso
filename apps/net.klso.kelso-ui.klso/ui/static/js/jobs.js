@@ -226,7 +226,7 @@ if (dialog) {
       if (!response.ok) throw new Error(result.error || response.statusText);
       const lines = result.changes.map(changeLine);
       if (lines.length && !readOnly) lines.unshift("Manifest changes");
-      diffEl.textContent = lines.join("\n") || "No manifest properties changed. Comments, formatting and table order are ignored.";
+      diffEl.textContent = lines.join("\n") || "No manifest changes.";
       diffEl.hidden = !readOnly && !lines.length;
     } catch (error) {
       if (spec !== s || !dialog.open) return;

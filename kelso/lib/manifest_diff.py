@@ -3,8 +3,11 @@
 import json
 import re
 from dataclasses import dataclass, field
+from difflib import unified_diff
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from kelso.lib.bundle import manifest_text
 from kelso.lib.manifest import Manifest
 
 if TYPE_CHECKING:
@@ -77,6 +80,27 @@ def manifest_diff_view(loaded: "AppSpec", incoming: "AppSpec") -> dict[str, Any]
       row.update(before=change.before, after=change.after)
     changes.append(row)
   return {"app": loaded.app, "changes": changes}
+
+
+def source_diff_view(
+  loaded: "AppSpec", incoming: "AppSpec", loaded_manifest: Path, source: Path
+) -> dict[str, Any]:
+  view = manifest_diff_view(loaded, incoming)
+  if view["changes"]:
+    return view
+  lines = unified_diff(
+    loaded_manifest.read_text().splitlines(keepends=True),
+    manifest_text(source).splitlines(keepends=True),
+    fromfile="loaded/manifest.toml",
+    tofile="source/manifest.toml",
+  )
+  diff = "".join(
+    line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+    for line in lines
+  )
+  if diff:
+    view["text_diff"] = diff
+  return view
 
 
 def _value(value: object) -> str:

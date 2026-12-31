@@ -26,6 +26,7 @@ from kelso.lib.configflow.gateway_provider import (
   resolve_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest_diff import source_diff_view
 from kelso.lib.net import net_view
 from kelso.lib.shell import shell_command
 from kelso.lib.util import Identifier, validate_identifier
@@ -194,10 +195,13 @@ def create_app(jobs: JobRunner) -> FastAPI:
       if qualified:
         entry = ctx.inventory.bundle(app, validate_identifier(repo))
         assert entry is not None  # A named repo must carry the app.
-        incoming = load_bundle(entry.path).app_spec()
+        source = entry.path
+        incoming = load_bundle(source).app_spec()
       else:
-        _, incoming = update_bundle(app, ctx)
-      return views.manifest_diff_view(loaded, incoming)
+        source, incoming = update_bundle(app, ctx)
+      return source_diff_view(
+        loaded, incoming, ctx.loaded_paths(app).manifest_path, source
+      )
 
   @app.get("/apps/{app_id}/net", tags=["apps"])
   def get_app_net(app_id: str, ctx: Ctx) -> dict:

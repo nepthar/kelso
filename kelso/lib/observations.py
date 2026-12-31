@@ -15,6 +15,7 @@ from kelso.lib.store import FAILURE, REKEY_FIELD, STOPPED_BY_OPERATOR
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
+  from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso")
 
@@ -82,7 +83,7 @@ class AppObservation:
   last_action: str | None
   changes_pending: bool = False
   loaded_version: str | None = None
-  source_version: str | None = None
+  source_spec: AppSpec | None = None
   newer_images: tuple[str, ...] = ()
   # `kelso up` leaves it stopped.
   stopped: bool = False
@@ -112,9 +113,11 @@ class AppObservation:
 
   @property
   def update_version(self) -> str | None:
-    if not self.loaded or self.source_version in (None, self.loaded_version):
+    if not self.loaded or self.source_spec is None:
       return None
-    return self.source_version
+    if self.source_spec.version == self.loaded_version:
+      return None
+    return self.source_spec.version
 
   @property
   def known(self) -> bool:
@@ -164,12 +167,12 @@ def _bundle_path(app_id: AppID, ctx: KelsoCtx) -> Path | None:
   return entry.path if entry else None
 
 
-def _source_version(origin: Path | None) -> str | None:
+def _source_spec(origin: Path | None) -> AppSpec | None:
   if origin is None or not origin.exists():
     return None
   try:
-    return load_bundle(origin).app_spec().version
-  except ValueError:
+    return load_bundle(origin).app_spec()
+  except (OSError, ValueError):
     return None
 
 
@@ -256,8 +259,8 @@ def collect_observations(
       last_action=action[1] if action else None,
       changes_pending=pending.any,
       loaded_version=store.get_meta("loaded_version") if store is not None else None,
-      source_version=(
-        _source_version(inventory.origins[app_id]) if store is not None else None
+      source_spec=(
+        _source_spec(inventory.origins[app_id]) if store is not None else None
       ),
       newer_images=tuple(store.get_meta(NEWER_IMAGES) or ()) if store else (),
       stopped=bool(store.get_meta(STOPPED_BY_OPERATOR)) if store else False,

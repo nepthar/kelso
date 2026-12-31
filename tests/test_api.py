@@ -133,22 +133,47 @@ def test_catalog_lists_available_apps_grouped_by_source(kelso_env, client):
   assert apps["routes-demo"]["configured"] == "ready"
 
 
-def test_catalog_reports_loaded_and_manifest_drift(kelso_env, client, jobs):
-  assert catalog_apps(client)[APP]["state"] == "available"
-  assert catalog_apps(client)[APP]["manifest_stale"] is False
+@pytest.mark.parametrize("markdown", [False, True], ids=["folder", "cloudflared"])
+def test_catalog_reports_loaded_and_manifest_drift(kelso_env, client, jobs, markdown):
+  app = "net.klso.cloudflared" if markdown else APP
+  if markdown:
+    source = Path(__file__).resolve().parents[1] / "apps" / f"{app}.klso.md"
+    manifest = kelso_env.local_repo / source.name
+    shutil.copyfile(source, manifest)
+  else:
+    manifest = bundle_manifest(kelso_env)
+  assert catalog_apps(client)[app]["state"] == "available"
+  assert catalog_apps(client)[app]["manifest_stale"] is False
 
-  finish(client, jobs, "load", {"app": APP})
-  assert catalog_apps(client)[APP]["state"] == "loaded"
-  assert catalog_apps(client)[APP]["manifest_stale"] is False
+  finish(client, jobs, "load", {"app": app})
+  assert catalog_apps(client)[app]["state"] == "loaded"
+  assert catalog_apps(client)[app]["manifest_stale"] is False
 
-  manifest = bundle_manifest(kelso_env)
+  manifest.write_text(manifest.read_text().replace("[app]", "[app]\n# new comment", 1))
+  assert catalog_apps(client)[app]["manifest_stale"] is False
+  assert "needs_reload" not in client.get(f"/apps/{app}").json()["lists"]
+  view = client.get(f"/apps/{app}@local/diff").json()
+  assert view["changes"] == []
+  assert "+# new comment" in view["text_diff"].splitlines()
+  assert view["text_diff"] in kelso_env.run("diff", app).stdout
+
   manifest.write_text(
-    manifest.read_text() + "\n# a comment the loaded copy has not seen\n"
+    re.sub(
+      r"(?m)^display_name\s*=.*",
+      'display_name = "Renamed"',
+      manifest.read_text(),
+      count=1,
+    )
   )
-  assert catalog_apps(client)[APP]["manifest_stale"] is True
+  assert catalog_apps(client)[app]["manifest_stale"] is True
+  assert "needs_reload" in client.get(f"/apps/{app}").json()["lists"]
+  assert (
+    client.get(f"/apps/{app}@local/diff").json()["changes"][0]["after"] == "Renamed"
+  )
 
-  finish(client, jobs, "load", {"app": APP})
-  assert catalog_apps(client)[APP]["manifest_stale"] is False
+  finish(client, jobs, "load", {"app": app})
+  assert catalog_apps(client)[app]["manifest_stale"] is False
+  assert "text_diff" not in client.get(f"/apps/{app}@local/diff").json()
 
 
 def test_catalog_groups_a_second_repo(kelso_env, client):

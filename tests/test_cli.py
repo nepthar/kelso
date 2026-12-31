@@ -240,6 +240,11 @@ def test_status_app_notes_when_the_source_manifest_has_drifted(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   source = kelso_env.local_repo / f"{BASIC}.klso" / "manifest.toml"
   source.write_text(source.read_text() + "\n# edited after loading\n")
+  inspected = kelso_env.run("status", BASIC)
+  assert inspected.returncode == 0, inspected.stderr
+  assert "manifest has changed" not in inspected.stdout
+
+  source.write_text(source.read_text().replace("Basic Features", "Renamed App"))
 
   inspected = kelso_env.run("status", BASIC)
   assert inspected.returncode == 0, inspected.stderr
