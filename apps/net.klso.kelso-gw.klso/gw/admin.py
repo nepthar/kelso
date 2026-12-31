@@ -8,6 +8,7 @@ import re
 import time
 from datetime import datetime
 from typing import Literal, NamedTuple
+from urllib.parse import urlencode
 
 import api
 import caa_setup
@@ -430,7 +431,19 @@ def build_admin(gw) -> FastAPI:
     )
 
   @admin.get("/admin/live")
-  async def admin_live(request: Request, show: rules.Show = "all"):
+  async def admin_live(
+    request: Request,
+    show: rules.Show = "all",
+    span: Literal["day", "week", "month"] = "day",
+  ):
+    _, hours, lasted = metrics.SPANS[span]
+
+    def tab(key):
+      query = ({"span": key} if key != "day" else {}) | (
+        {"show": show} if show != "all" else {}
+      )
+      return "/admin/live" + ("?" + urlencode(query) if query else "")
+
     return _admin_page(
       request,
       "live.html",
@@ -441,7 +454,10 @@ def build_admin(gw) -> FastAPI:
         | {h for a in routes.loaded().values() for h in a.routes}
       ),
       top_addresses=store.top_addresses(int(time.time() - 86400) // 3600 * 3600),
-      history=await asyncio.to_thread(gw.metrics.history),
+      history=await asyncio.to_thread(gw.metrics.history, hours),
+      spans=[(key, label, tab(key)) for key, (label, _, _) in metrics.SPANS.items()],
+      span=span,
+      lasted=lasted,
       relay_set=bool(store.settings.get("relay_address")),
     )
 

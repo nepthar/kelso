@@ -320,7 +320,8 @@ Settings and Manual under **Advanced**.
   status to see why a grant may be inactive. A grant without a current route
   on the sign-in domain can only be removed.
 - **Live** sorts routes by outgoing response bytes per second, including
-  streams and WebSockets. Click a column heading to change the sort order.
+  streams and WebSockets. Click a column heading to change the sort order,
+  or a row to list only that host's requests.
   A dash means no rate is available yet. Live also shows
   the busiest addresses and the latest 100 matching entries by event time.
   Relay refusals arrive in batches and appear at the time they happened.
@@ -387,8 +388,8 @@ Settings and Manual under **Advanced**.
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
-Live page graphs the last 24 hours of them: requests, sign-in attempts, and
-throttled requests by app, meaning every `429` from a per-address limit or a
+Live page graphs the last day, week or month of them: requests, sign-in
+attempts, and throttled requests by app, meaning every `429` from a per-address limit or a
 sign-in refused for a lockdown, with
 an app left out until it has been throttled. The frontend answers for a
 locked-down app, and for an address it is turning away, without counting those.

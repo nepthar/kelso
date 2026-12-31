@@ -11,6 +11,9 @@ if (requests) {
     location.href = "/admin/rules";
   });
   const traffic = document.getElementById("route-traffic").tBodies[0];
+  const filters = document.getElementById("requests-filters");
+  const only = filters.querySelector("[name=host]");
+  const anyHost = document.getElementById("requests-any-host");
   const number = new Intl.NumberFormat();
   let previous, latest = [], key = "rate", direction = -1;
   const compare = new Intl.Collator(undefined, {numeric: true});
@@ -54,9 +57,25 @@ if (requests) {
     const name = cell("", "name");
     name.append(link);
     tr.append(name, cell("", "mono rate"), cell(""), cell(""));
+    tr.dataset.host = host;
+    tr.classList.toggle("kept", host === only.value);
     byHost.set(host, tr);
     return tr;
   }
+  // A row lists only its host's requests; the same row again lists every host's.
+  traffic.addEventListener("click", event => {
+    const host = event.target.closest("tr")?.dataset.host;
+    if (!host || event.target.closest("a") || window.getSelection().toString()) return;
+    showHost(host === only.value ? "" : host);
+  });
+  function showHost(host) {
+    if (![...only.options].some(o => o.value === host)) only.add(new Option(host));
+    only.value = host;
+    only.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  anyHost.addEventListener("click", () => showHost(""));
+  // The browser can bring a picked host back with the page.
+  anyHost.hidden = !only.value;
   function renderTraffic() {
     latest.sort(order);
     const hosts = new Set(latest.map(r => r.host));
@@ -85,11 +104,12 @@ if (requests) {
     });
   }
   // Which requests to list; changing one starts the list again.
-  const filters = document.getElementById("requests-filters");
   function query() {
     return new URLSearchParams([...filters.querySelectorAll("select")].map(s => [s.name, s.value])).toString();
   }
   filters.addEventListener("change", () => {
+    anyHost.hidden = !only.value;
+    for (const [host, tr] of byHost) tr.classList.toggle("kept", host === only.value);
     displayed = null;
     body.replaceChildren();
     requests.hidden = true;

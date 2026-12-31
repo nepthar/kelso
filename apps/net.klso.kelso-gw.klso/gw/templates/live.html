@@ -1,10 +1,17 @@
 {% extends "frame.html" %}
 {% from "macros.html" import graph %}
 {% from "shared.html" import card, empty %}
+{% block subnav %}
+<nav class="linetabs" aria-label="Time the graphs cover">
+  {%- for key, label, href in spans %}
+  <a href="{{ href }}"{% if key == span %} aria-current="page"{% endif %}>{{ label }}</a>
+  {%- endfor %}
+</nav>
+{% endblock %}
 {% block content %}
 <div class="live-top">
 <div class="stack">
-{% call card("Route traffic", note="Response bytes per second") %}
+{% call card("Route traffic", note="Response bytes per second. Click a row to list only its requests.") %}
 <div class="scroll rows-5"><table id="route-traffic">
   <thead><tr>
   {% for key, label in [("host", "Host"), ("rate", "Bytes/sec"), ("app", "App"), ("state", "Access")] %}
@@ -29,14 +36,14 @@
 {% endif %}
 {% endcall %}
 {% if history and relay_set %}
-{% call card("Relay", note="The last 24 hours") %}
-<div class="card-body relay-graph" data-since="{{ history.since }}" data-until="{{ history.until }}">{{ graph(history.relay) }}</div>
+{% call card("Relay", note="The last " ~ lasted) %}
+<div class="card-body relay-graph" data-since="{{ history.since }}" data-until="{{ history.until }}">{{ graph(history.relay, lasted) }}</div>
 {% endcall %}
 {% endif %}
 </div>
-{% call card("History", note="The last 24 hours, by app") %}
+{% call card("History", note="The last " ~ lasted ~ ", by app") %}
 {% if history %}
-<div class="graphs tall" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
+<div class="graphs tall" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g, lasted) }}{% endfor %}</div>
 {% else %}
 {{ empty("History needs kelsod.") }}
 {% endif %}
@@ -47,6 +54,7 @@
   <label>Show <select name="show">{% for value, label in [("all", "all"), ("allowed", "allowed"), ("denied", "denied")] %}<option value="{{ value }}"{{ " selected" if show == value }}>{{ label }}</option>{% endfor %}</select></label>
   <label>Host <select name="host"><option value="">all</option>{% for h in hosts %}<option>{{ h }}</option>{% endfor %}</select></label>
   <label>From <select name="from"><option value="">all</option><option value="lan">LAN</option><option value="internet">internet</option></select></label>
+  <button type="button" class="link" id="requests-any-host" hidden>Show every host</button>
 </div>
 <p class="card-body muted" id="requests-stamp" hidden></p>
 <div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests" hidden>

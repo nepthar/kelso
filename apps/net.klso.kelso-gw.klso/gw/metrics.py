@@ -26,6 +26,12 @@ KINDS = {
   # The gateway signing a visitor in to an app: only what went wrong.
   "app_account": ("denied", "error"),
 }
+# What Live's graphs can cover: the tab, the hours, and the words for them.
+SPANS = {
+  "day": ("Day", 24, "24 hours"),
+  "week": ("Week", 168, "7 days"),
+  "month": ("Month", 720, "30 days"),
+}
 REASON_LENGTH = 300
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"
@@ -289,13 +295,13 @@ class Metrics:
     ]
     return "\n".join(out) + "\n"
 
-  def _ask_kelsod(self) -> dict:
+  def _ask_kelsod(self, hours: int) -> dict:
     if not self._socket:
       raise RuntimeError("no metrics socket")
     conn = apps._UnixConnection(self._socket, timeout=3)
     prefix = quote(f"app/{self._app_id}/", safe="")
     try:
-      conn.request("GET", f"/metrics?prefix={prefix}&hours=24")
+      conn.request("GET", f"/metrics?prefix={prefix}&hours={hours}")
       response = conn.getresponse()
       body = json.loads(response.read())
     finally:
@@ -304,9 +310,9 @@ class Metrics:
       raise RuntimeError(f"kelsod answered {response.status}")
     return body
 
-  def history(self) -> History | None:
+  def history(self, hours: int) -> History | None:
     try:
-      reply = self.fetch()
+      reply = self.fetch(hours)
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
@@ -340,13 +346,18 @@ class Metrics:
       return None
 
 
+# A point covers up to a day, so its mean would hide a short flood.
+def _high(point: dict) -> float:
+  return point.get("max", point["v"])
+
+
 def _sum(metrics: dict, prefix: str, name: str) -> list[tuple[int, float]]:
   buckets: dict[int, float] = {}
   for key, points in metrics.items():
     if key.removeprefix(prefix).partition("{")[0] != name:
       continue
     for point in points:
-      buckets[point["t"]] = buckets.get(point["t"], 0.0) + point["v"]
+      buckets[point["t"]] = buckets.get(point["t"], 0.0) + _high(point)
   return sorted(buckets.items())
 
 
@@ -358,7 +369,7 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
       continue
     buckets = found.setdefault(value[1], {})
     for p in points:
-      buckets[p["t"]] = buckets.get(p["t"], 0.0) + p["v"]
+      buckets[p["t"]] = buckets.get(p["t"], 0.0) + _high(p)
   return found
 
 
@@ -367,8 +378,11 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
 def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
   shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
   times = sorted({t for b in shown.values() for t in b})
-  if len(times) < 2:
+  if not times:
     return Graph(title, 0.0, series=[], stacked=True)
+  if len(times) == 1:
+    shown = {name: {**b, until: b.get(times[0], 0.0)} for name, b in shown.items()}
+    times.append(until)
   peak = max(sum(b.get(t, 0.0) for b in shown.values()) for t in times)
   floor = [0.0] * len(times)
   series = []
@@ -393,18 +407,24 @@ def _short(v: float) -> str:
 # its name gives.
 def _graph_lines(title, by: dict[str, list], since, until) -> Graph:
   series = [
-    (f"{name}, peak {_short(peak)}", _line(points, peak, since, until))
+    (f"{name}, peak {_short(peak)}", _line(_to_now(points, until), peak, since, until))
     for name, points in by.items()
-    if len(points) > 1 and (peak := max(v for _, v in points))
+    if points and (peak := max(v for _, v in points))
   ]
   return Graph(title, 0.0, series=series)
+
+
+# A month's first day is one point, which draws nothing until it runs to now.
+def _to_now(points, until):
+  return [*points, (until, points[0][1])] if len(points) == 1 else points
 
 
 def _line(points, peak, since, until) -> str:
   span = max(until - since, 1)
 
   def xy(t, v):
-    x = (t - since) / span * GRAPH_WIDTH
+    # kelsod's first bucket starts before `since`.
+    x = min(max((t - since) / span, 0), 1) * GRAPH_WIDTH
     y = GRAPH_HEIGHT - (v / peak * GRAPH_HEIGHT if peak else 0)
     return f"{x:.1f},{y:.1f}"
 

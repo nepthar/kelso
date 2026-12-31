@@ -1,4 +1,6 @@
-from pages.host import LANE_H, _plot, _ticks
+from pages.host import _plot
+from timeline import HEIGHT as LANE_H
+from timeline import ticks as _ticks
 
 
 def _percent(share):

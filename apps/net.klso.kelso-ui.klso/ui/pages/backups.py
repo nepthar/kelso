@@ -1,9 +1,9 @@
-from collections import Counter
 from urllib.parse import quote
 
+import timeline
 from api import api
 from fastapi import APIRouter
-from web import PageDep, api_json
+from web import PageDep, api_json, fmt_size
 
 router = APIRouter()
 
@@ -13,15 +13,24 @@ def backups(page: PageDep, app: str = ""):
   view = api("/backups")
   apps = api("/apps").get("apps", [])
   all_backups = view.get("backups") or []
-  counts = Counter(entry["app_id"] for entry in all_backups)
   selected = app.strip()
-  tabs = [("", "All", len(all_backups))] + [
-    (app_id, app_id, counts[app_id]) for app_id in sorted(counts)
-  ]
-  if selected and selected not in counts:
-    tabs.append((selected, selected, 0))
   shown = (
     [b for b in all_backups if b["app_id"] == selected] if selected else all_backups
+  )
+  marks = sorted(
+    (
+      {
+        "t": timeline.at(b["taken_at"]),
+        "share": b["app_id"],
+        "name": b["app_id"],
+        "what": b["reason"],
+        "status": fmt_size(b["size"]),
+        "routine": False,
+        "failed": False,
+      }
+      for b in all_backups
+    ),
+    key=lambda mark: mark["t"],
   )
   loaded_apps = {a["app_id"] for a in apps}
   back = (
@@ -34,7 +43,10 @@ def backups(page: PageDep, app: str = ""):
     "Backups",
     back=back,
     view={**view, "backups": shown},
-    tabs=tabs,
+    apps=sorted({*(b["app_id"] for b in all_backups), selected} - {""})
+    if all_backups
+    else [],
+    lane=timeline.week(marks, selected),
     selected_app=selected,
     loaded_apps=loaded_apps,
     listed_apps=apps,

@@ -324,8 +324,11 @@ tooltip. An info item marks nothing. A `.klso.md` adds a Bundle tab with
 the whole file.
 
 **Every other list page** (Routes, Volumes, Backups, Cron, Activity, Cleanup)
-is the header bar and one card holding one table. Cron has two underline
-tabs: Apps, the manifests' `[cron]` jobs, and Kelso, kelsod's own schedule.
+is the header bar and one card holding one table. Backups and Activity have
+a filter bar over the table with an App dropdown, and a Timeline card above
+it: the Overview's Activity lane alone, over the last 7 days. With an app
+picked, every mark dims and that app's are drawn in ink. Cron has two
+underline tabs: Apps, the manifests' `[cron]` jobs, and Kelso, kelsod's own schedule.
 Cleanup is two cards, Unused and Temp & logs (one row per app with its size
 and whether it is running), under a toolbar with a Clean button for each.
 

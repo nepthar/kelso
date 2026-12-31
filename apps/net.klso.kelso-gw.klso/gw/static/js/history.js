@@ -6,6 +6,9 @@ function whens(text) {
 }
 for (const root of roots) {
   const since = Number(root.dataset.since), until = Number(root.dataset.until);
+  const format = until - since > 8 * 86400
+    ? { month: "short", day: "numeric" }
+    : { weekday: "short", hour: "2-digit", minute: "2-digit" };
   window.scrubGraphs(
     root,
     (at) => {
@@ -13,7 +16,7 @@ for (const root of roots) {
         other.style.setProperty("--at", at);
         other.classList.add("pointing");
       }
-      whens(new Date((since + at * (until - since)) * 1000).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }));
+      whens(new Date((since + at * (until - since)) * 1000).toLocaleString([], format));
     },
     () => {
       for (const other of roots) other.classList.remove("pointing");

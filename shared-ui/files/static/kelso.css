@@ -231,3 +231,8 @@ button.switch[aria-checked="true"]::after { left: 16px; }
 .toolbar .ribbon span { font-size: 11px; line-height: 1; }
 .toolbar:has(.ribbon) { gap: 2px; padding: 3px 10px; }
 .toolbar:has(.ribbon) .toolbar-sep { height: 36px; }
+/* A row of buttons at a card's foot, or of filters over its table. */
+.card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; }
+.card-buttons form { display: inline-flex; }
+.filters { gap: 6px 16px; }
+.filters label { display: inline-flex; align-items: center; gap: 6px; }

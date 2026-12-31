@@ -1,6 +1,7 @@
 import asyncio
 import time
 
+import metrics as metrics_module
 from starlette.testclient import TestClient
 from test_visitor import MEALIE_HOST, forward_auth, post_password, setup_mealie
 
@@ -119,7 +120,7 @@ def test_live_page_with_and_without_kelsod_history(gateway, admin, visitor):
   assert "domain account" in page and "mealie" in page
 
   gateway.metrics._app_id = "net.klso.kelso-gw"
-  gateway.metrics.fetch = lambda: HISTORY
+  gateway.metrics.fetch = lambda hours: HISTORY
   live = admin.get("/admin/live").text
   assert "History needs kelsod." not in live
   # Stacked: mealie's band sits on the unrouted requests' one.
@@ -131,8 +132,44 @@ def test_live_page_with_and_without_kelsod_history(gateway, admin, visitor):
   assert '<polygon class="s0" points="0.0,100.0 3.5,0.0 3.5,100.0 0.0,100.0"/>' in live
   assert '<span class="s1">mealie</span>' in live and ">wiki<" not in live
 
-  gateway.metrics.fetch = lambda: {**HISTORY, "metrics": {}}
+  gateway.metrics.fetch = lambda hours: {**HISTORY, "metrics": {}}
   assert "None throttled" in admin.get("/admin/live").text
+
+
+def test_live_graphs_cover_a_day_a_week_or_a_month(gateway, admin):
+  asked = []
+  flood = 'app/net.klso.kelso-gw/gw_requests_total{app="mealie",class="2xx"}'
+
+  def fetch(hours):
+    asked.append(hours)
+    points = [{"t": 1000, "v": 1.0, "max": 1.0}, {"t": 87400, "v": 1.0, "max": 8.0}]
+    return {**HISTORY, "metrics": {flood: points}}
+
+  gateway.metrics._app_id = "net.klso.kelso-gw"
+  gateway.metrics.fetch = fetch
+  day = admin.get("/admin/live").text
+  assert '<a href="/admin/live" aria-current="page">Day</a>' in day
+  assert "<span>24 hours ago</span>" in day and "The last 24 hours, by app" in day
+  month = admin.get("/admin/live?span=month").text
+  assert '<a href="/admin/live?span=month" aria-current="page">Month</a>' in month
+  assert "<span>30 days ago</span>" in month and "The last 30 days, by app" in month
+  assert "Most requests, last 24 hours" in month
+  # A day's mean would hide the flood.
+  assert "peak 8" in month
+  assert asked == [24, 720]
+  assert admin.get("/admin/live?span=year").status_code == 422
+  denied = admin.get("/admin/live?show=denied&span=week").text
+  assert '<a href="/admin/live?show=denied">Day</a>' in denied
+  assert 'href="/admin/live?span=month&amp;show=denied">Month</a>' in denied
+
+
+def test_a_graph_with_one_early_point_runs_to_now():
+  # kelsod's first daily bucket starts before `since`.
+  early = {"mealie": {900: 2.0}}
+  stacked = metrics_module._graph_stacked("Requests", early, 1000, 2000)
+  assert stacked.series == [("mealie", "0.0,0.0 1000.0,0.0 1000.0,100.0 0.0,100.0")]
+  lines = metrics_module._graph_lines("Relay", {"open": [(900, 2.0)]}, 1000, 2000)
+  assert lines.series == [("open, peak 2", "0.0,0.0 1000.0,0.0")]
 
 
 def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
@@ -246,7 +283,7 @@ def test_login_burst_uses_one_transaction_and_keeps_newest_twenty(gateway):
 
 def test_refusal_rates_are_on_live_only(gateway, admin, fake_frontend):
   key = "app/net.klso.kelso-gw/"
-  gateway.metrics.fetch = lambda: {
+  gateway.metrics.fetch = lambda hours: {
     **HISTORY,
     "metrics": {
       key + "gw_blocked_total": [{"t": 1000, "v": 0.01}, {"t": 1300, "v": 0.02}],

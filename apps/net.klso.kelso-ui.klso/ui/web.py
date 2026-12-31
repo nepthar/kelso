@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 import auth
 import settings
+import timeline
 from api import ApiError, api
 from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -102,6 +103,8 @@ templates.globals.update(
   is_self=lambda app_id: bool(SELF_ID) and app_id == SELF_ID,
   NO_PASSWORD=auth.TESTING_NO_PASSWORD,
   FAVICON=favicon(*FAVICON),
+  lane_columns=timeline.COLUMNS,
+  lane_box=timeline.BOX,
 )
 templates.filters["size"] = fmt_size
 templates.filters["brand"] = brand
