@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import meter, sub, bundle_load_button %}
+{% from "macros.html" import meter, sub, bundle_load_button, lane_track %}
 {% from "shared.html" import card, status %}
 
 {% block headnote %}
@@ -33,10 +33,6 @@
 </tr>
 {%- endmacro %}
 
-{% macro ticks(marks) -%}
-{% for x, y, w, h, kind in marks %}<rect{% if kind %} class="{{ kind }}"{% endif %} x="{{ x }}" y="{{ y }}" width="{{ w }}" height="{{ h }}"/>{% endfor %}
-{%- endmacro %}
-
 {% block content %}
 {% for issue in issues %}
 <div class="notice{{ ' error' if issue.kind == 'danger' }}"><b>{{ issue.lead }}</b> {{ issue.why }} <a href="{{ issue.href }}">{{ issue.link }}</a></div>
@@ -59,14 +55,9 @@
 {#- Every track shares one time axis, so a moment is the same place in each
   (js/timeline.js draws the line through them). -#}
 {% call card('Usage', note='Point at a moment to see what kelso did then' if lane else '', cls='timeline') %}
-<div class="tracks" data-since="{{ since }}" data-until="{{ until }}" data-columns="{{ columns }}">
+<div class="tracks" data-since="{{ since }}" data-until="{{ until }}" data-columns="{{ lane_columns }}">
   {% if lane %}
-  <div class="track">
-    <div class="track-head"><h3>Activity</h3><span class="fact"><span class="mono">{{ lane.runs|length }}</span> run{{ 's' if lane.runs|length != 1 }}</span></div>
-    <div class="track-plot lane"><svg viewBox="{{ lane_box }}" preserveAspectRatio="none" aria-hidden="true"><g class="total">{{ ticks(lane.ticks) }}</g>
-      {%- for id, marks in lane.shares %}{% if marks %}<g class="share" data-share="{{ id }}">{{ ticks(marks) }}</g>{% endif %}{% endfor -%}
-    </svg><span class="cursor"></span></div>
-  </div>
+  {{ lane_track(lane, 'Activity', 'run') }}
   {% endif %}
   {% for g in gauges %}
   <div class="track">

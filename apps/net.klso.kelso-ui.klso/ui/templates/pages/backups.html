@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, tag, when %}
+{% from "macros.html" import app_filter, job_button, tag, timeline_card, when %}
 {% from "shared.html" import card, empty, notice, status %}
 
 {% block toolbar %}
@@ -10,13 +10,7 @@
 
 {% block headnote %}Backups of apps and kelso <span class="mono">{{ view.kelso_id }}</span>{% endblock %}
 
-{% block subnav %}{% if tabs|length > 1 %}
-<nav class="linetabs" aria-label="Filter by app">
-  {%- for key, label, count in tabs %}
-  <a href="/backups{{ '?app=' ~ key|urlencode if key }}"{% if key == selected_app %} aria-current="page"{% endif %}>{{ label }} <span class="mono">{{ count }}</span></a>
-  {%- endfor %}
-</nav>
-{% endif %}{% endblock %}
+{% block subnav %}{{ app_filter('/backups', tabs, selected_app) }}{% endblock %}
 
 {% block content %}
 {% set keep = view.get('keep') or {} %}
@@ -63,6 +57,8 @@
 </ul></div>{% endif %}
 {% endcall %}
 
+{% if lane %}{{ timeline_card(lane, 'Backups', 'backup') }}{% endif %}
+
 {% call card('Backups' ~ (' · ' ~ selected_app if selected_app else '')) %}
 {% if not view.backups %}
 {{ empty('No backups of ' ~ selected_app ~ ' yet.' if selected_app else 'No backups yet.') }}
@@ -93,4 +89,9 @@
 </tbody></table></div>
 {% endif %}
 {% endcall %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/graphs.js') }}"></script>
+<script type="module" src="{{ asset('js/timeline.js') }}"></script>
 {% endblock %}

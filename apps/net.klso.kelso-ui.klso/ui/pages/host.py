@@ -1,6 +1,6 @@
-from datetime import datetime
 from urllib.parse import quote
 
+import timeline
 from api import api, where
 from fastapi import APIRouter
 from status import needs_attention, percent
@@ -25,14 +25,9 @@ SPANS = {
 DISK_LEVELS = (85, 95)
 MEMORY_LEVELS = (90, 97)
 
-# Not a valid app id.
-REST = "*"
-
 CPU, MEMORY = "host_cpu_used_ratio", "host_mem_used_ratio"
 
-# kelsod keeps its newest 2000 runs, which a busy host fills in days.
-LANE_COLUMNS, LANE_H, LANE_HOURS, LANE_RUNS = 120, 10, 24, 2000
-FAILED = {"error", "failed", "killed"}
+LANE_HOURS = 24
 
 
 @router.get("/host")
@@ -137,7 +132,7 @@ def overview(page: PageDep, span: str = "day"):
     return max(total[key] - sum(u[key] or 0 for u in usage), 0)
 
   rest = {
-    "id": REST,
+    "id": timeline.REST,
     "name": "Everything else",
     "href": "",
     "shares": {
@@ -214,15 +209,9 @@ def overview(page: PageDep, span: str = "day"):
   lane = None
   if hours <= LANE_HOURS:
     names = {a["app_id"]: a.get("display_name") or a["app_id"] for a in apps}
-    runs = _runs(api(f"/activity?limit={LANE_RUNS}")["activity"], since, until, names)
-    lane = {
-      "runs": runs,
-      "ticks": _ticks(runs, since, until),
-      "shares": [
-        (u["id"], _ticks([r for r in runs if r["share"] == u["id"]], since, until))
-        for u in [*usage, rest]
-      ],
-    }
+    activity = api(f"/activity?limit={timeline.KEPT_RUNS}")["activity"]
+    runs = [m for m in timeline.runs(activity, names) if since <= m["t"] <= until]
+    lane = timeline.lane(runs, since, until, [u["id"] for u in [*usage, rest]])
 
   idle = [u for u in usage if u["cpu"] is None and u["memory"] is None]
   if len(idle) < 2:
@@ -235,8 +224,6 @@ def overview(page: PageDep, span: str = "day"):
     lane=lane,
     since=since,
     until=until,
-    columns=LANE_COLUMNS,
-    lane_box=f"0 0 {GRAPH_W} {LANE_H}",
     where=where(),
     uptime=_uptime(host.get("uptime_seconds")),
     issues=_issues(host, apps, memory_now, memory_level, disks),
@@ -264,49 +251,6 @@ def _starters():
     for b in c.get("apps") or []
     if b.get("state") == "available" and b.get("configured") is not None
   ]
-
-
-def _runs(activity, since, until, names):
-  runs = []
-  for run in activity:
-    t = int(datetime.fromisoformat(run["ts"]).timestamp())
-    if not since <= t <= until:
-      continue
-    app_id = run.get("app_id")
-    job = (run.get("args") or {}).get("job")
-    runs.append(
-      {
-        # kelsod stamps a run when it ends.
-        "t": t,
-        "ms": run.get("duration_ms") or 0,
-        "share": app_id or REST,
-        "name": names.get(app_id, app_id) if app_id else "kelso",
-        "what": f"{run['verb']} {job}" if job else run["verb"],
-        "status": run.get("status") or "",
-        "by": run.get("started_by") or "",
-        "routine": run["verb"] == "cron",
-        "failed": run.get("status") in FAILED,
-      }
-    )
-  return runs[::-1]
-
-
-def _ticks(runs, since, until):
-  wide = max(until - since, 1)
-  columns = {}
-  for run in runs:
-    column = min(int((run["t"] - since) / wide * LANE_COLUMNS), LANE_COLUMNS - 1)
-    columns.setdefault(column, []).append(run)
-  across = GRAPH_W / LANE_COLUMNS
-  ticks = []
-  for column, here in sorted(columns.items()):
-    notable = sum(1 for r in here if not r["routine"] or r["failed"])
-    high = LANE_H * (min(notable, 4) + 1) // 5 if notable else LANE_H * 3 // 10
-    kind = "failed" if any(r["failed"] for r in here) else "" if notable else "routine"
-    ticks.append(
-      (f"{column * across + 1:g}", LANE_H - high, f"{across - 2:g}", high, kind)
-    )
-  return ticks
 
 
 def _buckets(points, every):

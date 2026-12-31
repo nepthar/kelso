@@ -1,13 +1,17 @@
 {% extends "frame.html" %}
-{% from "macros.html" import run_status, when, log_button %}
-{% from "shared.html" import empty %}
+{% from "macros.html" import app_filter, run_status, when, log_button, timeline_card %}
+{% from "shared.html" import card, empty %}
 
 {% block headnote %}Recent app-related activities and output{% endblock %}
 
+{% block subnav %}{{ app_filter('/activity', tabs, selected_app) }}{% endblock %}
+
 {% block content %}
-<section class="card">
+{% if lane %}{{ timeline_card(lane, 'Activity', 'run') }}{% endif %}
+
+{% call card('Activity' ~ (' · ' ~ selected_app if selected_app else ''), note='The newest ' ~ runs|length ~ ' of ' ~ total if total > runs|length else '') %}
 {% if not runs %}
-{{ empty('Nothing recorded yet. Anything that changes an app or kelso lands here.') }}
+{{ empty('Nothing recorded for ' ~ selected_app ~ ' yet.' if selected_app else 'Nothing recorded yet. Anything that changes an app or kelso lands here.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
   <th>Verb</th><th>App</th><th>When</th><th>By</th><th>Status</th><th>Took</th><th class="act"></th>
@@ -26,5 +30,10 @@
 {% endfor %}
 </tbody></table></div>
 {% endif %}
-</section>
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/graphs.js') }}"></script>
+<script type="module" src="{{ asset('js/timeline.js') }}"></script>
 {% endblock %}

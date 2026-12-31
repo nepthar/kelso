@@ -42,7 +42,8 @@ if (timeline) {
     });
     tip.replaceChildren(line(clock(since + at * (until - since)), "lane-tip-when"));
     here.slice(0, MOST).forEach((run) => {
-      const words = [run.what, run.name, run.status, seconds(run.ms)];
+      const words = [run.what, run.name, run.status];
+      if ("ms" in run) words.push(seconds(run.ms));
       if (run.by) words.push("by " + run.by);
       tip.append(line(words.join("  "), run.failed ? "failed" : run.routine ? "routine" : ""));
     });

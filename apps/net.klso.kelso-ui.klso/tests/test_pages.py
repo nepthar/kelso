@@ -585,6 +585,41 @@ def test_activity_says_who_started_each_run(client, fake):
   assert '<td class="muted"></td>' in older
 
 
+def test_activity_filters_by_app_and_keeps_kelso_runs_under_all(client, fake):
+  everything = client.get("/activity").text
+  assert 'href="/activity?app=immich"' in everything
+  assert 'href="/activity?app=kelso"' in everything
+  assert ">repo-update<" in everything and ">restart<" in everything
+  assert '<span class="mono">9</span> runs' in _track(everything, "Activity")
+  assert '<div class="tracks" data-since=' in everything
+
+  immich = client.get("/activity?app=immich").text
+  rows = immich.split("<tbody>")[-1].split("<tr>")[1:]
+  assert [re.search(r'class="name">([^<]*)<', row)[1] for row in rows] == [
+    "cron",
+    "restart",
+    "start",
+  ]
+  lane = _track(immich, "Activity")
+  assert '<span class="mono">3</span> runs' in lane
+  assert '<g class="share shown" data-share="immich"><rect' in lane
+  assert 'class="tracks sharing"' in immich and 'data-share="immich"' in immich
+
+  kelso = client.get("/activity?app=kelso").text
+  assert kelso.split("<tbody>")[-1].count("<tr>") == 2
+  assert '<g class="share shown" data-share="*">' in _track(kelso, "Activity")
+  assert "Nothing recorded for mealie2 yet." in client.get("/activity?app=mealie2").text
+
+
+def test_activity_lists_the_newest_hundred_runs(client, fake, monkeypatch):
+  run = fakekelsod.ACTIVITY["activity"][1]
+  monkeypatch.setitem(fakekelsod.GET, "/activity?limit=2000", {"activity": [run] * 130})
+  text = client.get("/activity").text
+  assert "The newest 100 of 130" in text
+  assert text.split("<tbody>")[-1].count("<tr>") == 100
+  assert '<span class="mono">130</span> runs' in _track(text, "Activity")
+
+
 def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, fake):
   table = client.get("/cron").text.split("<tbody>")[1].split("</tbody>")[0]
   above, below = table.split('<tr class="now-cursor">')
@@ -1362,6 +1397,21 @@ def test_backups_filter_and_restore_preview_ui(client, fake):
   assert len(rows) == 1
   assert "20260923-030000" in rows[0]
   assert 'href="/apps/kelso-ui"' in filtered
+
+  assert '<span class="mono">2</span> backups' in _track(all_page, "Backups")
+  lane = _track(filtered, "Backups")
+  assert '<span class="mono">1</span> backup<' in lane
+  assert '<g class="share shown" data-share="kelso-ui"><rect' in lane
+  marks = json.loads(filtered.split('id="lane-runs">')[1].split("</script>")[0])
+  assert marks[1] == {
+    "t": 1790132400,
+    "share": "kelso-ui",
+    "name": "kelso-ui",
+    "what": "scheduled",
+    "status": "47.1 KB",
+    "routine": False,
+    "failed": False,
+  }
 
   empty = client.get("/backups?app=mealie").text
   assert "No backups of mealie yet." in empty

@@ -26,6 +26,12 @@ KINDS = {
   # The gateway signing a visitor in to an app: only what went wrong.
   "app_account": ("denied", "error"),
 }
+# What Live's graphs can cover: the tab, the hours, and the words for them.
+SPANS = {
+  "day": ("Day", 24, "24 hours"),
+  "week": ("Week", 168, "7 days"),
+  "month": ("Month", 720, "30 days"),
+}
 REASON_LENGTH = 300
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"
@@ -289,13 +295,13 @@ class Metrics:
     ]
     return "\n".join(out) + "\n"
 
-  def _ask_kelsod(self) -> dict:
+  def _ask_kelsod(self, hours: int) -> dict:
     if not self._socket:
       raise RuntimeError("no metrics socket")
     conn = apps._UnixConnection(self._socket, timeout=3)
     prefix = quote(f"app/{self._app_id}/", safe="")
     try:
-      conn.request("GET", f"/metrics?prefix={prefix}&hours=24")
+      conn.request("GET", f"/metrics?prefix={prefix}&hours={hours}")
       response = conn.getresponse()
       body = json.loads(response.read())
     finally:
@@ -304,9 +310,9 @@ class Metrics:
       raise RuntimeError(f"kelsod answered {response.status}")
     return body
 
-  def history(self) -> History | None:
+  def history(self, hours: int) -> History | None:
     try:
-      reply = self.fetch()
+      reply = self.fetch(hours)
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
@@ -340,13 +346,18 @@ class Metrics:
       return None
 
 
+# A point covers up to a day, so its mean would hide a short flood.
+def _high(point: dict) -> float:
+  return point.get("max", point["v"])
+
+
 def _sum(metrics: dict, prefix: str, name: str) -> list[tuple[int, float]]:
   buckets: dict[int, float] = {}
   for key, points in metrics.items():
     if key.removeprefix(prefix).partition("{")[0] != name:
       continue
     for point in points:
-      buckets[point["t"]] = buckets.get(point["t"], 0.0) + point["v"]
+      buckets[point["t"]] = buckets.get(point["t"], 0.0) + _high(point)
   return sorted(buckets.items())
 
 
@@ -358,7 +369,7 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
       continue
     buckets = found.setdefault(value[1], {})
     for p in points:
-      buckets[p["t"]] = buckets.get(p["t"], 0.0) + p["v"]
+      buckets[p["t"]] = buckets.get(p["t"], 0.0) + _high(p)
   return found
 
 

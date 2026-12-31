@@ -1,9 +1,11 @@
 import os
+from collections import Counter
 from typing import Annotated, NamedTuple
 from urllib.parse import urlencode
 
 import auth
 import settings
+import timeline
 from api import ApiError, api
 from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -82,6 +84,15 @@ def nav_active(path):
   return max(matches, key=lambda i: len(i.href), default=None)
 
 
+# (key, label, count) for an All tab and one for each app, as `app_filter` draws.
+def app_tabs(app_ids, selected):
+  counts = Counter(app_ids)
+  tabs = [("", "All", len(app_ids))] + [(a, a, counts[a]) for a in sorted(counts)]
+  if selected and selected not in counts:
+    tabs.append((selected, selected, 0))
+  return tabs
+
+
 def fmt_size(n):
   if n is None:
     return ""
@@ -102,6 +113,8 @@ templates.globals.update(
   is_self=lambda app_id: bool(SELF_ID) and app_id == SELF_ID,
   NO_PASSWORD=auth.TESTING_NO_PASSWORD,
   FAVICON=favicon(*FAVICON),
+  lane_columns=timeline.COLUMNS,
+  lane_box=timeline.BOX,
 )
 templates.filters["size"] = fmt_size
 templates.filters["brand"] = brand

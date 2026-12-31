@@ -75,6 +75,47 @@
 <time datetime="{{ ts }}">{{ ts }}</time>
 {%- endmacro %}
 
+{#- An All tab and one for each app, from `web.app_tabs`, for a page's subnav. -#}
+{% macro app_filter(path, tabs, selected) -%}
+{% if tabs|length > 1 %}
+<nav class="linetabs" aria-label="Filter by app">
+  {%- for key, label, count in tabs %}
+  <a href="{{ path }}{{ '?app=' ~ key|urlencode if key }}"{% if key == selected %} aria-current="page"{% endif %}>{{ label }} <span class="mono">{{ count }}</span></a>
+  {%- endfor %}
+</nav>
+{% endif %}
+{%- endmacro %}
+
+{#- One track of a `.tracks`: a mark where each of `lane.runs` happened, from
+  `timeline.lane`. `shown` is the share drawn over the rest from the start;
+  js/usage.js shows the others. -#}
+{% macro lane_track(lane, title, noun, shown="") -%}
+{% set count = (lane.runs|selectattr('share', 'equalto', shown)|list if shown else lane.runs)|length %}
+<div class="track">
+  <div class="track-head"><h3>{{ title }}</h3><span class="fact"><span class="mono">{{ count }}</span> {{ noun }}{{ 's' if count != 1 }}</span></div>
+  <div class="track-plot lane"><svg viewBox="{{ lane_box }}" preserveAspectRatio="none" aria-hidden="true"><g class="total">{{ _ticks(lane.ticks) }}</g>
+    {%- for id, marks in lane.shares %}{% if marks %}<g class="share{{ ' shown' if id == shown }}" data-share="{{ id }}">{{ _ticks(marks) }}</g>{% endif %}{% endfor -%}
+  </svg><span class="cursor"></span></div>
+</div>
+{%- endmacro %}
+
+{% macro _ticks(marks) -%}
+{% for x, y, w, h, kind in marks %}<rect{% if kind %} class="{{ kind }}"{% endif %} x="{{ x }}" y="{{ y }}" width="{{ w }}" height="{{ h }}"/>{% endfor %}
+{%- endmacro %}
+
+{#- A lane in a card of its own, from `timeline.whole`. The page loads
+  js/graphs.js and js/timeline.js. -#}
+{% macro timeline_card(lane, title, noun) -%}
+{% call card('Timeline', note='Point at a moment to see what happened then', cls='timeline') %}
+<div class="tracks{{ ' sharing' if lane.shown }}" data-since="{{ lane.since }}" data-until="{{ lane.until }}" data-columns="{{ lane_columns }}"{% if lane.shown %} data-share="{{ lane.shown }}"{% endif %}>
+  {{ lane_track(lane, title, noun, lane.shown) }}
+  <div class="track axis"><div class="track-head"></div><div class="graph-axis"><span>{{ when(lane.start) }}</span><span>now</span></div></div>
+  <div class="lane-tip" hidden></div>
+</div>
+{% endcall %}
+<script type="application/json" id="lane-runs">{{ lane.runs|tojson }}</script>
+{%- endmacro %}
+
 {#- The Manifest card. `doc` and `error` are `tomlview.parse` of the manifest:
   the text set out for reading, or the text as written under why it could not
   be. `bundle` adds a tab for a .klso.md whole, whose page loads highlight.js.

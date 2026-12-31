@@ -884,6 +884,8 @@ LANE = {
       "args": {"job": EVIL},
       "status": "ok",
       "duration_ms": 100,
+      "log": "x.log",
+      "available": False,
       "started_by": "cron",
     },
     {
@@ -892,6 +894,8 @@ LANE = {
       "verb": "scheduled-backup",
       "status": "error",
       "duration_ms": 60000,
+      "log": "x.log",
+      "available": False,
       "started_by": "kelsod",
     },
     {
@@ -901,6 +905,8 @@ LANE = {
       "args": {"job": "tidy"},
       "status": "ok",
       "duration_ms": 200,
+      "log": "x.log",
+      "available": False,
       "started_by": "cron",
     },
     {
@@ -909,6 +915,8 @@ LANE = {
       "verb": "restart",
       "status": "ok",
       "duration_ms": 4000,
+      "log": "x.log",
+      "available": False,
       "started_by": "kelso_ui",
     },
     {
@@ -917,6 +925,8 @@ LANE = {
       "verb": "start",
       "status": "ok",
       "duration_ms": 900,
+      "log": "x.log",
+      "available": False,
       "started_by": "cli",
     },
   ]
@@ -1013,8 +1023,11 @@ GET = {
   "/gateway-providers/web/config-request": PROVIDER_CONFIG,
   "/gateway-providers/web/routes": PUBLISHED_ROUTES,
   "/gateway-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
-  "/activity?limit=100": ACTIVITY,
-  "/activity?limit=2000": LANE,
+  "/activity?limit=2000": {
+    "activity": sorted(
+      LANE["activity"] + ACTIVITY["activity"], key=lambda run: run["ts"], reverse=True
+    )
+  },
   "/cron": CRON,
   "/builtins": BUILTINS,
   "/cleanup": CLEANUP,

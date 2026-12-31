@@ -16,13 +16,14 @@
 {% endcall %}
 {%- endmacro %}
 
-{#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
-{% macro graph(g) -%}
+{#- A History graph from metrics.Graph: time runs left to right, peak at the
+  top. `lasted` is the time it covers, such as "24 hours". -#}
+{% macro graph(g, lasted) -%}
 <figure class="graph">
 <figcaption><span>{{ g.title }}</span>{% if g.series and g.stacked %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
 {% if g.series -%}
 <div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for name, band in g.series %}<{{ "polygon" if g.stacked else "polyline" }} class="s{{ loop.index0 % 6 }}" points="{{ band }}"/>{% endfor %}</svg><span class="cursor"></span></div>
-<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
+<div class="graph-axis"><span>{{ lasted }} ago</span><span class="graph-when"></span><span>now</span></div>
 <div class="graph-key">{% for name, band in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ name }}</span>{% endfor %}</div>
 {%- else -%}
 <div class="graph-plot graph-lone"><span class="muted">{{ "None throttled" if "Throttled" in g.title else "None yet" }}</span></div>

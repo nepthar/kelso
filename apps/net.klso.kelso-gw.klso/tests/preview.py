@@ -333,9 +333,11 @@ fake.rules = [
 look(gw)
 
 
-def history():
-  since = hour - 23 * 3600
-  ts = range(since, hour + 3600, 300)
+def history(hours):
+  since = hour + 3600 - hours * 3600
+  ts = range(
+    since, hour + 3600, 300 if hours <= 24 else 3600 if hours <= 168 else 86400
+  )
   wave = [(t, 1 + math.sin((t - since) / 86400 * 2 * math.pi)) for t in ts]
   key = "app/net.klso.kelso-gw/"
   return {
