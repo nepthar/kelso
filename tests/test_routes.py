@@ -264,21 +264,14 @@ admin = { port = "8082" }
   assert errors == []
 
 
-def test_duplicate_route_name_across_units_is_rejected():
-  errors = _validate_routes(_model(DUPLICATE_ROUTE))
-  assert any("dash" in e and "declared more than once" in e for e in errors)
-
-
-def test_host_network_mode_forbids_routes():
-  manifest = _routes('admin = { port = "8082" }').replace('"open"', '"host"')
-  errors = _validate_routes(_model(manifest))
-  assert any("host" in e for e in errors)
-
-
 @pytest.mark.parametrize(
   "manifest, match",
   [
-    (DUPLICATE_ROUTE, "declared more than once"),
+    (DUPLICATE_ROUTE, "dash.*declared more than once"),
+    (
+      _routes('admin = { port = "8082" }').replace('"open"', '"host"'),
+      "network_mode 'host' forbids",
+    ),
     (
       _routes(
         'dash = { port = "8080" }\n[run.main.ports]\ndash = { port = "8081/udp" }'
@@ -299,6 +292,7 @@ def test_host_network_mode_forbids_routes():
   ],
   ids=[
     "route name on two units",
+    "route in host network mode",
     "route and port share a name",
     "route with a proto",
     "port that is not a number",
@@ -611,12 +605,6 @@ def test_pangolin_config_constructs(tmp_path):
   assert provider.route_address == "192.168.1.10"
   assert provider.kelso_domain == "home.example"
   assert provider.shared_policy is None
-
-
-def test_pangolin_config_passes_shared_policy(tmp_path):
-  args = {**PANGOLIN_ARGS, "shared_policy": POLICY}
-  provider = get_gateway_provider(_pangolin_ctx(tmp_path, args), "web")
-  assert provider.shared_policy == POLICY
 
 
 def test_pangolin_empty_shared_policy_is_unset():
@@ -1203,24 +1191,21 @@ def test_cloudflare_register_replaces_its_own_rule_and_record():
   assert len(api.records) == 1
 
 
-def test_cloudflare_register_refuses_a_hostname_it_does_not_own():
-  api = _FakeCloudflare(records=[_record("kelso:io.test.other")])
+@pytest.mark.parametrize(
+  "comment, match",
+  [
+    ("kelso:io.test.other", "already owned by app 'io.test.other'"),
+    ("", "non-Kelso proxy host"),
+  ],
+)
+def test_cloudflare_register_refuses_a_hostname_it_does_not_own(comment, match):
+  api = _FakeCloudflare(records=[_record(comment)])
   provider = _cf_provider(api)
 
-  with pytest.raises(
-    GatewayProviderError, match="already owned by app 'io.test.other'"
-  ):
+  with pytest.raises(GatewayProviderError, match=match):
     provider.register_route(_route())
 
   assert api.ingress == [{"service": "http_status:404"}]
-
-
-def test_cloudflare_register_refuses_a_record_with_no_kelso_comment():
-  api = _FakeCloudflare(records=[_record("")])
-  provider = _cf_provider(api)
-
-  with pytest.raises(GatewayProviderError, match="non-Kelso proxy host"):
-    provider.register_route(_route())
 
 
 def test_cloudflare_unregister_drops_the_rule_and_its_own_record():

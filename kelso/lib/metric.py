@@ -66,8 +66,7 @@ def record_volume_sizes(ctx: KelsoCtx) -> int:
       app_volumes = app_dir / "volumes" / "app"
       if not app_volumes.is_dir():
         continue
-      # `exists` rather than `is_dir`: an app volume may name a single file
-      # (`pkg -> ../../app_bundle/package.json`), and `path_size` sizes either.
+      # Not `is_dir`: an app volume may name a single file.
       for entry in app_volumes.iterdir():
         if not entry.exists():
           continue

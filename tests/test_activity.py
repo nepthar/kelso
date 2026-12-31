@@ -10,16 +10,12 @@ import kelso.lib.docker
 from kelso.action import Action
 from kelso.lib import activity
 from kelso.lib.apps import AppID
-from kelso.lib.config import load_config
-from kelso.lib.kelso import KelsoCtx
 from tests.conftest import record_run
 
 
 @pytest.fixture
 def ctx(kelso_env):
-  cfg = load_config()
-  assert cfg is not None
-  return KelsoCtx(cfg)
+  return kelso_env.ctx()
 
 
 def _record(ctx, verb="start", app="demo.app", status=activity.OK, output="hello"):

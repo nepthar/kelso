@@ -93,22 +93,55 @@ env = { USER = "${admin_user}", PASS = "${admin_pass}", PORT = "${port}", PLAIN 
   assert env["PLAIN"] == "literal"
 
 
-def test_undeclared_env_reference_is_refused(tmp_path):
-  with pytest.raises(
-    ValueError, match="UNKNOWN references \\$\\{nope\\}, which is not declared"
-  ):
-    spec_of(
-      tmp_path,
-      """\
+APP_AND_RUN = """\
 [app]
 version = "1"
 network_mode = "open"
-
+{app}
 [run.main]
 image = "alpine"
-env = { UNKNOWN = "${nope}" }
-""",
-    )
+{rest}
+"""
+
+
+@pytest.mark.parametrize(
+  ("app", "rest", "error"),
+  [
+    (
+      "",
+      'env = { UNKNOWN = "${nope}" }',
+      r"UNKNOWN references \$\{nope\}, which is not declared",
+    ),
+    ('url = "javascript:alert(1)"', "", "must start with https://"),
+    (
+      "",
+      '[config]\nlog_level = { default = "info" }\n'
+      '[adv_config]\nlog_level = { default = "debug" }',
+      r"already declared in \[config\]",
+    ),
+    (
+      "",
+      '[commands.reindex]\ncmd = ["python", "manage.py", "reindex"]',
+      "cmd",
+    ),
+    (
+      "",
+      '[commands.bad]\ncmd = "true"\nrun_unit = "missing"',
+      "run_unit 'missing' is not declared",
+    ),
+  ],
+  ids=[
+    "undeclared env reference",
+    "app url that is not http",
+    "a name in both config sections",
+    "a command that is not a string",
+    "a command for an unknown run unit",
+  ],
+)
+def test_a_manifest_mistake_is_refused(tmp_path, app, rest, error):
+  manifest = APP_AND_RUN.replace("{app}", app).replace("{rest}", rest)
+  with pytest.raises(ValueError, match=error):
+    spec_of(tmp_path, manifest)
 
 
 def test_adv_config_declares_the_same_values_but_marked_advanced(tmp_path):
@@ -216,43 +249,6 @@ network_mode = "open"
 
 [adv_config]
 {entry}
-
-[run.main]
-image = "alpine"
-""",
-    )
-
-
-def test_app_url_must_be_http(tmp_path):
-  with pytest.raises(ValueError, match="must start with https://"):
-    spec_of(
-      tmp_path,
-      """\
-[app]
-version = "1"
-url = "javascript:alert(1)"
-network_mode = "open"
-
-[run.main]
-image = "alpine"
-""",
-    )
-
-
-def test_a_name_in_both_config_sections_is_refused(tmp_path):
-  with pytest.raises(ValueError, match="already declared in \\[config\\]"):
-    spec_of(
-      tmp_path,
-      """\
-[app]
-version = "1"
-network_mode = "open"
-
-[config]
-log_level = { default = "info" }
-
-[adv_config]
-log_level = { default = "debug" }
 
 [run.main]
 image = "alpine"
@@ -420,43 +416,6 @@ desc = "Rebuild the search index"
   reindex = spec.commands["reindex"]
   assert reindex.run_unit == "worker"
   assert reindex.cmd == "python manage.py reindex"
-
-
-def test_a_command_is_a_string(tmp_path):
-  with pytest.raises(ValueError, match="cmd"):
-    spec_of(
-      tmp_path,
-      """\
-[app]
-version = "1"
-network_mode = "open"
-
-[run.main]
-image = "alpine"
-
-[commands.reindex]
-cmd = ["python", "manage.py", "reindex"]
-""",
-    )
-
-
-def test_command_targeting_unknown_run_unit_is_rejected(tmp_path):
-  with pytest.raises(ValueError, match="run_unit 'missing' is not declared"):
-    spec_of(
-      tmp_path,
-      """\
-[app]
-version = "1"
-network_mode = "open"
-
-[run.main]
-image = "alpine"
-
-[commands.bad]
-cmd = "true"
-run_unit = "missing"
-""",
-    )
 
 
 @pytest.mark.parametrize(

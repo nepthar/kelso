@@ -1,7 +1,5 @@
 """An app's access card: what loading it gives it, shown by the CLI and kelso-ui.
-
-For a bundle, the items read the app's saved settings, so the card shows what
-loading it would give it.
+A bundle's card reads the app's saved settings too.
 """
 
 import json

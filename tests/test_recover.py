@@ -1,5 +1,3 @@
-import os
-
 from kelso.lib import backup as backup_lib
 from kelso.lib import recovery
 from kelso.lib.config import load_config_file
@@ -11,22 +9,12 @@ WORDS = " ".join(recovery.phrase(TEST_SEED))
 OTHER_WORDS = " ".join(recovery.phrase(bytes(range(50, 66))))
 
 
-def run_at(kelso_env, root, *args, **kwargs):
-  saved = os.environ["KELSO_ROOT"]
-  os.environ["KELSO_ROOT"] = str(root)
-  try:
-    return kelso_env.run(*args, **kwargs)
-  finally:
-    os.environ["KELSO_ROOT"] = saved
-
-
 def _ctx_at(root) -> KelsoCtx:
   return KelsoCtx(load_config_file(root / "config.toml"))
 
 
 def _init_with(kelso_env, root, words: str):
-  return run_at(
-    kelso_env,
+  return kelso_env.run_at(
     root,
     "system",
     "init",
@@ -76,7 +64,7 @@ def test_purge_clears_every_app_and_keeps_the_rest(kelso_env, tmp_path):
   assert refused.returncode == 2
   assert "--yes" in refused.stderr
 
-  with KelsoCtx(load_config_file(kelso_env.config)).kelso_lock("test") as db:
+  with kelso_env.ctx().kelso_lock("test") as db:
     ok = db.last_backup_run(succeeded=True)
     db.record_backup_run(
       {**ok, "run": "later", "failed": ["x: broke"]}, succeeded=False
@@ -113,7 +101,7 @@ def test_restore_under_another_phrase_says_to_rekey(kelso_env, tmp_path):
   backups = _backed_up_root(kelso_env)
   root = tmp_path / "new"
   assert _init_with(kelso_env, root, OTHER_WORDS).returncode == 0
-  refused = run_at(kelso_env, root, "restore", str(backups))
+  refused = kelso_env.run_at(root, "restore", str(backups))
   assert refused.returncode == 1
   assert "different recovery phrase" in refused.stderr
   assert "kelso secret rekey --phrase" in refused.stderr
@@ -121,7 +109,7 @@ def test_restore_under_another_phrase_says_to_rekey(kelso_env, tmp_path):
 
 def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path):
   backups = _backed_up_root(kelso_env)
-  old = KelsoCtx(load_config_file(kelso_env.config))
+  old = kelso_env.ctx()
   kelso_id = old.kelso_id()
   admin_pass = old.app_store(BASIC).stored_config("admin_pass").value
   # The old machine is gone. (The fake docker is one daemon both roots see.)
@@ -135,7 +123,7 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
   (root / "volumes" / "data").rmdir()
   (root / "volumes" / "data").symlink_to(data_disk)
 
-  restored = run_at(kelso_env, root, "restore", str(backups), "-y")
+  restored = kelso_env.run_at(root, "restore", str(backups), "-y")
   assert restored.returncode == 0, restored.stderr
   layout = restored.stdout.split("Restored kelso")[0]
   data_row = next(
@@ -155,10 +143,10 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
   assert (data_disk / BASIC / "config" / "db.txt").read_text() == "rows"
   assert ctx.is_loaded(BASIC) and ctx.is_loaded("ports-demo")
   assert (root / "backups").resolve() == backups.resolve()
-  listed = run_at(kelso_env, root, "backup", "list")
+  listed = kelso_env.run_at(root, "backup", "list")
   assert BASIC in listed.stdout
 
-  started = run_at(kelso_env, root, "start", BASIC)
+  started = kelso_env.run_at(root, "start", BASIC)
   assert started.returncode == 0, started.stderr
 
 
@@ -174,7 +162,7 @@ def test_a_state_backup_records_where_the_roots_links_pointed(kelso_env, tmp_pat
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("backup", "run").returncode == 0
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   restic = backup_lib.repository(ctx)
   [state] = backup_lib.state_backups(restic)
   recorded = tomllib.loads(restic.dump(state.id, backup_lib.LINKS_FILE, what="read"))
@@ -194,14 +182,14 @@ def test_a_layout_that_differs_asks_first(kelso_env, tmp_path):
   (root / "volumes" / "temp").rmdir()
   (root / "volumes" / "temp").symlink_to(elsewhere)
 
-  declined = run_at(kelso_env, root, "restore", str(backups), input="n\n", tty=True)
+  declined = kelso_env.run_at(root, "restore", str(backups), input="n\n", tty=True)
   assert declined.returncode == 0, declined.stderr
   assert "Nothing restored. Re-link" in declined.stdout
   assert not (root / "conf" / "apps").exists() or not any(
     (root / "conf" / "apps").iterdir()
   )
 
-  told = run_at(kelso_env, root, "restore", str(backups), "-y")
+  told = kelso_env.run_at(root, "restore", str(backups), "-y")
   assert told.returncode == 0, told.stderr
   assert "Restore anyway?" not in told.stdout
 
@@ -211,7 +199,7 @@ def test_the_same_layout_restores_without_asking(kelso_env, tmp_path):
   kelso_env.run("stop", BASIC)
   root = tmp_path / "new"
   assert _init_with(kelso_env, root, WORDS).returncode == 0
-  restored = run_at(kelso_env, root, "restore", str(backups))
+  restored = kelso_env.run_at(root, "restore", str(backups))
   assert restored.returncode == 0, restored.stderr
   assert "Restore anyway?" not in restored.stdout
   assert "same here" in restored.stdout
@@ -241,7 +229,7 @@ def test_restore_fetches_the_repos_the_restored_config_names(
   monkeypatch.setattr(repo_lib, "mirror", mirror)
   root = tmp_path / "new"
   assert _init_with(kelso_env, root, WORDS).returncode == 0
-  restored = run_at(kelso_env, root, "restore", str(backups), "-y")
+  restored = kelso_env.run_at(root, "restore", str(backups), "-y")
   assert restored.returncode == 0, restored.stderr
   assert fetched == [("demos", "github://nepthar/kelso/demo-apps@backups")]
   assert "Fetched repo demos" in restored.stdout
@@ -261,10 +249,10 @@ def test_restoring_from_the_roots_own_backups_says_so(kelso_env):
 def test_a_restored_kelso_names_the_run_it_came_from_as_its_last(kelso_env, tmp_path):
   backups = _backed_up_root(kelso_env)
   kelso_env.run("stop", BASIC)
-  run = KelsoCtx(load_config_file(kelso_env.config)).kelso_db.last_backup_run()["run"]
+  run = kelso_env.ctx().kelso_db.last_backup_run()["run"]
   root = tmp_path / "new"
   assert _init_with(kelso_env, root, WORDS).returncode == 0
-  assert run_at(kelso_env, root, "restore", str(backups), "-y").returncode == 0
+  assert kelso_env.run_at(root, "restore", str(backups), "-y").returncode == 0
   restored = backup_lib.backup_health(_ctx_at(root))
   assert restored.last_run["run"] == run
   assert backup_lib.succeeded(restored.last_run)

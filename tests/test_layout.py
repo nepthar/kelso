@@ -6,19 +6,10 @@ import pytest
 import yaml
 
 from kelso.lib.compose import blank_env
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
 from kelso.operations.load import load
 from tests.jobs import run_job
 
 BASIC = "net.klso.basic-features"
-
-
-def _write_bundle(kelso_env, app_id: str, manifest: str) -> Path:
-  bundle = kelso_env.local_repo / f"{app_id}.klso"
-  bundle.mkdir(parents=True, exist_ok=True)
-  (bundle / "manifest.toml").write_text(manifest)
-  return bundle
 
 
 def _compose(kelso_env, app_id: str) -> dict:
@@ -133,8 +124,7 @@ def test_load_by_path_refuses_to_take_over_another_bundles_id(kelso_env):
   app_id = "ports-demo"
   other = kelso_env.root / "checkout" / f"{app_id}.klso"
   other.parent.mkdir()
-  _write_bundle(
-    kelso_env,
+  kelso_env.write_bundle(
     "scratch",
     '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n',
   )
@@ -151,7 +141,7 @@ def test_load_refuses_while_containers_are_running(kelso_env):
   app_id = "ports-demo"
   assert kelso_env.run("start", app_id).returncode == 0
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   app = ctx.resolve_app_id(app_id)
   with pytest.raises(ValueError, match=f"kelso stop {app_id}"):
     load(app, ctx.inventory.bundle(app).path, ctx)
@@ -239,7 +229,7 @@ image = "alpine:3"
 
 
 def _load_linked(kelso_env, link: str, *, dev: bool):
-  bundle = _write_bundle(kelso_env, LINKED, LINKED_MANIFEST)
+  bundle = kelso_env.write_bundle(LINKED, LINKED_MANIFEST)
   outside = kelso_env.root / "elsewhere"
   outside.mkdir()
   (outside / "leak").write_text("host secret")
@@ -307,8 +297,7 @@ def test_app_volumes_are_mounted_read_only(kelso_env):
 
 
 def test_readonly_false_on_an_app_volume_is_a_manifest_error(kelso_env):
-  _write_bundle(
-    kelso_env,
+  kelso_env.write_bundle(
     "bad-app-volume",
     _volumes_manifest('assets = { kind = "app", readonly = false }'),
   )
@@ -325,8 +314,7 @@ def test_readonly_false_on_an_app_volume_is_a_manifest_error(kelso_env):
 )
 def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
   app_id = "vol-churn"
-  _write_bundle(
-    kelso_env,
+  kelso_env.write_bundle(
     app_id,
     _volumes_manifest('one = { kind = "data" }\ntwo = { kind = "data" }'),
   )
@@ -334,13 +322,13 @@ def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
   payload = kelso_env.volumes_root / "data" / app_id / "two" / "keep.txt"
   payload.write_text("still here")
 
-  _write_bundle(kelso_env, app_id, _volumes_manifest('one = { kind = "data" }'))
+  kelso_env.write_bundle(app_id, _volumes_manifest('one = { kind = "data" }'))
   if not action.startswith("job:"):
     done = kelso_env.run(action, app_id)
     assert done.returncode == 0, done.stderr
     report = done.stderr
   else:
-    ctx = KelsoCtx(load_config_file(kelso_env.config))
+    ctx = kelso_env.ctx()
     job = run_job(action.removeprefix("job:"), {"app": app_id})
     assert job["state"] == "done", job["error"]
     report = (ctx.config.activity_root / job["log"]).read_text()
@@ -354,8 +342,8 @@ def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
 @pytest.mark.parametrize("kind", ["data", "bulk", "temp", "logs", "host", "app"])
 def test_removed_volume_warnings_depend_on_who_owns_the_files(kelso_env, kind):
   app = "vol-churn"
-  bundle = _write_bundle(
-    kelso_env, app, _volumes_manifest(f'old = {{ kind = "{kind}" }}')
+  bundle = kelso_env.write_bundle(
+    app, _volumes_manifest(f'old = {{ kind = "{kind}" }}')
   )
   if kind == "app":
     (bundle / "old").mkdir()
@@ -364,7 +352,7 @@ def test_removed_volume_warnings_depend_on_who_owns_the_files(kelso_env, kind):
     assert kelso_env.run("config", app, "volume.old=media").returncode == 0
   started = kelso_env.run("start", app)
   assert started.returncode == 0, started.stderr
-  _write_bundle(kelso_env, app, _volumes_manifest(""))
+  kelso_env.write_bundle(app, _volumes_manifest(""))
   done = kelso_env.run("reload", app)
   assert done.returncode == 0, done.stderr
   if kind == "app":
@@ -379,11 +367,10 @@ def test_removed_volume_warnings_depend_on_who_owns_the_files(kelso_env, kind):
 
 def test_an_added_volume_is_created_empty(kelso_env):
   app_id = "vol-churn"
-  _write_bundle(kelso_env, app_id, _volumes_manifest('one = { kind = "data" }'))
+  kelso_env.write_bundle(app_id, _volumes_manifest('one = { kind = "data" }'))
   assert kelso_env.run("load", app_id).returncode == 0
 
-  _write_bundle(
-    kelso_env,
+  kelso_env.write_bundle(
     app_id,
     _volumes_manifest('one = { kind = "data" }\ntwo = { kind = "data" }'),
   )
@@ -396,7 +383,7 @@ def test_an_added_volume_is_created_empty(kelso_env):
 
 def test_a_new_volume_is_writable_by_any_user(kelso_env):
   app_id = "vol-mode"
-  _write_bundle(kelso_env, app_id, _volumes_manifest('one = { kind = "data" }'))
+  kelso_env.write_bundle(app_id, _volumes_manifest('one = { kind = "data" }'))
   assert kelso_env.run("load", app_id).returncode == 0
 
   made = kelso_env.volumes_root / "data" / app_id / "one"
@@ -411,7 +398,7 @@ def test_a_mount_inside_another_volume_is_created_by_kelso(kelso_env):
     "volumes = { }",
     'volumes = { config = "/config", trickplay = "/config/data/trickplay" }',
   )
-  _write_bundle(kelso_env, app_id, manifest)
+  kelso_env.write_bundle(app_id, manifest)
   assert kelso_env.run("load", app_id).returncode == 0
 
   config = kelso_env.volumes_root / "data" / app_id / "config"
@@ -421,10 +408,10 @@ def test_a_mount_inside_another_volume_is_created_by_kelso(kelso_env):
 
 def test_changing_a_volumes_kind_is_refused(kelso_env):
   app_id = "vol-churn"
-  _write_bundle(kelso_env, app_id, _volumes_manifest('one = { kind = "data" }'))
+  kelso_env.write_bundle(app_id, _volumes_manifest('one = { kind = "data" }'))
   assert kelso_env.run("load", app_id).returncode == 0
 
-  _write_bundle(kelso_env, app_id, _volumes_manifest('one = { kind = "bulk" }'))
+  kelso_env.write_bundle(app_id, _volumes_manifest('one = { kind = "bulk" }'))
   refused = kelso_env.run("load", app_id)
   assert refused.returncode == 1
   assert "changed kind from data to bulk" in refused.stderr

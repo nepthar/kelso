@@ -85,9 +85,7 @@ class AppObservation:
   loaded_version: str | None = None
   source_spec: AppSpec | None = None
   newer_images: tuple[str, ...] = ()
-  # `kelso up` leaves it stopped.
   stopped: bool = False
-  # "start" or "update"; a start that succeeds clears it.
   failure: str | None = None
 
   @property

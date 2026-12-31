@@ -19,9 +19,7 @@ def _kproxy_answers(kelso_env, answers: dict) -> None:
 
 
 def _admin_calls(kelso_env) -> list[list[str]]:
-  calls = [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
+  calls = kelso_env.docker_calls()
   return [c[8:] for c in calls if c[:4] == ["compose", "exec", "-T", "kproxy"]]
 
 
@@ -337,11 +335,10 @@ def test_the_network_mode_is_an_app_option(kelso_env):
   from kelso.lib.configflow.app import app_config_request
   from kelso.lib.kelso import KelsoCtx
   from kelso.operations.config import apply_app_config
-  from tests.test_api import ctx
 
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("load", APP).returncode == 0
-  c: KelsoCtx = ctx()
+  c: KelsoCtx = kelso_env.ctx()
   spec = c.require_loaded_spec(c.resolve_app_id(APP))
   field = app_config_request(spec, c).field("network.mode")
   assert field is not None and field.section == "option"
@@ -358,11 +355,10 @@ def test_the_network_mode_is_an_app_option(kelso_env):
 
 def test_every_compose_placeholder_is_set_after_the_mode_changes(kelso_env):
   from kelso.lib.compose import compose_env
-  from tests.test_api import ctx
 
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("load", APP).returncode == 0
   assert kelso_env.run("config", APP, "network.mode=open").returncode == 0
-  c = ctx()
+  c = kelso_env.ctx()
   env = compose_env(c.resolve_app_id(APP), c)
   assert env[kproxy.RULES_ENV] == ""

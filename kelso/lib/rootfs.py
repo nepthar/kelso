@@ -18,9 +18,8 @@ def run_as_root(
   # dict, not set: docker rejects a path bound twice, and tests need a stable order.
   resolved = dict.fromkeys(str(mount.resolve()) for mount in mounts)
 
-  # `-v host:guest` is colon-delimited, so a colon in a path silently becomes
-  # a different bind rather than an error. Kelso does not allow one anywhere
-  # it puts files, so refuse here rather than mount something unintended.
+  # `-v host:guest` is colon-delimited: a colon in a path silently makes a
+  # different bind, not an error.
   for path in resolved:
     if ":" in path:
       raise ValueError(

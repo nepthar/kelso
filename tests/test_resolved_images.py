@@ -29,26 +29,8 @@ IMG = "localhost:5000/demo:latest"
 REPO = "localhost:5000/demo"
 
 
-def _ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
-
-
-def _write_bundle(kelso_env, name: str, manifest: str):
-  bundle = kelso_env.local_repo / f"{name}.klso"
-  bundle.mkdir(exist_ok=True)
-  path = bundle / "manifest.toml"
-  path.write_text(manifest)
-  return bundle
-
-
 def _compose(kelso_env, app: str) -> dict:
   return yaml.safe_load((kelso_env.run_root / app / "compose.yml").read_text())
-
-
-def _docker_calls(kelso_env) -> list[list[str]]:
-  return [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
 
 
 def _containers(kelso_env) -> list[dict]:
@@ -153,20 +135,20 @@ def test_invalid_resolved_images_are_rejected(entry):
 
 
 def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kelso_env):
-  _write_bundle(kelso_env, "app1", _demo_manifest())
-  _write_bundle(kelso_env, "app2", _demo_manifest())
+  kelso_env.write_bundle("app1", _demo_manifest())
+  kelso_env.write_bundle("app2", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
 
   # Load resolves and pulls build A, saves it, and writes the digest into compose.yml.
   assert kelso_env.run("load", "app1").returncode == 0
-  assert ["pull", f"{IMG}@{DIGEST_A}"] in _docker_calls(kelso_env)
+  assert ["pull", f"{IMG}@{DIGEST_A}"] in kelso_env.docker_calls()
   assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
 
   # Start uses the already-resolved image without pulling again.
-  before_start = len(_docker_calls(kelso_env))
+  before_start = len(kelso_env.docker_calls())
   assert kelso_env.run("start", "app1").returncode == 0
   assert not any(
-    c[:1] in (["pull"], ["buildx"]) for c in _docker_calls(kelso_env)[before_start:]
+    c[:1] in (["pull"], ["buildx"]) for c in kelso_env.docker_calls()[before_start:]
   )
   assert kelso_env.run("start", "app2").returncode == 0
   assert _compose(kelso_env, "app2")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
@@ -183,12 +165,12 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   kelso_env.set_registry(_registry(DIGEST_B, ID_B))
 
   # image_check queries the tag once and flags both apps.
-  before = len(_docker_calls(kelso_env))
-  newer = image_check.check_images(_ctx(kelso_env))
+  before = len(kelso_env.docker_calls())
+  newer = image_check.check_images(kelso_env.ctx())
   assert newer == {"app1": [IMG], "app2": [IMG]}
   inspect_calls = [
     c
-    for c in _docker_calls(kelso_env)[before:]
+    for c in kelso_env.docker_calls()[before:]
     if c[:3] == ["buildx", "imagetools", "inspect"]
   ]
   assert len(inspect_calls) == 1
@@ -204,18 +186,18 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   )
 
   # Now image_check flags only app2.
-  assert image_check.check_images(_ctx(kelso_env)) == {"app2": [IMG]}
+  assert image_check.check_images(kelso_env.ctx()) == {"app2": [IMG]}
 
   # Take registry offline: app2 still restarts on cached build A with zero registry calls.
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
-  before = len(_docker_calls(kelso_env))
+  before = len(kelso_env.docker_calls())
   assert kelso_env.run("restart", "app2").returncode == 0
   assert _compose(kelso_env, "app2")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   assert (
     next(c for c in _containers(kelso_env) if c["app_id"] == "app2")["image_id"] == ID_A
   )
   assert not any(
-    c[:1] in (["pull"], ["buildx"]) for c in _docker_calls(kelso_env)[before:]
+    c[:1] in (["pull"], ["buildx"]) for c in kelso_env.docker_calls()[before:]
   )
 
   # Restore registry online, write B data on app1, take backup B, then restore update backup (A).
@@ -226,7 +208,7 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   backup_b = taken_b.stdout.split("Backup ")[1].split()[0]
   [backup_a] = [
     b.id
-    for b in backup_lib.backups(backup_lib.repository(_ctx(kelso_env)), "app1")
+    for b in backup_lib.backups(backup_lib.repository(kelso_env.ctx()), "app1")
     if b.reason == "update"
   ]
 
@@ -256,9 +238,9 @@ def test_end_to_end_mutable_tag_update_restore_eviction_and_offline_restart(kels
   images = json.loads(kelso_env.docker_state.with_name("docker-images").read_text())
   kelso_env.set_images([i for i in images if i["ID"] != ID_A])
 
-  before = len(_docker_calls(kelso_env))
+  before = len(kelso_env.docker_calls())
   assert kelso_env.run("restore", "app1", backup_a, "-y").returncode == 0
-  assert ["pull", f"{IMG}@{DIGEST_A}"] in _docker_calls(kelso_env)[before:]
+  assert ["pull", f"{IMG}@{DIGEST_A}"] in kelso_env.docker_calls()[before:]
   assert _compose(kelso_env, "app1")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
   assert db1.read_text() == "from-A"
 
@@ -296,7 +278,7 @@ image = "{immich}"
 run_unit = "migrate"
 cmd = "true"
 """
-  _write_bundle(kelso_env, "multi", manifest)
+  kelso_env.write_bundle("multi", manifest)
   kelso_env.set_registry(
     _registry(
       DIGEST_A,
@@ -315,29 +297,29 @@ cmd = "true"
   assert compose["services"]["migrate"]["image"] == f"{IMG}@{DIGEST_A}"
 
   # Running a command on the stopped app uses the already-resolved image without pulling.
-  before = len(_docker_calls(kelso_env))
+  before = len(kelso_env.docker_calls())
   assert kelso_env.run("cmd", "multi", "check").returncode == 0
   assert not any(
-    c[:1] in (["pull"], ["buildx"]) for c in _docker_calls(kelso_env)[before:]
+    c[:1] in (["pull"], ["buildx"]) for c in kelso_env.docker_calls()[before:]
   )
 
   # Explicit manifest digests are skipped during image_check.
-  assert image_check.check_images(_ctx(kelso_env)) == {}
+  assert image_check.check_images(kelso_env.ctx()) == {}
 
 
 def test_load_pull_failure_is_atomic(kelso_env):
-  _write_bundle(kelso_env, "fail-load", _demo_manifest())
+  kelso_env.write_bundle("fail-load", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A, offline=True))
 
   failed = kelso_env.run("load", "fail-load")
   assert failed.returncode == 1
-  assert not _ctx(kelso_env).is_loaded("fail-load")
-  assert _ctx(kelso_env).existing_app_store("fail-load") is None
+  assert not kelso_env.ctx().is_loaded("fail-load")
+  assert kelso_env.ctx().existing_app_store("fail-load") is None
 
 
 def test_pull_policy_never_skips_pulling_resolving_and_image_check(kelso_env):
   manifest = _demo_manifest(extra='[run.main.compose]\npull_policy = "never"\n')
-  _write_bundle(kelso_env, "never-app", manifest)
+  kelso_env.write_bundle("never-app", manifest)
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   kelso_env.set_images(
     [
@@ -351,19 +333,19 @@ def test_pull_policy_never_skips_pulling_resolving_and_image_check(kelso_env):
   )
 
   assert kelso_env.run("start", "never-app").returncode == 0
-  assert not any(c[:1] == ["pull"] for c in _docker_calls(kelso_env))
-  assert _ctx(kelso_env).app_store("never-app").list_resolved_images() == {}
+  assert not any(c[:1] == ["pull"] for c in kelso_env.docker_calls())
+  assert kelso_env.ctx().app_store("never-app").list_resolved_images() == {}
   assert _compose(kelso_env, "never-app")["services"]["main"]["image"] == IMG
 
   assert kelso_env.run("update", "never-app", "--no-backup").returncode == 0
-  assert not any(c[:1] == ["pull"] for c in _docker_calls(kelso_env))
-  assert "never-app" not in image_check.check_images(_ctx(kelso_env))
+  assert not any(c[:1] == ["pull"] for c in kelso_env.docker_calls())
+  assert "never-app" not in image_check.check_images(kelso_env.ctx())
 
 
 def test_update_failures_before_and_after_switch_and_candidate_validation(
   kelso_env, monkeypatch
 ):
-  bundle = _write_bundle(kelso_env, "upd", _demo_manifest(version="1.0"))
+  bundle = kelso_env.write_bundle("upd", _demo_manifest(version="1.0"))
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "upd").returncode == 0
   assert _compose(kelso_env, "upd")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
@@ -372,8 +354,8 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   assert kelso_env.run("stop", "upd").returncode == 0
   bad_resolved = {"main": f"other:latest@{DIGEST_B}"}
   with pytest.raises(ValueError, match="does not match manifest image"):
-    load(AppID("upd"), bundle, _ctx(kelso_env), resolved_images=bad_resolved)
-  assert _ctx(kelso_env).app_store("upd").list_resolved_images() == {
+    load(AppID("upd"), bundle, kelso_env.ctx(), resolved_images=bad_resolved)
+  assert kelso_env.ctx().app_store("upd").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
   }
 
@@ -382,13 +364,13 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
   failed_pull = kelso_env.run("update", "upd")
   assert failed_pull.returncode == 1
-  assert _ctx(kelso_env).app_store("upd").list_resolved_images() == {
+  assert kelso_env.ctx().app_store("upd").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
   }
 
   # Failure after switch (materialize explodes) leaves update backup holding A; restore brings A back.
   kelso_env.set_registry(_registry(DIGEST_B, ID_B))
-  _write_bundle(kelso_env, "upd", _demo_manifest(version="2.0"))
+  kelso_env.write_bundle("upd", _demo_manifest(version="2.0"))
   with monkeypatch.context() as patch:
     patch.setattr(
       load_ops,
@@ -399,7 +381,7 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
   assert failed_after.returncode == 1
   [upd_backup] = [
     b.id
-    for b in backup_lib.backups(backup_lib.repository(_ctx(kelso_env)), "upd")
+    for b in backup_lib.backups(backup_lib.repository(kelso_env.ctx()), "upd")
     if b.reason == "update"
   ]
   assert kelso_env.run("restore", "upd", upd_backup, "-y").returncode == 0
@@ -407,7 +389,7 @@ def test_update_failures_before_and_after_switch_and_candidate_validation(
 
 
 def test_cleanup_preserves_untagged_resolved_image(kelso_env):
-  _write_bundle(kelso_env, "resolved-app", _demo_manifest())
+  kelso_env.write_bundle("resolved-app", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "resolved-app").returncode == 0
   assert kelso_env.run("stop", "resolved-app").returncode == 0
@@ -438,22 +420,22 @@ def test_cleanup_preserves_untagged_resolved_image(kelso_env):
 
 
 def test_whole_host_recovery_restores_and_pulls_resolved_digests(kelso_env):
-  _write_bundle(kelso_env, "rec", _demo_manifest())
+  kelso_env.write_bundle("rec", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "rec").returncode == 0
   assert kelso_env.run("backup", "run").returncode == 0
 
   # Purge the host and evict image A locally; tag moves to B.
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   purge(ctx)
   kelso_env.set_images([])
   kelso_env.set_registry(_registry(DIGEST_B, ID_B))
 
-  result = recover(_ctx(kelso_env), kelso_env.root / "backups")
+  result = recover(kelso_env.ctx(), kelso_env.root / "backups")
   assert "rec" in result.restored
   assert not result.failed
   assert _compose(kelso_env, "rec")["services"]["main"]["image"] == f"{IMG}@{DIGEST_A}"
-  resolved = _ctx(kelso_env).app_store("rec").list_resolved_images()
+  resolved = kelso_env.ctx().app_store("rec").list_resolved_images()
   assert resolved == {"main": f"{IMG}@{DIGEST_A}"}
 
 
@@ -469,10 +451,10 @@ image = "{IMG}"
 [run.worker]
 image = "{IMG}"
 """
-  bundle = _write_bundle(kelso_env, "shrink", manifest_two)
+  bundle = kelso_env.write_bundle("shrink", manifest_two)
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("start", "shrink").returncode == 0
-  assert set(_ctx(kelso_env).app_store("shrink").list_resolved_images()) == {
+  assert set(kelso_env.ctx().app_store("shrink").list_resolved_images()) == {
     "main",
     "worker",
   }
@@ -485,17 +467,17 @@ image = "{IMG}"
   (bundle / "manifest.toml").write_text(_demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_B, ID_B, offline=True))
   assert kelso_env.run("reload", "shrink").returncode == 0
-  resolved = _ctx(kelso_env).app_store("shrink").list_resolved_images()
+  resolved = kelso_env.ctx().app_store("shrink").list_resolved_images()
   assert resolved == {"main": f"{IMG}@{DIGEST_A}"}
 
 
 def test_restore_verifies_explicit_manifest_digests_without_saved_metadata(kelso_env):
   explicit_img = f"{REPO}:v1@{DIGEST_A}"
-  _write_bundle(kelso_env, "exp-app", _demo_manifest(image=explicit_img))
+  kelso_env.write_bundle("exp-app", _demo_manifest(image=explicit_img))
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("load", "exp-app").returncode == 0
   # Clear saved resolved images to simulate a backup made without them.
-  with _ctx(kelso_env).app_lock("exp-app", "test") as store:
+  with kelso_env.ctx().app_lock("exp-app", "test") as store:
     store.set_resolved_images({})
   db = kelso_env.volumes_root / "data" / "exp-app" / "db" / "data.txt"
   db.write_text("old")
@@ -519,13 +501,13 @@ def test_reload_failure_keeps_running_app_and_load_holds_only_app_lock(
 ):
   import kelso.lib.resolved_images as ri
 
-  bundle = _write_bundle(kelso_env, "lock-app", _demo_manifest())
+  bundle = kelso_env.write_bundle("lock-app", _demo_manifest())
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
 
   # Verify load holds app_lock but NOT global kelso_lock while pulling over the network.
   lock_states: list[tuple[bool, bool]] = []
   real_resolve = ri.resolve_images_for_load
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
 
   def spy_resolve(*args, **kwargs):
     paths = (ctx.config.app_lockfile_path("lock-app"), ctx.config.kelso_lockfile_path)
@@ -549,7 +531,7 @@ def test_reload_failure_keeps_running_app_and_load_holds_only_app_lock(
   ):
     reload_app(AppID("lock-app"), bundle, ctx)
   assert len(_containers(kelso_env)) == 1
-  assert _ctx(kelso_env).app_store("lock-app").list_resolved_images() == {
+  assert kelso_env.ctx().app_store("lock-app").list_resolved_images() == {
     "main": f"{IMG}@{DIGEST_A}"
   }
 
@@ -566,32 +548,32 @@ image = "{IMG}"
 [run.worker]
 image = "{IMG}"
 """
-  bundle = _write_bundle(kelso_env, "partial", two_units)
+  bundle = kelso_env.write_bundle("partial", two_units)
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   with pytest.raises(ValueError, match="Missing resolved image"):
     load(
       AppID("partial"),
       bundle,
-      _ctx(kelso_env),
+      kelso_env.ctx(),
       resolved_images={"main": f"{IMG}@{DIGEST_A}"},
     )
-  assert not _ctx(kelso_env).is_loaded("partial")
+  assert not kelso_env.ctx().is_loaded("partial")
 
   # pull_policy = "never" with an explicit digest stays empty across load, update, and restore preview.
   explicit_never = _demo_manifest(
     image=f"{REPO}:v1@{DIGEST_A}",
     extra='[run.main.compose]\npull_policy = "never"\n',
   )
-  _write_bundle(kelso_env, "never-exp", explicit_never)
+  kelso_env.write_bundle("never-exp", explicit_never)
   assert kelso_env.run("load", "never-exp").returncode == 0
-  assert _ctx(kelso_env).app_store("never-exp").list_resolved_images() == {}
+  assert kelso_env.ctx().app_store("never-exp").list_resolved_images() == {}
   taken = kelso_env.run("backup", "run", "never-exp")
   assert taken.returncode == 0, taken.stderr
   bid = taken.stdout.split("Backup ")[1].split()[0]
 
   updated = kelso_env.run("update", "never-exp", "--no-backup")
   assert updated.returncode == 0, updated.stderr
-  assert _ctx(kelso_env).app_store("never-exp").list_resolved_images() == {}
+  assert kelso_env.ctx().app_store("never-exp").list_resolved_images() == {}
   assert "newer image build" not in updated.stdout
 
   preview = kelso_env.run("restore", "never-exp", bid, input="n\n", tty=True).stdout

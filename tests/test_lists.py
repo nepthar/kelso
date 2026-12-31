@@ -1,32 +1,10 @@
 import json
 import re
-from pathlib import Path
 
 import pytest
 
-from kelso.lib.config import load_config_file
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import listed
-from kelso.operations import updown
 from tests.test_spec import spec_of
-
-
-@pytest.fixture(autouse=True)
-def no_settle(monkeypatch):
-  monkeypatch.setattr(updown, "SETTLE", 0)
-
-
-def _compose(kelso_env, verb: str) -> list[str]:
-  calls = [json.loads(line) for line in kelso_env.docker_log.read_text().splitlines()]
-  return [Path(c["cwd"]).name for c in calls if c["args"][:2] == ["compose", verb]]
-
-
-def _ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
-
-
-def _stems(apps) -> list[str]:
-  return [app.stem for app in apps]
 
 
 @pytest.fixture
@@ -75,11 +53,7 @@ image = "alpine"
 
 
 def _bundle(env, app: str, run_group: str = "app", config: str = "") -> None:
-  bundle = env.local_repo / f"{app}.klso"
-  bundle.mkdir(exist_ok=True)
-  (bundle / "manifest.toml").write_text(
-    MANIFEST.format(run_group=run_group, config=config)
-  )
+  env.write_bundle(app, MANIFEST.format(run_group=run_group, config=config))
 
 
 def _ps(env) -> dict[str, str]:
@@ -118,7 +92,7 @@ def test_list_tells_stopped_from_down(two):
 
 def test_a_running_app_with_changed_config_needs_a_restart(two):
   assert two.run("start", "ports-demo").returncode == 0
-  assert listed(_ctx(two), "needs_restart") == []
+  assert listed(two.ctx(), "needs_restart") == []
 
   assert two.run("config", "ports-demo", "subdomain=changed").returncode == 0
 
@@ -131,7 +105,7 @@ def test_the_admin_api_says_which_lists_an_app_is_in(two):
 
   assert two.run("start", "routes-demo").returncode == 0
 
-  lists = {a["app_id"].rsplit(".", 1)[-1]: a["lists"] for a in apps_view(_ctx(two))}
+  lists = {a["app_id"].rsplit(".", 1)[-1]: a["lists"] for a in apps_view(two.ctx())}
 
   assert lists == {
     "ports-demo": ["all", "apps", "down"],
@@ -162,11 +136,11 @@ def test_update_all_with_nothing_to_update_says_so(two):
 def test_start_and_stop_take_several_names_in_run_group_order(two):
   started = two.run("start", "ports-demo", "routes-demo")
   assert started.returncode == 0, started.stderr
-  assert _compose(two, "up") == ["routes-demo", "ports-demo"]
+  assert two.composed("up") == ["routes-demo", "ports-demo"]
 
   stopped = two.run("stop", "routes-demo", "ports-demo")
   assert stopped.returncode == 0, stopped.stderr
-  assert _compose(two, "down") == ["ports-demo", "routes-demo"]
+  assert two.composed("down") == ["ports-demo", "routes-demo"]
 
 
 def test_restart_takes_several_names(two):
@@ -176,7 +150,7 @@ def test_restart_takes_several_names(two):
 
   assert restarted.returncode == 0, restarted.stderr
   assert restarted.stdout.count("Restarted ") == 2
-  assert _compose(two, "up")[-2:] == ["routes-demo", "ports-demo"]
+  assert two.composed("up")[-2:] == ["routes-demo", "ports-demo"]
 
 
 def test_ps_says_stopped_only_for_an_app_stopped_by_name(two):
@@ -195,7 +169,7 @@ def test_a_batch_goes_on_past_an_app_that_fails_and_exits_1(two):
   assert result.returncode == 1
   assert "aa-unset: " in result.stderr
   assert "1 of 2 apps failed" in result.stderr
-  assert _compose(two, "up") == ["ports-demo"]
+  assert two.composed("up") == ["ports-demo"]
 
 
 @pytest.mark.parametrize("verb", ["stop", "restart", "reload"])
@@ -233,7 +207,7 @@ def test_reload_loads_again_from_the_recorded_source(two):
   assert result.returncode == 0, result.stderr
   assert result.stdout.count("Reloaded ") == 2
   assert result.stdout.count("Restarted ") == 1
-  assert _compose(two, "up") == ["ports-demo", "ports-demo"]
+  assert two.composed("up") == ["ports-demo", "ports-demo"]
 
 
 def test_reload_refuses_an_app_that_is_not_loaded(two):
@@ -282,7 +256,7 @@ def test_the_operators_run_group_outlasts_a_reload(kelso_env):
 
   assert _list(kelso_env, "services") == ["grouped"]
   assert (
-    _ctx(kelso_env).app_store("grouped").stored_config("run_group").value == "service"
+    kelso_env.ctx().app_store("grouped").stored_config("run_group").value == "service"
   )
 
 
@@ -292,19 +266,19 @@ def test_start_orders_a_bundle_not_yet_loaded_by_its_own_run_group(kelso_env):
   started = kelso_env.run("start", "ports-demo", "zz-gateway")
 
   assert started.returncode == 0, started.stderr
-  assert _compose(kelso_env, "up") == ["zz-gateway", "ports-demo"]
+  assert kelso_env.composed("up") == ["zz-gateway", "ports-demo"]
 
 
 def test_a_stored_run_group_that_does_not_exist_blocks_the_start(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  with _ctx(kelso_env).app_lock("ports-demo", "test") as store:
+  with kelso_env.ctx().app_lock("ports-demo", "test") as store:
     store.set_config("run_group", False, "4")
 
   started = kelso_env.run("start", "ports-demo")
 
   assert started.returncode == 1
   assert "kelso config ports-demo run_group=<value>" in started.stderr
-  assert _compose(kelso_env, "up") == []
+  assert kelso_env.composed("up") == []
   assert _list(kelso_env, "needs_config") == ["ports-demo"]
   assert _list(kelso_env, "apps") == ["ports-demo"], "ordered as its manifest says"
 
@@ -379,10 +353,8 @@ UNITS = {
 
 
 def _app(env, name: str, version: str = "1") -> None:
-  bundle = env.local_repo / f"{name}.klso"
-  bundle.mkdir(exist_ok=True)
-  (bundle / "manifest.toml").write_text(
-    f'[app]\nversion = "{version}"\nnetwork_mode = "open"\n{UNITS[name]}'
+  env.write_bundle(
+    name, f'[app]\nversion = "{version}"\nnetwork_mode = "open"\n{UNITS[name]}'
   )
 
 
@@ -550,7 +522,7 @@ def test_every_caller_reads_the_same_app_state(
 
   arrange(kelso_env, app, monkeypatch)
 
-  ctx = _ctx(kelso_env)
+  ctx = kelso_env.ctx()
   expected = ["all", "apps", *lists]
   [view] = apps_view(ctx)
   assert (view["status"], view["lists"]) == (status, expected)
@@ -583,7 +555,7 @@ def test_a_finished_one_shot_is_left_out_of_the_counts(kelso_env, name, units, c
   app = kelso_env.run("list", "all").stdout.strip()
   _units(kelso_env, app, *((unit, *state) for unit, state in units.items()))
 
-  [view] = apps_view(_ctx(kelso_env))
+  [view] = apps_view(kelso_env.ctx())
   running, total = counts
   assert view["containers"] == view["run_units"] == {"running": running, "total": total}
   count = f" {running}/{total}" if total else ""

@@ -33,7 +33,6 @@ USAGE = (
   f"  repository's default branch."
 )
 
-# What git calls a repository's default branch.
 DEFAULT_BRANCH = "HEAD"
 
 

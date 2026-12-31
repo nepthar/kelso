@@ -198,38 +198,31 @@ def test_load_ignores_comments_and_blank_lines(tmp_path):
   assert _values(LogTab(path).load()) == {"a": "1", "b": "2"}
 
 
-def test_load_skips_malformed_line(tmp_path, caplog):
+@pytest.mark.parametrize(
+  "content, live",
+  [
+    (
+      b"# header\n"
+      b"2026-01-01T00:00:00-00:00\tset\ta\t1\n"
+      b"this-is-not-a-valid-record\n"
+      b"2026-01-01T00:00:01-00:00\tset\tb\t2\n",
+      {"a": "1", "b": "2"},
+    ),
+    (b"yesterday\tset\ta\t1\n2026-01-01T00:00:01Z\tset\tb\t2\n", {"b": "2"}),
+    (
+      b"2026-01-01T00:00:00Z\tset\ta\t1\n"
+      + b"\x00" * 66
+      + b"2026-01-01T00:00:02Z\tset\tb\t2\n",
+      {"a": "1"},
+    ),
+  ],
+  ids=["not a record", "bad timestamp", "behind nul bytes"],
+)
+def test_load_skips_a_malformed_record(tmp_path, caplog, content, live):
   path = tmp_path / "bad.logtab"
-  path.write_text(
-    "# header\n"
-    "2026-01-01T00:00:00-00:00\tset\ta\t1\n"
-    "this-is-not-a-valid-record\n"
-    "2026-01-01T00:00:01-00:00\tset\tb\t2\n"
-  )
+  path.write_bytes(content)
 
-  assert _values(LogTab(path).load()) == {"a": "1", "b": "2"}
-  assert "Skipping malformed logtab record" in caplog.text
-
-
-def test_load_skips_record_with_bad_timestamp(tmp_path, caplog):
-  path = tmp_path / "bad.logtab"
-  path.write_text("yesterday\tset\ta\t1\n2026-01-01T00:00:01Z\tset\tb\t2\n")
-
-  tab = LogTab(path)
-  assert _values(tab.load()) == {"b": "2"}
-  assert "Skipping malformed logtab record" in caplog.text
-
-
-def test_load_skips_record_behind_nul_bytes(tmp_path, caplog):
-  path = tmp_path / "crashed.logtab"
-  path.write_bytes(
-    b"2026-01-01T00:00:00Z\tset\ta\t1\n"
-    + b"\x00" * 66
-    + b"2026-01-01T00:00:02Z\tset\tb\t2\n"
-  )
-
-  tab = LogTab(path)
-  assert _values(tab.load()) == {"a": "1"}
+  assert _values(LogTab(path).load()) == live
   assert "Skipping malformed logtab record" in caplog.text
 
 
@@ -249,14 +242,14 @@ def test_write_accepts_valid_keys(tab, key):
   assert tab.read(key).value == "v"
 
 
-def test_write_rejects_newline_in_value(tab):
+@pytest.mark.parametrize(
+  "value",
+  ["line1\nline2", "x" * (LogTab.MAX_VAL_LENGTH + 1)],
+  ids=["newline", "oversized"],
+)
+def test_write_rejects_invalid_value(tab, value):
   with pytest.raises(ValueError):
-    tab.write("a", "line1\nline2")
-
-
-def test_write_rejects_oversized_value(tab):
-  with pytest.raises(ValueError):
-    tab.write("a", "x" * (LogTab.MAX_VAL_LENGTH + 1))
+    tab.write("a", value)
 
 
 def test_value_may_contain_tabs(tab):
@@ -339,33 +332,36 @@ def test_compact_backfills_keys_missing_from_tail(tmp_path):
   assert [k for k, _ in LogTab(path).history()] == ["quiet", "chatty", "chatty"]
 
 
-def test_compact_tail_delete_is_not_resurrected(tmp_path):
+def _written(tmp_path, records):
   path = tmp_path / "t.logtab"
-  path.write_text(
-    "# header\n"
-    "2026-01-01T00:00:00Z\tset\ta\t1\n"
-    "2026-01-01T00:00:01Z\tset\tb\t1\n"
-    "2026-01-01T00:00:02Z\tdel\ta\t\n"
-  )
-  LogTab(path).compact(1)
-  assert _values(LogTab(path).load()) == {"b": "1"}
-  ops = [ln.split("\t")[1:3] for ln in _data_lines(path)]
-  assert ops == [["set", "b"], ["del", "a"]]
+  lines = [f"2026-01-01T00:00:0{i}Z\t{record}" for i, record in enumerate(records)]
+  path.write_text("\n".join(["# header", *lines]) + "\n")
+  return path
 
 
-def test_compact_clr_in_tail_does_not_backfill_cleared_keys(tmp_path):
-  path = tmp_path / "t.logtab"
-  path.write_text(
-    "# header\n"
-    "2026-01-01T00:00:00Z\tset\ta/1\tx\n"
-    "2026-01-01T00:00:01Z\tset\ta/2\ty\n"
-    "2026-01-01T00:00:02Z\tset\tb/1\tz\n"
-    "2026-01-01T00:00:03Z\tclr\ta/\t\n"
-  )
+@pytest.mark.parametrize(
+  "records, live, kept",
+  [
+    (
+      ["set\ta\t1", "set\tb\t1", "del\ta\t"],
+      {"b": "1"},
+      [["set", "b"], ["del", "a"]],
+    ),
+    (
+      ["set\ta/1\tx", "set\ta/2\ty", "set\tb/1\tz", "clr\ta/\t"],
+      {"b/1": "z"},
+      [["set", "b/1"], ["clr", "a/"]],
+    ),
+  ],
+  ids=["delete", "clear"],
+)
+def test_compact_does_not_resurrect_what_the_tail_removed(
+  tmp_path, records, live, kept
+):
+  path = _written(tmp_path, records)
   LogTab(path).compact(1)
-  assert _values(LogTab(path).load()) == {"b/1": "z"}
-  ops = [ln.split("\t")[1:3] for ln in _data_lines(path)]
-  assert ops == [["set", "b/1"], ["clr", "a/"]]
+  assert _values(LogTab(path).load()) == live
+  assert _ops(path) == kept
 
 
 def test_compact_zero_drops_delete_history(tmp_path):
@@ -430,32 +426,30 @@ def test_auto_compact_write_collapses_history(tmp_path):
   assert text.strip().endswith("# end compacted entries")
 
 
-def test_auto_compact_delete_drops_dead_keys(tmp_path):
-  path = tmp_path / "t.logtab"
-  path.write_text(
-    "# header\n"
-    "2026-01-01T00:00:00Z\tset\ta\t1\n"
-    "2026-01-01T00:00:01Z\tset\ta\t2\n"
-    "2026-01-01T00:00:02Z\tset\tb\t1\n"
-  )
+@pytest.mark.parametrize(
+  "records, remove, live, kept",
+  [
+    (
+      ["set\ta\t1", "set\ta\t2", "set\tb\t1"],
+      lambda tab: tab.delete("b"),
+      {"a": "2"},
+      [["set", "a"]],
+    ),
+    (
+      ["set\ta/1\tx", "set\ta/2\ty", "set\tb/1\tz"],
+      lambda tab: tab.clear("a/"),
+      {"b/1": "z"},
+      [["set", "b/1"]],
+    ),
+  ],
+  ids=["delete", "clear"],
+)
+def test_auto_compact_drops_what_was_removed(tmp_path, records, remove, live, kept):
+  path = _written(tmp_path, records)
   tab = LogTab(path, auto_compact_size_bytes=path.stat().st_size)
-  tab.delete("b")
-  assert _values(tab.load()) == {"a": "2"}
-  assert _ops(path) == [["set", "a"]]
-
-
-def test_auto_compact_clear_drops_matching_prefix(tmp_path):
-  path = tmp_path / "t.logtab"
-  path.write_text(
-    "# header\n"
-    "2026-01-01T00:00:00Z\tset\ta/1\tx\n"
-    "2026-01-01T00:00:01Z\tset\ta/2\ty\n"
-    "2026-01-01T00:00:02Z\tset\tb/1\tz\n"
-  )
-  tab = LogTab(path, auto_compact_size_bytes=path.stat().st_size)
-  tab.clear("a/")
-  assert _values(tab.load()) == {"b/1": "z"}
-  assert _ops(path) == [["set", "b/1"]]
+  remove(tab)
+  assert _values(tab.load()) == live
+  assert _ops(path) == kept
 
 
 def test_logtab_files_are_owner_only(tmp_path):
@@ -482,10 +476,7 @@ def test_reader_sees_append_after_compaction_fails(tmp_path, monkeypatch):
 
 
 def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
-  from kelso.lib.config import load_config_file
-  from kelso.lib.kelso import KelsoCtx
-
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
 
   assert ctx.activity_log.read("event") is None
   LogTab(ctx.config.activity_log).write("event", "external")

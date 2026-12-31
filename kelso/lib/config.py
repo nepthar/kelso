@@ -44,7 +44,6 @@ MASTER_KEYFILE = "master.key"
 
 REPOS_DIR = "repos"
 
-# Operators may not redefine it.
 NONE_GATEWAY_PROVIDER_TAG = "none"
 PLACEHOLDER_DOMAIN = "kelso.localhost"
 # A gateway provider arg ending in this names a host secret instead of holding

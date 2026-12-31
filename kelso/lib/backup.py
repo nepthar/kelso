@@ -18,8 +18,6 @@ from kelso.lib.util import fmt_size, path_size
 
 logger = getLogger("kelso.backup")
 
-# Retention: scheduled ones thin out by age, the rest are kept by count, and
-# those kelso takes before an update or a restore never push yours out.
 SCHEDULED = "scheduled"
 MANUAL = "manual"
 UPDATE = "update"

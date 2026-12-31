@@ -75,44 +75,36 @@ def test_an_ip_resolves_to_itself_without_looking_at_adapters(monkeypatch):
   assert parse_route_address("10.0.0.5").addresses() == ("10.0.0.5",)
 
 
-def test_unset_resolves_to_nothing(adapters):
-  assert parse_route_address("").addresses() == ()
+@pytest.mark.parametrize(
+  ("raw", "addresses"),
+  [
+    ("", ()),
+    ("wlan0,eth0", ("192.168.1.20", "192.168.1.21", "10.0.0.5")),
+    ("wg0,eth0", ("10.0.0.5",)),
+    # A WireGuard or USB adapter disappears entirely when it goes down.
+    ("eth9,eth0", ("10.0.0.5",)),
+  ],
+)
+def test_adapters_resolve_in_order_skipping_those_without_an_address(
+  adapters, raw, addresses
+):
+  assert parse_route_address(raw).addresses() == addresses
 
 
-def test_adapters_resolve_to_their_ipv4_addresses_in_the_order_named(adapters):
-  assert parse_route_address("wlan0,eth0").addresses() == (
-    "192.168.1.20",
-    "192.168.1.21",
-    "10.0.0.5",
-  )
-
-
-def test_an_adapter_without_an_address_is_skipped_while_another_has_one(adapters):
-  assert parse_route_address("wg0,eth0").addresses() == ("10.0.0.5",)
-
-
-def test_refuses_when_no_named_adapter_has_an_address(adapters):
-  with pytest.raises(RouteAddressError, match="wg0 has no IPv4 address"):
-    parse_route_address("wg0").addresses()
-
-
-def test_a_missing_adapter_is_skipped_while_another_has_an_address(adapters):
-  # A WireGuard or USB adapter disappears entirely when it goes down.
-  assert parse_route_address("eth9,eth0").addresses() == ("10.0.0.5",)
-
-
-def test_refuses_when_no_named_adapter_is_on_this_host(adapters):
+@pytest.mark.parametrize(
+  ("raw", "complaint"),
+  [
+    ("wg0", "wg0 has no IPv4 address"),
+    ("eth9", "no such adapter eth9"),
+    ("eth9,wg0", "no such adapter eth9, and wg0 has no IPv4 address"),
+  ],
+)
+def test_says_what_is_wrong_with_each_adapter_when_none_resolves(
+  adapters, raw, complaint
+):
   with pytest.raises(RouteAddressError) as refused:
-    parse_route_address("eth9").addresses()
-  assert str(refused.value) == "route_address: no such adapter eth9"
-
-
-def test_says_what_is_wrong_with_each_adapter_when_none_resolves(adapters):
-  with pytest.raises(RouteAddressError) as refused:
-    parse_route_address("eth9,wg0").addresses()
-  assert str(refused.value) == (
-    "route_address: no such adapter eth9, and wg0 has no IPv4 address"
-  )
+    parse_route_address(raw).addresses()
+  assert str(refused.value) == f"route_address: {complaint}"
 
 
 def _config(tmp_path, route_address: str, extra: str = ""):
@@ -121,9 +113,12 @@ def _config(tmp_path, route_address: str, extra: str = ""):
   return path
 
 
-def test_config_reads_adapter_names(tmp_path):
-  config = load_config_file(_config(tmp_path, "eth0,wlan0"))
-  assert config.route_address == RouteAddress(adapters=("eth0", "wlan0"))
+@pytest.mark.parametrize("names", [("eth0", "wlan0"), ("eth9",)])
+def test_config_reads_adapter_names_whether_or_not_they_are_present(
+  tmp_path, adapters, names
+):
+  config = load_config_file(_config(tmp_path, ",".join(names)))
+  assert config.route_address == RouteAddress(adapters=names)
 
 
 def test_config_refuses_a_hostname(tmp_path):
@@ -131,24 +126,18 @@ def test_config_refuses_a_hostname(tmp_path):
     load_config_file(_config(tmp_path, "host.docker.internal"))
 
 
-def test_config_loads_without_the_adapter_present(tmp_path, adapters):
-  config = load_config_file(_config(tmp_path, "eth9"))
-  assert config.route_address == RouteAddress(adapters=("eth9",))
-
-
-def test_links_use_the_first_resolved_address(tmp_path, adapters):
-  assert load_config_file(_config(tmp_path, "wlan0,eth0")).link_address == (
-    "192.168.1.20"
-  )
-
-
-def test_links_fall_back_to_localhost_when_adapters_do_not_resolve(tmp_path, adapters):
-  assert load_config_file(_config(tmp_path, "eth9")).link_address == "localhost"
-
-
-def test_an_explicit_link_address_wins(tmp_path, adapters):
-  config = load_config_file(_config(tmp_path, "eth0", 'link_address = "kelso.lan"\n'))
-  assert config.link_address == "kelso.lan"
+@pytest.mark.parametrize(
+  ("route_address", "extra", "link"),
+  [
+    ("wlan0,eth0", "", "192.168.1.20"),
+    ("eth9", "", "localhost"),
+    ("eth0", 'link_address = "kelso.lan"\n', "kelso.lan"),
+  ],
+  ids=["first resolved", "nothing resolves", "explicit wins"],
+)
+def test_links_use(tmp_path, adapters, route_address, extra, link):
+  config = load_config_file(_config(tmp_path, route_address, extra))
+  assert config.link_address == link
 
 
 MANIFEST = """\
@@ -167,27 +156,25 @@ dns  = { port = "53/udp" }
 """
 
 
-def test_route_ports_are_published_on_every_resolved_address(tmp_path):
-  spec = spec_of(tmp_path, MANIFEST)
-  data = replace(
-    run_data(spec, host_ports={"main": 41000, "dns": 41001}),
-    route_binds=("10.0.0.5", "192.168.1.20"),
-  )
-  service = make_compose_dict(spec, data)["services"]["main"]
-
-  assert service["ports"] == [
-    "10.0.0.5:41000:8080",
-    "192.168.1.20:41000:8080",
-    "41001:53/udp",
-  ]
-
-
-def test_route_ports_go_on_every_interface_without_a_route_address(tmp_path):
+@pytest.mark.parametrize(
+  ("binds", "published"),
+  [
+    (
+      ("10.0.0.5", "192.168.1.20"),
+      ["10.0.0.5:41000:8080", "192.168.1.20:41000:8080", "41001:53/udp"],
+    ),
+    (None, ["41000:8080", "41001:53/udp"]),
+  ],
+  ids=["every resolved address", "every interface without a route address"],
+)
+def test_route_ports_are_published_on(tmp_path, binds, published):
   spec = spec_of(tmp_path, MANIFEST)
   data = run_data(spec, host_ports={"main": 41000, "dns": 41001})
+  if binds:
+    data = replace(data, route_binds=binds)
   service = make_compose_dict(spec, data)["services"]["main"]
 
-  assert service["ports"] == ["41000:8080", "41001:53/udp"]
+  assert service["ports"] == published
 
 
 def test_start_publishes_routes_on_the_adapters_address(kelso_env, adapters):
@@ -206,10 +193,9 @@ def test_start_refuses_routes_without_a_route_address(kelso_env):
 
 def test_an_app_without_routes_needs_no_route_address(kelso_env):
   kelso_env.set_route_address(None)
-  bundle = kelso_env.local_repo / "quiet.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n'
+  kelso_env.write_bundle(
+    "quiet",
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n',
   )
   started = kelso_env.run("start", "quiet")
   assert started.returncode == 0, started.stderr
@@ -225,7 +211,6 @@ def test_start_refuses_an_adapter_this_host_does_not_have(kelso_env, adapters):
 
 def test_providers_point_at_the_first_adapters_address(kelso_env, adapters):
   from kelso.lib.gateways import get_gateway_provider
-  from kelso.lib.kelso import KelsoCtx
 
   kelso_env.set_route_address("wlan0,eth0")
   kelso_env.config.write_text(
@@ -240,7 +225,7 @@ email = "a@b.c"
 password_secret = "gateway_provider.npm.password"
 """
   )
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   with ctx.kelso_lock("test") as db:
     db.set_secret("gateway_provider.npm.password", "pw")
 

@@ -46,8 +46,8 @@ SafetyStatus = Literal["taken", "none", "skipped", "dev", "blocked"]
 @dataclass(frozen=True)
 class RestorePlan:
   backup: Backup
-  # No pre-restore backup is taken when undoing the last restore, or every undo
-  # would make another and chase its own tail.
+  # Undoing the last restore takes no pre-restore backup, or every undo would
+  # make another.
   is_latest_pre_restore: bool = False
 
 

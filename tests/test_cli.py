@@ -25,7 +25,6 @@ from kelso.lib.diagnostics import Finding
 from kelso.lib.docker import DockerError
 from kelso.lib.doctor import STALE_METRICS_SECONDS, diagnose, kelsod_problems
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
@@ -42,20 +41,13 @@ def _ps_row(stdout: str, app_id: str) -> list[str]:
 HOST_LINK = Path("host-volumes") / "volumes" / "host" / "hostvol1"
 
 
-def _docker_calls(kelso_env) -> list[list[str]]:
-  return [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
-
-
 def _bundle(
   kelso_env, app_id: str, main: str = "", rest: str = "", app: str = 'version = "1"'
 ) -> Path:
-  bundle = kelso_env.local_repo / f"{app_id}.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(
+  bundle = kelso_env.write_bundle(
+    app_id,
     f'[app]\n{app}\nnetwork_mode = "open"\n\n'
-    f'[run.main]\nimage = "alpine:latest"\n{main}\n{rest}'
+    f'[run.main]\nimage = "alpine:latest"\n{main}\n{rest}',
   )
   return bundle
 
@@ -159,7 +151,7 @@ def test_start_ps_stop_tracks_docker_reality(kelso_env):
     "0.1.0",
   ]
 
-  calls = _docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   assert ["compose", "up", "-d"] in calls
   assert ["compose", "down"] in calls
 
@@ -290,7 +282,7 @@ def test_logs_accepts_native_flags_before_app(kelso_env):
   # Fake docker ignores unknown compose args; success means argparse accepted order.
   result = kelso_env.run("logs", "-f", "--tail", "10", "ports-demo")
   assert result.returncode == 0, result.stderr
-  calls = _docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   assert ["compose", "logs", "--follow", "--tail", "10"] in calls
 
 
@@ -338,7 +330,7 @@ def test_cmd_lists_and_runs_manifest_commands(kelso_env):
 
   ran = kelso_env.run("cmd", "cmd-demo", "ping", "extra")
   assert ran.returncode == 0, ran.stderr
-  calls = _docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   assert ["compose", "exec", "main", *KELSO_RUN, "ping", "extra"] in calls
 
 
@@ -352,7 +344,7 @@ def test_cmd_uses_run_when_container_is_stopped(kelso_env):
   assert kelso_env.run("load", "cmd-demo").returncode == 0
   one_off = kelso_env.run("cmd", "cmd-demo", "ping", "extra")
   assert one_off.returncode == 0, one_off.stderr
-  calls = _docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   assert [
     "compose",
     "run",
@@ -562,7 +554,7 @@ def test_load_of_a_stopped_app_does_not_start_it(kelso_env):
 
 def test_load_says_where_the_bundle_came_from(kelso_env):
   app_id = "ports-demo"
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   entry = ctx.inventory.bundle(AppID(app_id))
 
   loaded = kelso_env.run("load", app_id)
@@ -684,7 +676,7 @@ def test_assigning_a_route_before_load_is_recorded(kelso_env):
   assert assigned.returncode == 0, assigned.stderr
   assert assigned.stdout.startswith("Set route.main\n")
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   assert ctx.app_store("routes-demo").get_route_assignment("main") == ["web"]
 
 
@@ -716,7 +708,7 @@ def test_a_bad_set_of_gateway_providers_is_refused(kelso_env, routes, error, cod
   refused = kelso_env.run("config", "routes-demo", *args)
   assert refused.returncode == code
   assert error in refused.stderr
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   assert ctx.app_store("routes-demo").get_route_assignment("main") is None
 
 
@@ -920,13 +912,13 @@ def test_a_secret_config_names_is_listed_as_missing_until_set(kelso_env):
   listed = kelso_env.run("secret").stdout
   assert _secret_rows(listed) == {name: "set"}
   assert "missing" not in listed
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   assert ctx.kelso_db.get_secret(name) == "hunter3"
 
 
 def test_doctor_names_a_secret_config_needs_but_kelso_lacks(kelso_env):
   name = _with_npm_provider(kelso_env)
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   found = [
     p for p in _diagnose(kelso_env).problems if p.subject == "gateway_provider.lan"
   ]
@@ -1150,7 +1142,7 @@ def test_a_required_config_value_blocks_start_and_shows_as_missing(
   # load() materializes before start_blockers are judged, so the run dir
   # exists; what must not have happened is the container starting.
   assert (kelso_env.run_root / app_id).is_dir()
-  assert ["compose", "up", "-d"] not in _docker_calls(kelso_env)
+  assert ["compose", "up", "-d"] not in kelso_env.docker_calls()
 
   row = _ps_row(kelso_env.run("ps").stdout, app_id)
   assert row[:4] == [app_id, "down", "missing", "0"]
@@ -1187,7 +1179,7 @@ def test_start_repairs_route_allocations_without_reporting_missing_config(
   assert kelso_env.run("start", app_id).returncode == 0
   assert kelso_env.run("stop", app_id).returncode == 0
 
-  with KelsoCtx(load_config_file(kelso_env.config)).kelso_lock("test") as db:
+  with kelso_env.ctx().kelso_lock("test") as db:
     if damage == "missing":
       db.clear_routes(app_id)
     else:
@@ -1286,7 +1278,7 @@ def _docker_info(monkeypatch, info: dict | Exception) -> None:
 )
 def test_unsupported_docker(kelso_env, fresh, monkeypatch, version, message):
   _docker_info(monkeypatch, {"ServerVersion": version})
-  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes")
   assert result.returncode == 1
   assert message in result.stderr
   assert not fresh.exists()
@@ -1304,7 +1296,7 @@ def test_init_requires_docker_plugins(kelso_env, fresh, monkeypatch, plugin):
   _docker_info(monkeypatch, DockerError(["info"], 1, "daemon unavailable"))
   monkeypatch.setattr(shutil, "which", lambda name: None)
   monkeypatch.setattr(kelso.lib.doctor, "docker_output", probe)
-  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes")
   assert result.returncode == 1
   assert "daemon unavailable" in result.stderr
   assert "Install uv" in result.stderr
@@ -1387,7 +1379,7 @@ def test_doctor_lists_problems_then_warnings(kelso_env):
 
 def test_doctor_reports_a_loaded_manifest_that_no_longer_parses(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   ctx.loaded_paths("ports-demo").manifest_path.write_text("not = [valid")
 
   (problem,) = _diagnose(kelso_env).problems
@@ -1398,7 +1390,7 @@ def test_doctor_reports_a_loaded_manifest_that_no_longer_parses(kelso_env):
 
 def test_a_loaded_manifest_that_no_longer_parses_is_named_until_reloaded(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   ctx.loaded_paths("ports-demo").manifest_path.write_text("not = [valid")
 
   listed = kelso_env.run("ps")
@@ -1416,14 +1408,14 @@ def test_a_loaded_manifest_that_no_longer_parses_is_named_until_reloaded(kelso_e
 
 
 def test_doctor_reports_kelsod_not_listening(kelso_env):
-  (problem,) = kelsod_problems(KelsoCtx(load_config_file(kelso_env.config)))
+  (problem,) = kelsod_problems(kelso_env.ctx())
   assert "nothing is listening on" in problem.message
   assert "sudo systemctl start kelsod" in problem.message
 
 
 def test_doctor_reports_kelsod_metrics_gone_stale(kelso_env, monkeypatch):
   monkeypatch.setattr(kelso.lib.doctor, "_listening", lambda path: True)
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   (problem,) = kelsod_problems(ctx)
   assert "scheduler is stuck" in problem.message
 
@@ -1436,7 +1428,7 @@ def test_doctor_reports_kelsod_metrics_gone_stale(kelso_env, monkeypatch):
 
 
 def _diagnose(kelso_env):
-  return diagnose(KelsoCtx(load_config_file(kelso_env.config)))
+  return diagnose(kelso_env.ctx())
 
 
 class _RecordingGatewayProvider:
@@ -1490,12 +1482,12 @@ def test_duplicate_fqdn_is_rejected_before_compose_up(
   provider = stub_provider({"api-photos": "other-routes"})
   provider.route_owners = Mock(wraps=provider.route_owners)
   docker_calls = _record_lifecycle_docker(monkeypatch)
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
 
   app = ctx.resolve_app_id("routes-demo")
   load.load(app, ctx.inventory.bundle(app).path, ctx)
 
-  start_ctx = KelsoCtx(load_config_file(kelso_env.config))
+  start_ctx = kelso_env.ctx()
   with pytest.raises(GatewayProviderError, match="api-photos.*already owned"):
     run.start(app, start_ctx, start_ctx.inventory.bundle(app).path)
   provider.route_owners.assert_called_once_with()
@@ -1509,11 +1501,11 @@ def test_an_unreachable_gateway_provider_does_not_stop_a_start(
   provider = stub_provider()
   provider.route_owners = Mock(side_effect=GatewayProviderUnreachable("no answer"))
   docker_calls = _record_lifecycle_docker(monkeypatch)
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   app = ctx.resolve_app_id("routes-demo")
   load.load(app, ctx.inventory.bundle(app).path, ctx)
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   started = kelso_env.run("start", app)
   assert started.returncode == 0, started.stderr
   assert "routes are not published: no answer" in started.stderr
@@ -1555,7 +1547,7 @@ def test_publication_errors_end_with_the_previous_run(kelso_env, action):
   app = "routes-demo"
   command = "start" if action == ("stop",) else "load"
   assert kelso_env.run(command, app).returncode == 0
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   with ctx.app_lock(app, "test") as store:
     store.set_meta(ROUTES_UNPUBLISHED, "old failure")
   done = kelso_env.run(*action, app)
@@ -1574,7 +1566,7 @@ def test_registration_error_replaces_an_old_failure_and_docker_failure_clears_it
   )
   app = "routes-demo"
   assert kelso_env.run("load", app).returncode == 0
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   with ctx.app_lock(app, "test") as store:
     store.set_meta(ROUTES_UNPUBLISHED, "old failure")
   failed = kelso_env.run("start", app)
@@ -1596,7 +1588,7 @@ def test_registration_error_replaces_an_old_failure_and_docker_failure_clears_it
 
 def test_doctor_warns_about_a_running_app_whose_routes_are_not_published(kelso_env):
   assert kelso_env.run("load", "routes-demo").returncode == 0
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   app = ctx.resolve_app_id("routes-demo")
   with ctx.app_lock(app, "test") as store:
     store.set_meta(ROUTES_UNPUBLISHED, "no answer")
@@ -1612,10 +1604,10 @@ def test_doctor_warns_about_a_running_app_whose_routes_are_not_published(kelso_e
 def _started_routes_demo(monkeypatch, kelso_env, stub_provider, owners=None):
   provider = stub_provider(owners)
   _record_lifecycle_docker(monkeypatch)
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   app = ctx.resolve_app_id("routes-demo")
   load.load(app, ctx.inventory.bundle(app).path, ctx)
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   run.start(app, ctx, ctx.inventory.bundle(app).path)
   return provider, app
 
@@ -1630,7 +1622,7 @@ def test_a_stop_before_a_start_leaves_routes_published(
   kelso_env, monkeypatch, stub_provider
 ):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
-  run.stop(app, KelsoCtx(load_config_file(kelso_env.config)))
+  run.stop(app, kelso_env.ctx())
   assert provider.unregistered == []
 
 
@@ -1639,11 +1631,11 @@ def test_an_operator_stop_unpublishes_routes_until_the_next_start(
 ):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   provider.registered.clear()
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   run.stop(app, ctx, keep_stopped=True)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
 
-  run.start(app, KelsoCtx(load_config_file(kelso_env.config)))
+  run.start(app, kelso_env.ctx())
   assert [r[2] for r in provider.registered] == ["photos", "api-photos"]
 
 
@@ -1652,12 +1644,12 @@ def test_reload_takes_routes_down_then_publishes_them_again(
 ):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   provider.registered.clear()
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   run.reload_app(app, ctx.inventory.bundle(app).path, ctx)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
   assert provider.registered == []
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   run.start(app, ctx)
   assert [r[2] for r in provider.registered] == ["photos", "api-photos"]
 
@@ -1667,7 +1659,7 @@ def test_unload_uses_loaded_state_when_bundle_is_missing(
 ):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   shutil.rmtree(kelso_env.local_repo / "routes-demo.klso")
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   rm.rm(rm.removal_plan(app, ctx, mode=rm.UNLOAD), ctx)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
 
@@ -1685,7 +1677,7 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda **kwargs: {})
   _record_lifecycle_docker(monkeypatch)
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   app = ctx.resolve_app_id("routes-demo")
   load.load(app, ctx.inventory.bundle(app).path, ctx)
   run.start(app, ctx)
@@ -1708,7 +1700,7 @@ def test_a_route_removed_by_hand_is_warned_about_and_skipped(
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   provider._owners.pop("photos")
   provider._owners["api-photos"] = "someone-else"
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   rm.rm(rm.removal_plan(app, ctx, mode=rm.UNLOAD), ctx)
   assert provider.unregistered == []
   assert "no route found for photos.kelso.localhost" in caplog.text
@@ -1746,19 +1738,10 @@ def test_stop_hands_compose_down_every_config_value_empty(kelso_env, monkeypatch
   )
 
 
-def run_at(kelso_env, root, *args, **kwargs):
-  saved = os.environ["KELSO_ROOT"]
-  os.environ["KELSO_ROOT"] = str(root)
-  try:
-    return kelso_env.run(*args, **kwargs)
-  finally:
-    os.environ["KELSO_ROOT"] = saved
-
-
 def test_init_configures_the_default_repos(kelso_env, fresh, git_stub):
   git_stub.replies["status --porcelain"] = "?? README.md"
   git_stub.replies["status --porcelain=v1"] = ""
-  result = run_at(kelso_env, fresh, "system", "init", input="\n")
+  result = kelso_env.run_at(fresh, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
 
   config = load_config_file(fresh / "config.toml")
@@ -1785,13 +1768,13 @@ def test_init_offers_the_demos_from_where_kelso_was_installed(
   kelso_env, fresh, monkeypatch
 ):
   monkeypatch.setattr(kelso, "INSTALLED_REF", "v9.9.9")
-  result = run_at(kelso_env, fresh, "system", "init", input="\n")
+  result = kelso_env.run_at(fresh, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
   assert "github://nepthar/kelso/demo-apps@v9.9.9" in result.stdout
 
 
 def test_init_schedules_nightly_backups(kelso_env, fresh):
-  result = run_at(kelso_env, fresh, "system", "init", input="\n")
+  result = kelso_env.run_at(fresh, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
   assert load_config_file(fresh / "config.toml").backup.schedule == "0 3 * * *"
 
@@ -1805,7 +1788,7 @@ def test_init_refuses_missing_tools(kelso_env, fresh, monkeypatch, tool, message
   else:
     monkeypatch.setattr(shutil, "which", lambda name: None)
 
-  result = run_at(kelso_env, fresh, "system", "init", input="\n")
+  result = kelso_env.run_at(fresh, "system", "init", input="\n")
 
   assert result.returncode == 1
   assert message in result.stderr
@@ -1829,7 +1812,7 @@ def rootless_docker(monkeypatch) -> None:
 def test_init_refuses_rootless_docker(kelso_env, fresh, monkeypatch):
   rootless_docker(monkeypatch)
 
-  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes")
 
   assert result.returncode == 1
   assert "docker is running rootless" in result.stderr
@@ -1868,7 +1851,7 @@ def test_doctor_refuses_a_git_too_old_to_mirror(kelso_env, monkeypatch):
 
 def test_init_web_refuses_before_making_anything(kelso_env, fresh, monkeypatch):
   monkeypatch.setattr(kelso.cli.system.init.service, "has_systemd", lambda: True)
-  result = run_at(kelso_env, fresh, "system", "init", "--yes", "--web", "--with-phrase")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes", "--web", "--with-phrase")
   assert result.returncode == 1
   assert "--web starts the web UI on a new kelso" in result.stderr
   assert not fresh.exists()
@@ -1926,7 +1909,7 @@ def test_init_writes_the_address_it_detects(kelso_env, fresh, monkeypatch):
     "adapter_addresses",
     lambda: {"lo": ["127.0.0.1"], "eth0": ["10.0.0.7"]},
   )
-  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes")
   assert result.returncode == 0, result.stderr
   assert str(load_config_file(fresh / "config.toml").route_address) == "eth0"
   assert "eth0 (10.0.0.7), detected" in result.stdout
@@ -1936,7 +1919,7 @@ def test_init_leaves_the_address_unset_when_it_finds_none(
   kelso_env, fresh, monkeypatch
 ):
   monkeypatch.setattr(kelso.cli.system.init, "lan_address", lambda: None)
-  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes")
   assert result.returncode == 0, result.stderr
   assert not load_config_file(fresh / "config.toml").route_address
   assert "apps with routes will not start until you set route_address" in result.stdout
@@ -1944,7 +1927,7 @@ def test_init_leaves_the_address_unset_when_it_finds_none(
 
 def test_init_yes_takes_the_default_root_without_asking(kelso_env, fresh):
   # No input at all: a prompt would read EOF and fail.
-  result = run_at(kelso_env, fresh, "system", "init", "--yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes")
   assert result.returncode == 0, result.stderr
   assert (fresh / "config.toml").is_file()
   assert "Kelso root directory" not in result.stdout
@@ -1981,7 +1964,7 @@ def test_init_keeps_a_volume_kind_linked_before_it_ran(kelso_env, tmp_path, fres
   (fresh / "volumes").mkdir(parents=True)
   (fresh / "volumes" / "bulk").symlink_to(tmp_path / "nas-not-mounted")
 
-  result = run_at(kelso_env, fresh, "system", "init", input="\n")
+  result = kelso_env.run_at(fresh, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
   assert (fresh / "volumes" / "bulk").is_symlink()
   assert "-> " + str(tmp_path / "nas-not-mounted") + " (missing)" in result.stdout
@@ -1989,7 +1972,7 @@ def test_init_keeps_a_volume_kind_linked_before_it_ran(kelso_env, tmp_path, fres
 
 def test_init_bootstraps_a_usable_root(kelso_env, fresh):
   # init prompts for the root; an empty line accepts KELSO_ROOT as the default.
-  result = run_at(kelso_env, fresh, "system", "init", input="\n")
+  result = kelso_env.run_at(fresh, "system", "init", input="\n")
 
   assert result.returncode == 0, result.stderr
   assert (fresh / "config.toml").is_file()
@@ -2003,7 +1986,7 @@ def test_init_bootstraps_a_usable_root(kelso_env, fresh):
 
   # The master key must be readable back, not merely present: a command against
   # the new root has to load it through load_config_file.
-  after = run_at(kelso_env, fresh, "ps")
+  after = kelso_env.run_at(fresh, "ps")
   assert after.returncode == 0, after.stderr
 
   keyfile = recovery.read_keyfile(fresh / "conf" / "master.key")
@@ -2027,7 +2010,7 @@ def test_every_shipped_bundle_loads(kelso_env):
       shutil.copytree(source, dest, dirs_exist_ok=True)
     else:
       shutil.copy2(source, dest)
-    fresh = KelsoCtx(load_config_file(kelso_env.config))
+    fresh = kelso_env.ctx()
     app = fresh.resolve_app_id(app_id)
     with fresh.app_lock(app, "test") as store:
       store.set_config("subdomain", False, app.stem)
@@ -2053,7 +2036,7 @@ def test_last_action_is_read_in_one_pass(kelso_env):
   assert kelso_env.run("start", "ports-demo").returncode == 0
   assert kelso_env.run("start", "routes-demo").returncode == 0
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   assert {k: v[1] for k, v in read_app_statuses(ctx).items()} == {
     "ports-demo": "started",
     "routes-demo": "started",
@@ -2068,7 +2051,7 @@ def test_removal_is_recorded_when_an_app_is_removed(kelso_env):
   app_id = "ports-demo"
   assert kelso_env.run("start", app_id).returncode == 0
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   assert read_app_status(app_id, ctx) == "started"
 
   kelso_env.run("stop", app_id)
@@ -2080,7 +2063,7 @@ def test_removal_is_recorded_when_an_app_is_removed(kelso_env):
 
 
 def _runs(kelso_env) -> list[dict]:
-  return activity.list_runs(KelsoCtx(load_config_file(kelso_env.config)))
+  return activity.list_runs(kelso_env.ctx())
 
 
 def test_a_cli_write_is_recorded_as_started_by_the_cli(kelso_env):
@@ -2167,7 +2150,7 @@ def _seed_activity(kelso_env, **kwargs):
   from kelso.lib.apps import AppID
   from tests.conftest import record_run
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   started = kwargs.get("started", datetime(2026, 8, 25, 3, 30, tzinfo=UTC))
   app = kwargs.get("app", "ports-demo")
   return record_run(
@@ -2267,7 +2250,7 @@ def _basic_with_files(kelso_env):
 
 
 def _root_scripts(kelso_env) -> list[str]:
-  calls = _docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   return [args[-1] for args in calls if args[0] == "run"]
 
 
@@ -2333,7 +2316,7 @@ def test_rm_then_start_starts_afresh_with_the_same_config(kelso_env):
 
 
 def test_each_removal_records_what_it_did(kelso_env):
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   for argv, action in (
     (["unload", BASIC, "-y"], "unloaded"),
     (["cleanup", BASIC, "--temp", "--apply"], "cleared-temp"),
@@ -2374,7 +2357,7 @@ def test_a_dropped_config_key_says_what_to_do_with_it(kelso_env):
 
 def test_unload_of_an_app_no_repo_carries_does_not_suggest_loading_by_id(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx = kelso_env.ctx()
   source = ctx.inventory.bundle(ctx.resolve_app_id("ports-demo")).path
   moved = source.with_name("elsewhere" + "".join(source.suffixes))
   source.rename(moved)
@@ -2471,10 +2454,10 @@ def test_status_app_says_each_volumes_kind_and_when_nothing_runs(kelso_env):
 def test_status_shows_each_section(kelso_env, git_stub):
   assert kelso_env.start(BASIC, "admin_user=root").returncode == 0
 
-  before = len(_docker_calls(kelso_env))
+  before = len(kelso_env.docker_calls())
   shown = kelso_env.run("status")
   assert shown.returncode == 0, shown.stderr
-  calls = _docker_calls(kelso_env)[before:]
+  calls = kelso_env.docker_calls()[before:]
   assert [call[0] for call in calls] == ["ps"]
   assert "--version" not in git_stub.calls
   sections = [block.splitlines()[0] for block in shown.stdout.split("\n\n")]
@@ -2637,14 +2620,14 @@ def test_a_staples_copy_cut_short_is_finished_by_the_next(kelso_env, monkeypatch
 def test_init_web_refuses_a_machine_with_no_lan_address(kelso_env, fresh, monkeypatch):
   monkeypatch.setattr(kelso.cli.system.init.service, "has_systemd", lambda: True)
   monkeypatch.setattr(kelso.cli.system.init, "lan_address", lambda: None)
-  result = run_at(kelso_env, fresh, "system", "init", "--yes", "--web")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes", "--web")
   assert result.returncode == 1
   assert "could not find this machine's LAN address" in result.stderr
   assert not fresh.exists()
 
 
 def test_init_human_yes_is_only_for_the_web_ui(kelso_env, fresh):
-  result = run_at(kelso_env, fresh, "system", "init", "--yes", "--human-yes")
+  result = kelso_env.run_at(fresh, "system", "init", "--yes", "--human-yes")
   assert result.returncode == 1
   assert "--human-yes answers for the web UI" in result.stderr
   assert not fresh.exists()
@@ -2669,7 +2652,7 @@ def test_start_runs_the_awaited_unit_first_and_shows_its_output(
 
   started = kelso_env.run("start", "await-app")
 
-  calls = _docker_calls(kelso_env)
+  calls = kelso_env.docker_calls()
   ups = [c for c in calls if c[:2] == ["compose", "up"]]
   awaited = ["compose", "up", "--exit-code-from", "build", "--no-log-prefix", "build"]
   log = (kelso_env.root / "var" / "logs" / _runs(kelso_env)[0]["log"]).read_text()

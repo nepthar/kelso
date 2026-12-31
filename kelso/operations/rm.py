@@ -18,17 +18,10 @@ from kelso.operations.run import stop
 # longer starts. So config only ever goes with the data, in PURGE.
 RemovalMode = Literal["unload", "rm", "temp", "reset", "purge"]
 
-# Stop it and remove the loaded copy under var/run. Nothing else.
 UNLOAD: RemovalMode = "unload"
-# Of a stopped app: the loaded copy, and its temp and logs volumes.
 RM: RemovalMode = "rm"
-# Of a stopped app: empty its temp and logs volumes. It stays loaded.
 TEMP: RemovalMode = "temp"
-# Of a stopped app: the loaded copy and every volume, keeping its config, so it
-# next starts as if just loaded.
 RESET: RemovalMode = "reset"
-# Of a stopped app: everything kelso holds for it -- the loaded copy, every
-# volume, its config and secrets, and its routes and host ports.
 PURGE: RemovalMode = "purge"
 
 
@@ -126,7 +119,6 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
     if ctx.config.app_config_path(app_id).is_file() and plan.run_path is not None:
       store.clear_flags(STOPPED_BY_OPERATOR, FAILURE, ROUTES_UNPUBLISHED)
 
-    # The activity log outlives the app, so close out its trail.
     record_app_status(_ACTIONS[plan.mode], app_id, ctx)
 
 

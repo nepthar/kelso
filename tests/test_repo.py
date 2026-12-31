@@ -35,23 +35,6 @@ cmd     = ["/bin/sh", "-c", "echo hello"]
 restart = "no"
 """
 
-MANIFEST_WITH_APP_DIR = b"""\
-[app]
-version      = "0.1.0"
-display_name = "Scripted"
-network_mode = "open"
-
-[volumes]
-app = { kind = "app", desc = "shipped alongside the manifest" }
-
-[run.main]
-image   = "alpine:latest"
-cmd     = ["/bin/sh", "-c", "/demo/app/go.sh"]
-volumes = { app = "/demo/app" }
-restart = "no"
-"""
-
-
 MD_BUNDLE = b"""\
 # Solo
 
@@ -105,7 +88,7 @@ def github(git_stub) -> Remote:
 
 @pytest.fixture
 def ctx(kelso_env) -> KelsoCtx:
-  return KelsoCtx(load_config_file(kelso_env.config))
+  return kelso_env.ctx()
 
 
 def a_repo(ctx, name: str = "up", ref: str | None = "main") -> Repo:
@@ -121,23 +104,19 @@ def a_repo(ctx, name: str = "up", ref: str | None = "main") -> Repo:
   )
 
 
-def test_a_url_reads_repo_coordinates():
-  folder = parse_github_url("github://nepthar/kelso/apps@main")
-  assert (folder.user, folder.repo, folder.ref) == ("nepthar", "kelso", "main")
-  assert folder.path == ("apps",)
-  assert folder.repo_path == "apps"
-
-
-def test_a_folder_is_optional_and_means_the_repository_root():
-  folder = parse_github_url("github://nepthar/bundles@main")
-  assert folder.path == ()
-  assert folder.repo_path == ""
-
-
-def test_a_ref_is_optional():
-  folder = parse_github_url("github://nepthar/kelso/apps")
-  assert (folder.ref, folder.path) == (None, ("apps",))
-  assert parse_github_url("github://nepthar/kelso").path == ()
+@pytest.mark.parametrize(
+  "url, repo, ref, path",
+  [
+    ("github://nepthar/kelso/apps@main", "kelso", "main", ("apps",)),
+    ("github://nepthar/bundles@main", "bundles", "main", ()),
+    ("github://nepthar/kelso/apps", "kelso", None, ("apps",)),
+    ("github://nepthar/kelso", "kelso", None, ()),
+  ],
+)
+def test_a_url_reads_repo_coordinates(url, repo, ref, path):
+  folder = parse_github_url(url)
+  assert (folder.user, folder.repo, folder.ref) == ("nepthar", repo, ref)
+  assert (folder.path, folder.repo_path) == (path, "/".join(path))
 
 
 def test_a_url_round_trips():
@@ -145,41 +124,29 @@ def test_a_url_round_trips():
     assert parse_github_url(url).url == url
 
 
+NOT_A_REF = "not a branch, tag, or commit sha"
+
+
 @pytest.mark.parametrize(
-  "raw",
+  "raw, match",
   [
-    "nepthar/kelso/apps@main",
-    "github:nepthar/kelso/apps@main",
-    "https://github.com/nepthar/kelso",
-    "",
+    ("nepthar/kelso/apps@main", "Unsupported repo url"),
+    ("github:nepthar/kelso/apps@main", "Unsupported repo url"),
+    ("https://github.com/nepthar/kelso", "Unsupported repo url"),
+    ("", "Unsupported repo url"),
+    ("github://nepthar", "Malformed repo url"),
+    ("github://nepthar/kelso/apps@", "empty ref"),
+    ("github://nepthar/kelso/..@main", "Malformed path segment"),
+    ("github://nepthar/kelso/.@main", "Malformed path segment"),
+    ("github://ne pthar/kelso@main", "Invalid GitHub user"),
+    ("github://nepthar/har bor@main", "Invalid GitHub repo"),
+    ("github://nepthar/kelso/apps@--upload-pack=touch", NOT_A_REF),
+    ("github://nepthar/kelso/apps@a..b", NOT_A_REF),
+    ("github://nepthar/kelso/apps@a:b", NOT_A_REF),
   ],
 )
-def test_only_github_urls_are_accepted(raw):
-  with pytest.raises(ValueError, match="repo url"):
-    parse_github_url(raw)
-
-
-def test_a_url_must_name_user_and_repo():
-  with pytest.raises(ValueError, match="Malformed repo url"):
-    parse_github_url("github://nepthar")
-
-
-def test_an_empty_ref_is_refused():
-  with pytest.raises(ValueError, match="empty ref"):
-    parse_github_url("github://nepthar/kelso/apps@")
-
-
-@pytest.mark.parametrize("segment", ["..", "."])
-def test_path_traversal_is_refused_in_a_url(segment):
-  with pytest.raises(ValueError, match="Malformed path segment"):
-    parse_github_url(f"github://nepthar/kelso/{segment}@main")
-
-
-@pytest.mark.parametrize(
-  "raw", ["github://ne pthar/kelso@main", "github://nepthar/har bor@main"]
-)
-def test_github_names_are_validated(raw):
-  with pytest.raises(ValueError):
+def test_a_bad_url_is_refused(raw, match):
+  with pytest.raises(ValueError, match=match):
     parse_github_url(raw)
 
 
@@ -190,12 +157,6 @@ def test_a_name_is_taken_from_the_repository():
 def test_a_repository_name_kelso_cannot_use_says_to_pass_one():
   with pytest.raises(ValueError, match="--name"):
     name_from_url("github://nepthar/kelso.js@main")
-
-
-@pytest.mark.parametrize("ref", ["--upload-pack=touch", "a..b", "a:b"])
-def test_a_ref_that_git_would_misread_is_refused(ref):
-  with pytest.raises(ValueError, match="not a branch, tag, or commit sha"):
-    parse_github_url(f"github://nepthar/kelso/apps@{ref}")
 
 
 def test_a_mirror_lands_every_bundle_in_the_folder(github, ctx):
@@ -292,7 +253,7 @@ def test_a_mirrored_bundle_is_in_the_catalog(github, ctx, kelso_env):
   kelso_env.config.write_text(
     f'{kelso_env.config.read_text()}\n[repo.up]\nurl = "{URL}"\n'
   )
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   mirror(fresh.config.repos["up"], fresh)
   assert fresh.inventory.bundle("hello-world").repo == "up"
 
@@ -329,7 +290,7 @@ def test_add_writes_the_repo_and_mirrors_it(github, ctx, kelso_env):
   assert result.mirrored.bundles == ("hello-world",)
   assert "[repo.kelso]" in kelso_env.config.read_text()
 
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   assert fresh.inventory.bundle("hello-world").repo == "kelso"
 
 
@@ -346,7 +307,7 @@ def test_a_local_repo_needs_a_name(ctx, kelso_env):
 def test_remove_drops_the_entry_and_the_mirror(github, ctx, kelso_env):
   github.hello_world()
   repo_ops.add(ctx, URL)
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   mirrored = fresh.config.repos["kelso"].checkout
   assert mirrored.is_dir()
 
@@ -356,35 +317,33 @@ def test_remove_drops_the_entry_and_the_mirror(github, ctx, kelso_env):
   assert "kelso" not in load_config_file(kelso_env.config).repos
 
 
-def test_local_cannot_be_removed(ctx):
-  with pytest.raises(ValueError, match="built in"):
-    repo_ops.remove(ctx, "local")
-
-
-def test_removing_an_unknown_repo_names_the_known_ones(ctx):
-  with pytest.raises(ValueError, match="configured repos: local"):
-    repo_ops.remove(ctx, "nope")
+@pytest.mark.parametrize(
+  "name, match", [("local", "built in"), ("nope", "configured repos: local")]
+)
+def test_a_repo_that_cannot_be_removed(ctx, name, match):
+  with pytest.raises(ValueError, match=match):
+    repo_ops.remove(ctx, name)
 
 
 def test_update_refuses_a_local_repo_by_name(ctx, kelso_env):
   a_local_repo(kelso_env)
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   with pytest.raises(ValueError, match="local directory"):
     repo_ops.update(fresh, "dev")
 
 
 def test_update_with_no_name_skips_local_repos(ctx, kelso_env):
   a_local_repo(kelso_env)
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   assert repo_ops.update(fresh) == ()
 
 
 def test_contested_lines_name_every_repo_carrying_an_id(github, ctx, kelso_env):
   github.hello_world()
   repo_ops.add(ctx, URL)
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   repo_ops.add(fresh, URL, name="mirror")
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
 
   [line] = repo_lib.contested_lines(fresh)
   assert "hello-world is in 2 repos (kelso, mirror)" in line
@@ -395,7 +354,7 @@ def test_repo_add_job_mirrors_the_folder(github, kelso_env):
   github.hello_world()
   run_job("repo-add", {"url": URL})
 
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   assert fresh.inventory.bundle("hello-world")
 
 
@@ -422,7 +381,7 @@ def test_repo_update_job_brings_the_mirror_forward(github, kelso_env):
   sha = github.commit()
   run_job("repo-update", {"name": "kelso"})
 
-  fresh = KelsoCtx(load_config_file(kelso_env.config))
+  fresh = kelso_env.ctx()
   assert fresh.inventory.bundle("hello-world") and fresh.inventory.bundle("second")
   assert fresh.kelso_db.get_repo_state("kelso")["sha"] == sha
 

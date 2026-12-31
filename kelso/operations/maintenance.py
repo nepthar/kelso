@@ -9,8 +9,6 @@ from kelso.lib.rollup import rollup_metrics
 from kelso.operations.backup import report_backup, run_backups
 
 logger = logging.getLogger("kelso.maintenance")
-# Kelso's own upkeep: verb -> its cron schedule. `scheduled-backup` is one
-# too, on the [backup] schedule in config.toml, which is its only switch.
 EVERY = {
   "host-metrics": "*/5 * * * *",
   "cron-tick": "*/5 * * * *",

@@ -153,6 +153,17 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
     ),
     ('[sign_in.main.check]\npath = "/me"\nquery = ["a b"]', "parameter name"),
     ('open_paths = ["/a/"]\n[sign_in.other]\nopen_paths = ["/a/"]', "not a route"),
+    ("", "needs a kind, open_paths, login_paths or check"),
+    ("open_paths = []", "needs a kind, open_paths, login_paths or check"),
+    (
+      'login_paths = ["/login"]\n[sign_in.main.commands]\nsession = "sign-in"',
+      "commands needs a kind",
+    ),
+    ('open_paths = ["/api/"]\nuser_header = "X-User"', "user_header needs a kind"),
+    (
+      'open_paths = ["/api/"]\n[sign_in.main.commands]\naccounts = "accounts"',
+      "commands needs a kind",
+    ),
   ],
 )
 def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
@@ -248,32 +259,8 @@ def test_open_and_login_paths_alone_need_no_kind(tmp_path, paths, card):
   assert items == card
 
 
-@pytest.mark.parametrize(
-  "sign_in, error",
-  [
-    ("", "needs a kind, open_paths, login_paths or check"),
-    ("open_paths = []", "needs a kind, open_paths, login_paths or check"),
-    (
-      'login_paths = ["/login"]\n[sign_in.main.commands]\nsession = "sign-in"',
-      "commands needs a kind",
-    ),
-    ('open_paths = ["/api/"]\nuser_header = "X-User"', "user_header needs a kind"),
-    (
-      'open_paths = ["/api/"]\n[sign_in.main.commands]\naccounts = "accounts"',
-      "commands needs a kind",
-    ),
-  ],
-)
-def test_a_sign_in_section_without_a_level_holds_only_paths(tmp_path, sign_in, error):
-  with pytest.raises(ValueError) as raised:
-    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
-  assert error in str(raised.value)
-
-
 def _load(kelso_env, manifest: str) -> None:
-  bundle = kelso_env.local_repo / f"{APP}.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(manifest)
+  kelso_env.write_bundle(APP, manifest)
   result = kelso_env.run("load", APP)
   assert result.returncode == 0, result.stderr
 

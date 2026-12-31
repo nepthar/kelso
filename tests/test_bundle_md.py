@@ -4,9 +4,7 @@ from pathlib import Path
 import pytest
 
 from kelso.lib.bundle import BundleFolder, BundleMdFile, load_bundle, scan_bundles
-from kelso.lib.config import load_config_file
 from kelso.lib.doctor import diagnose
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import SessionBrowserSignIn
 
 MD_APP = """\
@@ -159,7 +157,7 @@ def test_two_flavors_of_one_id_make_it_ambiguous(kelso_env):
   assert by_id.returncode == 1
   assert "Multiple bundles found" in by_id.stderr
 
-  (problem,) = diagnose(KelsoCtx(load_config_file(kelso_env.config))).problems
+  (problem,) = diagnose(kelso_env.ctx()).problems
   assert problem.subject == ""
   assert "Multiple bundles found" in problem.message
 

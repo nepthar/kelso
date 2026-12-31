@@ -182,9 +182,7 @@ def test_shell_closes_an_idle_session(running, client, monkeypatch):
 
 
 def hangups(kelso_env) -> list[list[str]]:
-  calls = [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
+  calls = kelso_env.docker_calls()
   return [args for args in calls if args[-1].startswith("kill -HUP")]
 
 

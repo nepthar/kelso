@@ -27,7 +27,8 @@ import kelso.operations.updown
 from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
-from kelso.lib.config import VAR_DIRS
+from kelso.lib.config import VAR_DIRS, load_config_file
+from kelso.lib.kelso import KelsoCtx
 from kelso.lib.logtab import LogTab
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import KELSO_ID_KEY
@@ -156,6 +157,24 @@ class KelsoEnv:
   def app_lockfile_path(self, app_id: str) -> Path:
     return self.root / "var" / "lock" / f"{app_id}.lock"
 
+  def write_bundle(self, app_id: str, manifest: str) -> Path:
+    bundle = self.local_repo / f"{app_id}.klso"
+    bundle.mkdir(exist_ok=True)
+    (bundle / "manifest.toml").write_text(manifest)
+    return bundle
+
+  def ctx(self) -> KelsoCtx:
+    return KelsoCtx(load_config_file(self.config))
+
+  def docker_calls(self) -> list[list[str]]:
+    lines = self.docker_log.read_text().splitlines()
+    return [json.loads(line)["args"] for line in lines]
+
+  # The apps `docker compose <verb>` ran for, in order.
+  def composed(self, verb: str) -> list[str]:
+    calls = map(json.loads, self.docker_log.read_text().splitlines())
+    return [Path(c["cwd"]).name for c in calls if c["args"][:2] == ["compose", verb]]
+
   def read_db(self) -> dict[str, Any]:
     db: dict[str, Any] = {}
     for key, entry in LogTab(self.db_path).load().items():
@@ -191,6 +210,11 @@ class KelsoEnv:
     finally:
       sys.stdin = original_stdin
     return Result(code, out.getvalue(), err.getvalue())
+
+  def run_at(self, root: Path, *args: str, **kwargs) -> Result:
+    with pytest.MonkeyPatch.context() as patch:
+      patch.setenv("KELSO_ROOT", str(root))
+      return self.run(*args, **kwargs)
 
   def start(self, app: str, *config: str) -> Result:
     if config:

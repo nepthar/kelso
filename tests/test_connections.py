@@ -32,11 +32,7 @@ def a_bundle(
   connections: str = 'admin = { kind = "kelso.admin" }',
   env: str = 'SOCK = "${conn.admin.socket}"',
 ) -> None:
-  bundle = kelso_env.local_repo / f"{APP}.klso"
-  bundle.mkdir(exist_ok=True)
-  (bundle / "manifest.toml").write_text(
-    MANIFEST.format(connections=connections, env=env)
-  )
+  kelso_env.write_bundle(APP, MANIFEST.format(connections=connections, env=env))
 
 
 def service(kelso_env, unit: str = "main") -> dict:
@@ -95,11 +91,10 @@ def test_connections_are_checked_against_the_manifest(kelso_env, kwargs, message
 
 
 def test_a_unit_may_list_a_connection_it_references_no_property_of(kelso_env):
-  bundle = kelso_env.local_repo / f"{APP}.klso"
-  bundle.mkdir(exist_ok=True)
-  (bundle / "manifest.toml").write_text(
+  bundle = kelso_env.write_bundle(
+    APP,
     MANIFEST.format(connections='admin = { kind = "kelso.admin" }', env="")
-    + 'connections = ["admin"]\n'
+    + 'connections = ["admin"]\n',
   )
   assert kelso_env.run("load", APP, "--human-yes").returncode == 0
   assert "/run/kelso/conn/admin" in str(service(kelso_env, "worker")["volumes"])
@@ -114,11 +109,10 @@ def test_a_unit_may_list_a_connection_it_references_no_property_of(kelso_env):
 
 def test_a_mounted_connection_is_a_danger_note(kelso_env):
   from kelso.lib.views import app_view
-  from tests.test_api import ctx
 
   a_bundle(kelso_env)
   assert kelso_env.run("load", APP, "--human-yes").returncode == 0
-  c = ctx()
+  c = kelso_env.ctx()
   access = app_view(c.resolve_app_id(APP), c)["access"]
   assert access[0] == {
     "category": "Host access",

@@ -1,7 +1,5 @@
 """An app's config values: its manifest's defaults with what is stored laid over.
-
-`resolve_value` is the one place a config value is worked out; everything that
-reads an app's config asks it.
+`resolve_value` is the one place a config value is worked out.
 """
 
 from __future__ import annotations

@@ -40,7 +40,6 @@ DETACHED = "detached"
 RUNNING = "running"
 KILLED = "killed"
 
-# Runs recorded before `started_by` existed read back as "".
 BY_KELSOD = "kelsod"
 BY_CRON = "cron"
 BY_CLI = "cli"

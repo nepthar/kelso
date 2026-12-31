@@ -44,9 +44,7 @@ def ctx() -> KelsoCtx:
 
 
 def a_cron_app(kelso_env, cron: str = EVERY_MINUTE) -> None:
-  bundle = kelso_env.local_repo / f"{APP}.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(MANIFEST.format(cron=cron))
+  kelso_env.write_bundle(APP, MANIFEST.format(cron=cron))
 
 
 def last_ran_long_ago() -> None:

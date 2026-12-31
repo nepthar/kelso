@@ -598,9 +598,8 @@ def _ports(description: AppDescription) -> list[dict[str, Any]]:
 def _volumes(
   spec: AppSpec, description: AppDescription, ctx: KelsoCtx
 ) -> list[dict[str, Any]]:
-  # Sizes come from the gauges volume-metrics records, never from walking the
-  # tree here: a `bulk` volume or a bound media library is unbounded, and this
-  # runs on every page load.
+  # Never walk the tree here: a `bulk` volume or a bound media library is
+  # unbounded, and this runs on every page load.
   gauges = ctx.read_gauges("volume_size_bytes/")
   volumes = []
   for volume in description.volumes:
