@@ -152,7 +152,13 @@ class AppObservation:
       for unit in {*units, *containers}
     ):
       return DEGRADED
-    checked = [c.health for c in containers.values() if c.state.lower() == "running"]
+    # kproxy always has a healthcheck, which says nothing about the app's own units.
+    declared = set(units)
+    checked = [
+      c.health
+      for unit, c in containers.items()
+      if c.state.lower() == "running" and (not declared or unit in declared)
+    ]
     checked = [health for health in checked if health]
     return HEALTHY if checked and all(h == "healthy" for h in checked) else OK
 

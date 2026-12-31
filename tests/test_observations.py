@@ -118,6 +118,14 @@ def _with_units(*units: KelsoRunUnitStatus) -> AppObservation:
     ((_unit("main", "running", "Up 2 minutes (unhealthy)"),), ("main",), DEGRADED),
     ((_unit("main", "running", "Up 2 minutes"),), ("main", "db"), DEGRADED),
     (
+      (
+        _unit("main", "running", "Up 2 minutes"),
+        _unit("kproxy", "running", "Up 2 minutes (healthy)"),
+      ),
+      ("main",),
+      OK,
+    ),
+    (
       (_unit("main", "running", "Up 1 minute"), _unit("db", "exited", "Exited (1) 1s")),
       ("main", "db"),
       DEGRADED,

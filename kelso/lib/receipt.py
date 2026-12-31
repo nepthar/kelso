@@ -185,6 +185,7 @@ def _container_lines(
     if images:
       line += f", image={unit.image}"
     lines.append(line)
+  lines += [f"{n}: {s}" for n, s in (doing or {}).items() if n not in spec.run_units]
   return lines
 
 

@@ -35,14 +35,18 @@ def shell_command(
   state = ctx.run_state(app_id)
   if not state.compose_exists:
     raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
-  running = sorted(c.run_unit for c in state.containers if c.state.lower() == "running")
+  spec = ctx.require_loaded_spec(app_id)
+  running = sorted(
+    c.run_unit
+    for c in state.containers
+    if c.state.lower() == "running" and c.run_unit in spec.run_units
+  )
   if unit not in running:
     if running:
       raise ValueError(
         f"{unit} is not running in {app_id}; running units: {', '.join(running)}"
       )
     raise ValueError(f"{app_id} is not running; run `kelso start {app_id}` first")
-  spec = ctx.require_loaded_spec(app_id)
   unit_shell = spec.run_units[unit].shell
   prompt = f"{app_id.stem}:{unit}"
   script = "command -v bash >/dev/null 2>&1 && exec bash || exec sh"

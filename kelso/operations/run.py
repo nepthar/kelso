@@ -195,9 +195,8 @@ def _run_awaited(
     )
   if result.returncode == 0:
     return
-  # Up started what the unit depends on, kproxy included, which has no kelso
-  # label: kelso would not see it to stop it. `stop` keeps the failed
-  # container for `kelso logs`.
+  # Up started what the unit depends on, kproxy included. `stop` keeps the
+  # failed container for `kelso logs`.
   if not was_running:
     docker_run_command(
       ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env

@@ -183,6 +183,16 @@ class FakeDocker:
           "image_id": found_img["ID"] if found_img else "",
         }
       )
+      if "kproxy" in services:
+        containers.append(
+          {
+            "app_id": app_id,
+            "run_unit": "kproxy",
+            "id": "fake-kproxy",
+            "state": "running",
+            "status": "Up 1 minute (healthy)",
+          }
+        )
       self.state.write_text(json.dumps(containers))
     elif args[:3] == ["compose", "up", "--exit-code-from"]:
       unit = args[3]
@@ -282,7 +292,12 @@ class FakeDocker:
     elif args[:4] == ["compose", "exec", "-T", "kproxy"]:
       # `/kproxy admin -admin SOCK METHOD PATH [BODY]`. Answers come from
       # `fake-kproxy.json` beside the state: {app_id: {"GET /stats": {...}}}.
-      if not any(c["app_id"] == cwd.name for c in containers):
+      if not any(
+        c["app_id"] == cwd.name
+        and c["run_unit"] == "kproxy"
+        and c["state"] == "running"
+        for c in containers
+      ):
         return 1, "", 'service "kproxy" is not running'
       method, path = args[8], args[9]
       answers = self.kproxy_path
