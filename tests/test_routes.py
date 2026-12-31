@@ -354,8 +354,9 @@ def _ctx(
   (tmp_path / "conf").mkdir(exist_ok=True)
   write_test_seed(tmp_path / "conf" / "master.key")
   ctx = KelsoCtx(load_config_file(config_path))
-  for name, value in (secrets or {}).items():
-    ctx.kelso_db.set_secret(name, value)
+  with ctx.kelso_lock("test") as db:
+    for name, value in (secrets or {}).items():
+      db.set_secret(name, value)
   return ctx
 
 

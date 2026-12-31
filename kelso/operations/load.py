@@ -30,7 +30,12 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import ROUTES_UNPUBLISHED, AppStore
+from kelso.lib.store import (
+  ROUTES_UNPUBLISHED,
+  AppStateReader,
+  AppStateWriter,
+  KelsoStateWriter,
+)
 from kelso.lib.util import now_ts, same_path
 from kelso.operations._common import logger, require_stopped
 from kelso.operations.routes import take_down_routes
@@ -84,7 +89,7 @@ def _discard_incoming(run_path: Path) -> None:
     run_path.rmdir()
 
 
-def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
+def generate_missing_config(spec: AppSpec, store: AppStateWriter) -> None:
   for config_name, config in spec.config.items():
     if not (generator := config.generator) or store.has_config(config_name):
       continue
@@ -95,7 +100,9 @@ def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
       logger.error(f"{config_name}: {e}")
 
 
-def _hold_subdomain(spec: AppSpec, store: AppStore, published: bool) -> str | None:
+def _hold_subdomain(
+  spec: AppSpec, store: AppStateWriter, published: bool
+) -> str | None:
   current = resolve_value(spec, store, "subdomain")
   if published and current.source is ConfigSource.DEFAULT and current.value:
     store.set_config("subdomain", False, current.value, ConfigSource.PUBLISHED)
@@ -105,14 +112,14 @@ def _hold_subdomain(spec: AppSpec, store: AppStore, published: bool) -> str | No
   return current.value
 
 
-def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
-  hdb = ctx.kelso_db
+def _clear_and_reallocate_ports(
+  spec: AppSpec, store: AppStateWriter, hdb: KelsoStateWriter
+) -> None:
   hdb.clear_routes(spec.app)
   hdb.clear_ports(spec.app)
   if spec.network_mode == "host":
     return
 
-  store = ctx.app_store(spec.app)
   free = hdb.free_ports(
     item.host_port
     for item in (*spec.routes.values(), *spec.ports.values())
@@ -276,9 +283,11 @@ def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
   )
 
 
-def materialize(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
-  _clear_and_reallocate_ports(spec, ctx)
-  _allocate_subnet(spec, ctx)
+def materialize(
+  spec: AppSpec, ctx: KelsoCtx, store: AppStateWriter, db: KelsoStateWriter
+) -> AppRunData:
+  _clear_and_reallocate_ports(spec, store, db)
+  _allocate_subnet(spec, store, db)
 
   run_data = load_run_data(spec, ctx)
   blockers = [issue for issue in run_data.start_blockers if issue.load_blocking]
@@ -309,9 +318,10 @@ def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
   return binds
 
 
-def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
-  db = ctx.kelso_db
-  mode = resolved_network_mode(spec, ctx.existing_app_store(spec.app))
+def _allocate_subnet(
+  spec: AppSpec, store: AppStateReader, db: KelsoStateWriter
+) -> None:
+  mode = resolved_network_mode(spec, store)
   if mode not in PROXIED_MODES:
     db.clear_subnet(spec.app)
   elif db.get_subnet(spec.app) is None:
@@ -409,7 +419,7 @@ def load(
   resolved_images: Mapping[str, str] | None = None,
 ) -> LoadResult:
   by = f"load {app}"
-  with ctx.app_lock(app, by):
+  with ctx.app_lock(app, by) as store:
     if dev:
       refuse_dev_load(bundle, ctx)
     paths = ctx.loaded_paths(app)
@@ -449,7 +459,7 @@ def load(
       _discard_incoming(run_path)
       raise
 
-    with ctx.kelso_lock(by):
+    with ctx.kelso_lock(by) as db:
       try:
         loaded = paths.bundle_path_in_run
         if loaded.exists():
@@ -460,7 +470,6 @@ def load(
         _discard_incoming(run_path)
         raise
 
-      store = ctx.app_store(app)
       store.clear_flags(ROUTES_UNPUBLISHED)
       store.set_meta("origin", str(bundle))
       store.set_meta("dev", dev or None)
@@ -491,7 +500,7 @@ def load(
             store.set_route_assignment(name, tags)
 
       try:
-        run_data = materialize(spec, ctx)
+        run_data = materialize(spec, ctx, store, db)
       except Exception:
         record_app_status("load-failed", app, ctx)
         raise

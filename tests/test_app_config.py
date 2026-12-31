@@ -20,7 +20,7 @@ from kelso.lib.observations import changes_since_start
 from kelso.lib.recovery import write_seed
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import AppStateReader, AppStateWriter
 from kelso.lib.views import config_status
 from kelso.operations.config import apply_app_config
 from kelso.operations.load import _hold_subdomain, generate_missing_config
@@ -51,8 +51,8 @@ def spec() -> AppSpec:
 
 
 @pytest.fixture
-def store(tmp_path) -> AppStore:
-  return AppStore.from_path(tmp_path / "app.logtab", NoopCryptoEngine())
+def store(tmp_path, state_lock) -> AppStateWriter:
+  return AppStateWriter(LogTab(tmp_path / "app.logtab"), NoopCryptoEngine(), state_lock)
 
 
 def _sources(spec, store):
@@ -107,15 +107,16 @@ def test_a_run_group_no_longer_valid_falls_back_but_is_not_ready(spec, store):
   [(FernetCryptoEngine("other"), "another key"), (MissingKeyEngine("k"), "rekey")],
 )
 def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
-  spec, tmp_path, engine, says
+  spec, tmp_path, engine, says, state_lock
 ):
   path = tmp_path / "app.logtab"
-  writer = AppStore.from_path(path, FernetCryptoEngine("mine"))
+  table = LogTab(path)
+  writer = AppStateWriter(table, FernetCryptoEngine("mine"), state_lock)
   writer.set_config("admin_user", False, "alice")
   generate_missing_config(spec, writer)
   made = writer.stored_config("db_pass")
 
-  reader = AppStore.from_path(path, engine)
+  reader = AppStateReader(table, engine)
   resolved = resolve_value(spec, reader, "db_pass")
   assert resolved.value is None
   assert says in (resolved.problem or "")
@@ -123,7 +124,7 @@ def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
   assert values["db_pass"] == resolved
   assert values["admin_user"].value == "alice"
   assert config_status(spec, reader) == "missing"
-  generate_missing_config(spec, reader)
+  generate_missing_config(spec, AppStateWriter(table, engine, state_lock))
   assert writer.stored_config("db_pass") == made
 
 

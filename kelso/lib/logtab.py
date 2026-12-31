@@ -43,20 +43,44 @@ class LogTab:
     if len(val) > LogTab.MAX_VAL_LENGTH or "\n" in val:
       raise ValueError(f"Invalid logtab value or comment: {val}")
 
-  @staticmethod
-  def write_entry(
-    path: Path, key: str, operation: Literal["set", "del", "clr"], value: str = ""
+  def __init__(
+    self,
+    path: Path,
+    *,
+    title: str = "",
+    auto_compact_size_bytes: int = 0,
+    auto_compact_history: int = 0,
+  ):
+    self.path = path
+    self._compact_size = auto_compact_size_bytes
+    self._compact_history = auto_compact_history
+    self._title = title
+    self._entries: dict[str, LogTab.Entry] | None = None
+
+  def refresh(self) -> None:
+    self._entries = None
+
+  def _append(
+    self, key: str, operation: Literal["set", "del", "clr"], value: str = ""
   ) -> None:
     LogTab.validate_key(key)
     LogTab.validate_value(value)
-    line = LogTab.FS.join((now_ts(), operation, key, value))
+    self.refresh()
+    ts = now_ts()
+    line = LogTab.FS.join((ts, operation, key, value))
 
-    data = (line + "\n").encode()
-    data_len = len(data)
-
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    one_call = True
+    self.path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
+      if os.fstat(fd).st_size == 0:
+        title = f"# {self._title}\n" if self._title else ""
+        line = (
+          f"{title}# {self.path.name}, created {ts}\n"
+          "# Format: <date>\\t<set|del|clr>\\t<key>\\t<value>\n" + line
+        )
+      data = (line + "\n").encode()
+      data_len = len(data)
+      one_call = True
       offset = 0
       while offset < data_len:
         written = os.write(fd, data[offset:])
@@ -70,36 +94,13 @@ class LogTab:
       logger.error(
         "Adding entry %s to %s did not happen atomically - corruption possible",
         line,
-        path,
+        self.path,
       )
-
-  def __init__(
-    self,
-    path: Path,
-    *,
-    title: str = "",
-    auto_compact_size_bytes: int = 0,
-    auto_compact_history: int = 0,
-  ):
-    self.path = path
-    self._compact_size = auto_compact_size_bytes
-    self._compact_history = auto_compact_history
-    if not path.is_file():
-      header = []
-      if title:
-        header.append(f"# {title}")
-      header.append(f"# {path.name}, created {now_ts()}")
-      header.append("# Format: <date>\\t<set|del|clr>\\t<key>\\t<value>\\n")
-      header = "\n".join(header)
-      fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-      with os.fdopen(fd, "w") as f:
-        f.write(header + "\n")
+    if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:
+      self.compact(self._compact_history)
 
   @staticmethod
-  def _iter_records(
-    lines: Iterable[str], *, source: str, at: str | None = None
-  ) -> Iterator[list[str]]:
-    until = datetime.fromisoformat(at) if at is not None else None
+  def _iter_records(lines: Iterable[str], *, source: str) -> Iterator[list[str]]:
     for line_number, line in enumerate(lines, start=1):
       if line.startswith("#") or not line.strip():
         continue
@@ -107,27 +108,29 @@ class LogTab:
         split = line.strip("\n").split(LogTab.FS, 3)
         if len(split) != 4 or split[1] not in LogTab.OPERATIONS:
           raise ValueError
-        ts_dt: datetime = datetime.fromisoformat(split[0])
+        datetime.fromisoformat(split[0])
       except ValueError:
         logger.error(
           f"Skipping malformed logtab record at {source}:{line_number}: "
           f"{line.rstrip('\n')!r}"
         )
         continue
-      if until is not None and ts_dt > until:
-        break
       yield split
 
-  def _records(self, at: str | None = None) -> Iterator[list[str]]:
-    with open(self.path) as f:
-      yield from LogTab._iter_records(f, source=str(self.path), at=at)
+  def _records(self) -> Iterator[list[str]]:
+    try:
+      f = self.path.open()
+    except FileNotFoundError:
+      return
+    with f:
+      yield from LogTab._iter_records(f, source=str(self.path))
 
   @staticmethod
-  def parse_lines(lines: Iterable[str]) -> dict[str, "LogTab.Entry"]:
+  def parse_lines(lines: Iterable[str]) -> dict[str, Entry]:
     return LogTab._replay(LogTab._iter_records(lines, source="<text>"))
 
   @staticmethod
-  def _replay(records: Iterable[list[str]]) -> dict[str, "LogTab.Entry"]:
+  def _replay(records: Iterable[list[str]]) -> dict[str, Entry]:
     results: dict[str, LogTab.Entry] = {}
     for ts, operation, key, value in records:
       match operation:
@@ -140,27 +143,25 @@ class LogTab:
             results.pop(k)
     return results
 
-  def load(self, at: str | None = None) -> dict[str, Entry]:
-    return self._replay(self._records(at))
+  def _current(self) -> dict[str, Entry]:
+    if self._entries is None:
+      self._entries = self._replay(self._records())
+    return self._entries
 
-  def _maybe_compact(self) -> None:
-    if self._compact_size > 0 and self.path.stat().st_size > self._compact_size:
-      self.compact(self._compact_history)
+  def load(self) -> dict[str, Entry]:
+    return self._current().copy()
 
-  def write(self, key: str, value: str):
-    LogTab.write_entry(self.path, key, "set", value)
-    self._maybe_compact()
+  def write(self, key: str, value: str) -> None:
+    self._append(key, "set", value)
 
   def read(self, key: str) -> Entry | None:
-    return self.load().get(key)
+    return self._current().get(key)
 
   def clear(self, prefix: str, comment: str = "") -> None:
-    LogTab.write_entry(self.path, prefix, "clr", comment)
-    self._maybe_compact()
+    self._append(prefix, "clr", comment)
 
   def delete(self, key: str, comment: str = "") -> None:
-    LogTab.write_entry(self.path, key, "del", comment)
-    self._maybe_compact()
+    self._append(key, "del", comment)
 
   def history(self, prefix: str = "", suffix: str = "") -> list[tuple[str, Entry]]:
     if prefix:
@@ -184,6 +185,7 @@ class LogTab:
     if history < 0:
       raise ValueError(f"history must be >= 0, got {history}")
 
+    self.refresh()
     records = list(self._records())
     if len(records) < history:
       return
@@ -226,8 +228,8 @@ class LogTab:
       LogTab.validate_key(prefix)
     if suffix:
       LogTab.validate_key(suffix)
-
-    data = self.load()
     return {
-      k: v for k, v in data.items() if k.startswith(prefix) and k.endswith(suffix)
+      k: v
+      for k, v in self._current().items()
+      if k.startswith(prefix) and k.endswith(suffix)
     }

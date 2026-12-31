@@ -2,7 +2,6 @@ import logging
 from dataclasses import dataclass, field
 
 from kelso.lib.backup import repository
-from kelso.lib.config import load_config_file
 from kelso.lib.crypto import crypto_from_config
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.recovery import backup_password_from, write_seed
@@ -41,19 +40,19 @@ def rekey(ctx: KelsoCtx, entropy: bytes) -> RekeyResult:
     # anything changed: its password comes from the phrase too.
     _move_backups(ctx, entropy)
     write_seed(ctx.config.master_keyfile, entropy)
-  # Its stores encrypt with the key the new seed derives.
-  rekeyed = KelsoCtx(load_config_file(ctx.config.config_path))
+  # Reload so stores encrypt with the key the new seed derives.
+  ctx.reload()
 
   result = RekeyResult()
   for app in sorted(ctx.config.app_config_ids()):
-    with ctx.app_lock(app, "rekey"):
-      written, unreadable = rekeyed.app_store(app).rekey_secrets(old)
+    with ctx.app_lock(app, "rekey") as store:
+      written, unreadable = store.rekey_secrets(old)
     result.apps += 1
     result.values += written
     result.unreadable += [f"{app}: {name}" for name in unreadable]
 
-  with ctx.kelso_lock("rekey"):
-    written, unreadable = rekeyed.kelso_db.rekey_secrets(old)
+  with ctx.kelso_lock("rekey") as db:
+    written, unreadable = db.rekey_secrets(old)
   result.values += written
   result.unreadable += [f"kelsodb: {name}" for name in unreadable]
 

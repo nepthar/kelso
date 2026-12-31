@@ -14,7 +14,6 @@ from kelso.lib.backup import (
   root_links,
   state_backups,
 )
-from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO
@@ -129,12 +128,9 @@ def recorded_layout(ctx: KelsoCtx, path: Path) -> Layout | None:
   )
 
 
-def _copy_state(tree: Path, ctx: KelsoCtx) -> KelsoCtx:
+def _copy_state(tree: Path, ctx: KelsoCtx) -> None:
   config = ctx.config
   shutil.copyfile(tree / "config.toml", config.config_path)
-  # Paths come from the config.toml just restored, not the one init wrote.
-  ctx = KelsoCtx(load_config_file(config.config_path))
-  config = ctx.config
 
   if (tree / "kelsodb.logtab").is_file():
     shutil.copyfile(tree / "kelsodb.logtab", config.kelsodb_path)
@@ -149,7 +145,7 @@ def _copy_state(tree: Path, ctx: KelsoCtx) -> KelsoCtx:
     if target.exists():
       shutil.rmtree(target)
     shutil.copytree(local, target, symlinks=True)
-  return ctx
+  ctx.reload()
 
 
 def _link_backups(ctx: KelsoCtx, source: Path) -> bool:
@@ -183,7 +179,7 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
     remove_as_root(scratch)
     restic.restore(states[-1].id, scratch, what="read kelso's state from its backup")
     with ctx.kelso_lock("restore kelso"):
-      ctx = _copy_state(scratch / STATE_ROOT.lstrip("/"), ctx)
+      _copy_state(scratch / STATE_ROOT.lstrip("/"), ctx)
       mark_restored_run(ctx, states[-1].tags.get("run", ""))
   finally:
     remove_as_root(scratch)

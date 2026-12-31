@@ -402,7 +402,8 @@ def mark_restored_run(ctx: KelsoCtx, run: str) -> None:
   if last is None or last["run"] != run or last.get("finished"):
     return
   done = {**last, "finished": True}
-  ctx.kelso_db.record_backup_run(done, succeeded=succeeded(done))
+  with ctx.kelso_lock("recover") as db:
+    db.record_backup_run(done, succeeded=succeeded(done))
 
 
 def succeeded(run: dict[str, Any]) -> bool:

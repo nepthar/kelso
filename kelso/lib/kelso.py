@@ -13,7 +13,7 @@ from filelock import FileLock, Timeout
 from kelso.lib.app_inventory import Inventory, build_inventory, no_bundle_message
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
-from kelso.lib.config import Config
+from kelso.lib.config import Config, load_config_file
 from kelso.lib.crypto import crypto_from_config
 from kelso.lib.docker import load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
@@ -25,12 +25,18 @@ from kelso.lib.observations import (
   collect_observations,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore, KelsoStore
+from kelso.lib.store import (
+  AppStateReader,
+  AppStateWriter,
+  KelsoStateReader,
+  KelsoStateWriter,
+)
 
 logger = logging.getLogger("kelso")
 
 LOCK_TIMEOUT = 5.0
 
+STORE_MAX_BYTES = 1024 * 1024
 ACTIVITY_LOG_MAX_BYTES = 10 * 1024 * 1024
 ACTIVITY_LOG_HISTORY = 2000  # records
 
@@ -95,32 +101,46 @@ class KelsoCtx:
     # FileLock will not create the parent. One FileLock per path so a nested
     # acquire in this process is reentrant rather than self-deadlocking.
     self.config.lock_root.mkdir(parents=True, exist_ok=True)
-    self._kelso_lock = FileLock(self.config.kelso_lockfile_path)
-    self._app_locks: dict[str, FileLock] = {}
+    self._host_table = LogTab(
+      config.kelsodb_path,
+      auto_compact_size_bytes=STORE_MAX_BYTES,
+    )
+    self._app_tables: dict[str, LogTab] = {}
 
-    self.activity_log = LogTab(
-      config.activity_log,
+    self._locks: dict[Path, FileLock] = {}
+    self.metrics_db = MetricDB(config.metrics_db)
+
+  @property
+  def activity_log(self) -> LogTab:
+    # Each query sees activity appended by other processes.
+    return LogTab(
+      self.config.activity_log,
       auto_compact_size_bytes=ACTIVITY_LOG_MAX_BYTES,
       auto_compact_history=ACTIVITY_LOG_HISTORY,
     )
 
-    self.metrics_db = MetricDB(config.metrics_db)
-
-  def _app_filelock(self, app: str) -> FileLock:
-    lock = self._app_locks.get(app)
-    if lock is None:
-      lock = FileLock(self.config.app_lockfile_path(app))
-      self._app_locks[app] = lock
-    return lock
+  def _app_table(self, app: str) -> LogTab:
+    if app not in self._app_tables:
+      self._app_tables[app] = LogTab(
+        self.config.app_config_path(app),
+        auto_compact_size_bytes=STORE_MAX_BYTES,
+      )
+    return self._app_tables[app]
 
   @contextmanager
-  def _acquire(self, lock: FileLock, path: Path, by: str, what: str) -> Generator[None]:
+  def _acquire(
+    self, path: Path, table: LogTab, by: str, what: str
+  ) -> Generator[FileLock]:
+    if path not in self._locks:
+      self._locks[path] = FileLock(path)
+    lock = self._locks[path]
     timeout = lock_timeout()
     try:
       with lock.acquire(timeout=timeout):
         if lock.lock_counter == 1:
+          table.refresh()
           write_lock_holder(path, by)
-        yield
+        yield lock
     except Timeout:
       raise ValueError(
         f"Another process has locked {what}. Giving up after "
@@ -130,30 +150,31 @@ class KelsoCtx:
       ) from None
 
   @contextmanager
-  def kelso_lock(self, by: str) -> Generator[None]:
-    with self._acquire(self._kelso_lock, self.config.kelso_lockfile_path, by, "kelso"):
-      yield
+  def kelso_lock(self, by: str) -> Generator[KelsoStateWriter]:
+    with self._acquire(
+      self.config.kelso_lockfile_path, self._host_table, by, "kelso"
+    ) as lock:
+      yield KelsoStateWriter(self._host_table, self.config, lock)
 
   # Always acquire before the kelso lock.
   @contextmanager
-  def app_lock(self, app: str, by: str) -> Generator[None]:
-    path = self.config.app_lockfile_path(app)
-    with self._acquire(self._app_filelock(app), path, by, f"app {app}"):
-      yield
+  def app_lock(self, app: str, by: str) -> Generator[AppStateWriter]:
+    table = self._app_table(app)
+    with self._acquire(
+      self.config.app_lockfile_path(app), table, by, f"app {app}"
+    ) as lock:
+      yield AppStateWriter(table, crypto_from_config(self.config), lock)
 
   @contextmanager
-  def locked(self, by: str, app: str | None = None) -> Generator[None]:
-    if app is None:
-      with self.kelso_lock(by):
-        yield
-      return
-    with self.app_lock(app, by):
-      with self.kelso_lock(by):
-        yield
+  def locked(
+    self, by: str, app: str
+  ) -> Generator[tuple[AppStateWriter, KelsoStateWriter]]:
+    with self.app_lock(app, by) as store, self.kelso_lock(by) as db:
+      yield store, db
 
-  @cached_property
-  def kelso_db(self) -> KelsoStore:
-    return KelsoStore.from_config(self.config)
+  @property
+  def kelso_db(self) -> KelsoStateReader:
+    return KelsoStateReader(self._host_table, self.config)
 
   def kelso_id(self) -> str:
     return self.kelso_db.kelso_id()
@@ -215,12 +236,20 @@ class KelsoCtx:
       raise ValueError(no_bundle_message(app))
     return load_bundle(entry.path).app_spec()
 
-  def app_store(self, app: str) -> AppStore:
-    return AppStore.from_path(
-      self.config.app_config_path(app), crypto_from_config(self.config)
-    )
+  def reload_app_store(self, app: str) -> None:
+    self._app_table(app).refresh()
 
-  def existing_app_store(self, app: str) -> AppStore | None:
+  def reload(self) -> None:
+    self.config = load_config_file(self.config.config_path)
+    self.__dict__.pop("inventory", None)
+    self._host_table.refresh()
+    for table in self._app_tables.values():
+      table.refresh()
+
+  def app_store(self, app: str) -> AppStateReader:
+    return AppStateReader(self._app_table(app), crypto_from_config(self.config))
+
+  def existing_app_store(self, app: str) -> AppStateReader | None:
     if not self.config.app_config_path(app).is_file():
       return None
     return self.app_store(app)

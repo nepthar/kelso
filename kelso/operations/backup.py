@@ -120,7 +120,8 @@ def run_backups(
       "backed_up": result.backed_up,
       "failed": result.failed,
     }
-    ctx.kelso_db.record_backup_run(run, succeeded=backup.succeeded(run))
+    with ctx.kelso_lock("backup") as db:
+      db.record_backup_run(run, succeeded=backup.succeeded(run))
 
   def could_not_start(e: Exception) -> None:
     result.failed.append(str(e))

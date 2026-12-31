@@ -104,8 +104,7 @@ def run_set(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   value = read_secret(args.name)
   if not value:
     raise ValueError(f"No value given for {args.name!r}; nothing was stored")
-  with ctx.kelso_lock("secret set"):
-    db = ctx.kelso_db
+  with ctx.kelso_lock("secret set") as db:
     verb = "Replaced" if args.name in db.list_secrets() else "Set"
     with cli_action(ctx, "secret"):
       db.set_secret(args.name, value)
@@ -113,8 +112,7 @@ def run_set(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 
 def run_unset(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  with ctx.kelso_lock("secret unset"):
-    db = ctx.kelso_db
+  with ctx.kelso_lock("secret unset") as db:
     if args.name not in db.list_secrets():
       raise ValueError(f"No host secret {args.name!r}; `kelso secret` lists them")
     with cli_action(ctx, "secret"):

@@ -93,9 +93,8 @@ def update(
     _check_settings(spec, source, ctx)
 
   by = f"update {app}"
-  with ctx.app_lock(app, by):
+  with ctx.app_lock(app, by) as store:
     candidate_images = resolve_images_for_load(spec)
-    store = ctx.app_store(app)
     previous = store.get_meta("loaded_version")
     old_spec = ctx.readable_spec(app)
     old_resolved = (
@@ -130,7 +129,6 @@ def update(
         )
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
-        store = ctx.app_store(app)
         store.set_meta(STOPPED_BY_OPERATOR, True)
         store.set_meta(FAILURE, "update")
         back = (
@@ -148,12 +146,11 @@ def update(
         previous=previous or "",
         backup=name or "",
       )
-      store = ctx.app_store(app)
       if store.get_meta(NEWER_IMAGES):
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
         try:
-          start_loaded(loaded, ctx)
+          start_loaded(loaded, ctx, store)
         except (ValueError, RuntimeError) as e:
           if name is None:
             raise

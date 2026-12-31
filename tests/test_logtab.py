@@ -139,7 +139,11 @@ def test_state_persists_across_instances(tmp_path):
   first = LogTab(path)
   first.write("a", "1")
   first.write("b", "2")
-  first.delete("b")
+  assert first.read("b").value == "2"
+  LogTab(path).delete("b")
+  assert first.read("b").value == "2"
+  first.refresh()
+  assert first.read("b") is None
 
   reopened = LogTab(path)
   assert reopened.read("a").value == "1"
@@ -171,13 +175,13 @@ def test_history_is_append_only(tmp_path):
 
 def test_fresh_file_loads_clean(tmp_path):
   path = tmp_path / "t.logtab"
-  LogTab(path)
   assert LogTab(path).load() == {}
+  assert not path.exists()
 
 
 def test_title_written_into_header(tmp_path):
   path = tmp_path / "t.logtab"
-  LogTab(path, title="my table")
+  LogTab(path, title="my table").write("a", "1")
   assert "# my table" in path.read_text()
 
 
@@ -457,7 +461,84 @@ def test_auto_compact_clear_drops_matching_prefix(tmp_path):
 def test_logtab_files_are_owner_only(tmp_path):
   path = tmp_path / "secret.logtab"
   tab = LogTab(path)
-  assert path.stat().st_mode & 0o777 == 0o600
   tab.write("a", "1")
+  assert path.stat().st_mode & 0o777 == 0o600
   tab.compact(0)
   assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_reader_sees_append_after_compaction_fails(tmp_path, monkeypatch):
+  table = LogTab(tmp_path / "test.logtab", auto_compact_size_bytes=1)
+  table.write("key", "before")
+  assert table.read("key").value == "before"
+
+  def fail_replace(*args):
+    raise OSError("compaction failed")
+
+  monkeypatch.setattr(os, "replace", fail_replace)
+  with pytest.raises(OSError, match="compaction failed"):
+    table.write("key", "after")
+  assert table.read("key").value == "after"
+
+
+def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
+  from kelso.lib.config import load_config_file
+  from kelso.lib.kelso import KelsoCtx
+
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+
+  assert ctx.activity_log.read("event") is None
+  LogTab(ctx.config.activity_log).write("event", "external")
+  assert ctx.activity_log.read("event").value == "external"
+
+  reader = ctx.app_store("demo")
+  assert reader.get_meta("x") is None
+  assert not kelso_env.app_logtab("demo").exists()
+
+  with ctx.app_lock("demo", "test") as store:
+    store.set_meta("x", "before")
+  # A handle kept past lock release still refuses writes.
+  with pytest.raises(RuntimeError, match="demo.lock"):
+    store.set_meta("x", "escaped")
+
+  loads = 0
+  real_records = LogTab._records
+
+  def counting_records(self):
+    nonlocal loads
+    loads += 1
+    return real_records(self)
+
+  monkeypatch.setattr(LogTab, "_records", counting_records)
+
+  assert reader.get_meta("x") == "before"
+  assert reader.get_meta("x") == "before"
+  assert loads == 1
+
+  LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"from-outside"')
+  assert reader.get_meta("x") == "before"
+
+  with ctx.app_lock("demo", "test") as store:
+    assert store.get_meta("x") == "from-outside"
+    with ctx.app_lock("demo", "nested") as nested:
+      assert nested.get_meta("x") == "from-outside"
+    assert loads == 2
+    store.set_meta("x", "updated")
+    store.set_meta("y", "another write")
+    assert loads == 2
+    assert reader.get_meta("x") == "updated"
+    assert reader.get_meta("y") == "another write"
+    assert loads == 3
+
+  with ctx.kelso_lock("test") as db:
+    db.set_subnet("demo", "10.0.0.0/24")
+  assert ctx.kelso_db.get_subnet("demo") == "10.0.0.0/24"
+  LogTab(kelso_env.db_path).write("subnets/demo", '"10.0.1.0/24"')
+  assert ctx.kelso_db.get_subnet("demo") == "10.0.0.0/24"
+
+  with ctx.kelso_lock("test") as db:
+    assert db.get_subnet("demo") == "10.0.1.0/24"
+
+  LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"after-reload"')
+  ctx.reload()
+  assert reader.get_meta("x") == "after-reload"

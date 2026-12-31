@@ -1117,7 +1117,8 @@ def test_a_publication_failure_keeps_the_assignment_and_host_port(kelso_env, cli
   assert kelso_env.run("start", "routes-demo").returncode == 0
   host = ctx()
   app = host.resolve_app_id("routes-demo")
-  host.app_store(app).set_meta(ROUTES_UNPUBLISHED, "no answer")
+  with host.app_lock(app, "test") as store:
+    store.set_meta(ROUTES_UNPUBLISHED, "no answer")
   listed = client.get("/apps").json()["apps"][0]
   detail = client.get(f"/apps/{app}").json()
   for view in (listed, detail):

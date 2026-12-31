@@ -32,7 +32,7 @@ from kelso.lib.configflow.app import (
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import observe
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import AppStateReader
 from kelso.lib.views import config_request_view
 from kelso.operations.config import apply_app_config, config_spec
 from kelso.operations.load import resolve_target
@@ -300,7 +300,7 @@ def _what_applies_it(app: AppID, ctx: KelsoCtx) -> None:
     logger.info(f"Takes effect on restart: kelso restart {app}")
 
 
-def _network_display(spec: AppSpec, store: AppStore | None) -> str:
+def _network_display(spec: AppSpec, store: AppStateReader | None) -> str:
   mode = store.get_network_mode() if store else None
   if mode is None:
     return spec.network_mode

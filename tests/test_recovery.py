@@ -71,7 +71,7 @@ def test_the_master_key_comes_from_the_seed_not_a_stored_key(tmp_path):
 def test_the_key_file_answers_for_any_moment_in_its_history(tmp_path):
   path = tmp_path / "master.key"
   table = LogTab(path)
-  table.write_entry(path, "seed", "set", TEST_SEED.hex())
+  table.write("seed", TEST_SEED.hex())
   # Hand-written timestamps, so the test does not depend on the clock.
   lines = path.read_text().splitlines()
   lines[-1] = "2026-01-01T00:00:00Z" + lines[-1][lines[-1].index("\t") :]
@@ -207,16 +207,16 @@ def test_rekey_keeps_a_change_that_was_already_pending(kelso_env, monkeypatch):
   assert row[2] == "restart"
 
 
-def _store(tmp_path):
+def _store(tmp_path, state_lock):
   from kelso.lib.crypto import FernetCryptoEngine
-  from kelso.lib.store import AppStore
+  from kelso.lib.store import AppStateWriter
 
   path = tmp_path / "app.logtab"
-  return path, AppStore.from_path(path, FernetCryptoEngine(OLD_KEY))
+  return path, AppStateWriter(LogTab(path), FernetCryptoEngine(OLD_KEY), state_lock)
 
 
-def test_setting_what_is_on_file_records_no_change(tmp_path):
-  path, store = _store(tmp_path)
+def test_setting_what_is_on_file_records_no_change(tmp_path, state_lock):
+  path, store = _store(tmp_path, state_lock)
   store.set_config("pw", True, "a")
   store.set_bind("media", "nas")
   store.set_route_assignment("main", ["web"])
@@ -238,10 +238,10 @@ def test_setting_what_is_on_file_records_no_change(tmp_path):
     (lambda s: s.set_route_assignment("main", ["web", "cloud"]), "routes"),
   ],
 )
-def test_each_real_change_records_its_kind(tmp_path, change, kind):
+def test_each_real_change_records_its_kind(tmp_path, change, kind, state_lock):
   from kelso.lib.observations import changes_since_start
 
-  path, store = _store(tmp_path)
+  path, store = _store(tmp_path, state_lock)
   store.set_meta("started_at", "now")
   change(store)
   pending = changes_since_start(path)

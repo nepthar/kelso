@@ -35,7 +35,7 @@ from kelso.lib.run_layout import (
   shown_environment,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import AppStateReader
 from kelso.lib.volumes import volumes_on_disk
 
 
@@ -138,7 +138,7 @@ def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -
     return False
 
 
-def config_status(spec: AppSpec, store: AppStore | None) -> str:
+def config_status(spec: AppSpec, store: AppStateReader | None) -> str:
   missing = any(
     resolved.problem or (resolved.value is None and not resolved.config.generator)
     for resolved in resolve_config(spec, store).values()

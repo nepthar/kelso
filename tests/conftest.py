@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from filelock import FileLock
 
 import kelso.lib.docker
 import kelso.lib.doctor
@@ -26,13 +28,21 @@ from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS
+from kelso.lib.logtab import LogTab
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import JsonLogtabStore
+from kelso.lib.store import KELSO_ID_KEY
 
 from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 
 # `kelso.cli.main` the attribute is the function; this is the module.
 cli_main = importlib.import_module("kelso.cli.main")
+
+
+@pytest.fixture
+def state_lock(tmp_path):
+  with FileLock(tmp_path / "state.lock") as lock:
+    yield lock
+
 
 # No waiting: a lock that is held is refused on the first try.
 LOCK_TIMEOUT = 0
@@ -148,7 +158,8 @@ class KelsoEnv:
 
   def read_db(self) -> dict[str, Any]:
     db: dict[str, Any] = {}
-    for key, value in JsonLogtabStore(self.db_path).scan().items():
+    for key, entry in LogTab(self.db_path).load().items():
+      value = json.loads(entry.value)
       parts = key.split("/")
       if parts[0] == "apps":
         app_id, section, rest = parts[1], parts[2], "/".join(parts[3:])
@@ -165,9 +176,9 @@ class KelsoEnv:
     return db
 
   def seed_db(self, entries: dict[str, Any]) -> None:
-    store = JsonLogtabStore(self.db_path)
+    store = LogTab(self.db_path)
     for key, value in entries.items():
-      store.write(key, value)
+      store.write(key, json.dumps(value))
 
   def run(self, *args: str, input: str | None = None, tty: bool = False) -> Result:
     out, err = io.StringIO(), io.StringIO()
@@ -409,6 +420,7 @@ def kelso_env(
     docker_state=root / "docker-state",
     docker_log=root / "docker.log",
   )
+  env.seed_db({KELSO_ID_KEY: secrets.token_hex(8)})
 
   # Both replace the `block_real_docker` guard: in-process for kelso run in
   # this process, and first on PATH for kelso run as a child.

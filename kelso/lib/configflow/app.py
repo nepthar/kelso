@@ -20,7 +20,7 @@ from kelso.lib.util import PUBLIC_ROUTE_SCHEME
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
-  from kelso.lib.store import AppStore
+  from kelso.lib.store import AppStateReader
 
 VOLUME_PREFIX = "volume."
 ROUTE_PREFIX = "route."
@@ -57,7 +57,7 @@ def config_fields(
 
 
 def _bind_fields(
-  spec: AppSpec, ctx: KelsoCtx, store: AppStore | None
+  spec: AppSpec, ctx: KelsoCtx, store: AppStateReader | None
 ) -> list[ConfigField]:
   binds = store.list_binds() if store else {}
   return [
@@ -73,7 +73,7 @@ def _bind_fields(
 
 
 def _route_fields(
-  spec: AppSpec, ctx: KelsoCtx, store: AppStore | None, app_subdomain: str | None
+  spec: AppSpec, ctx: KelsoCtx, store: AppStateReader | None, app_subdomain: str | None
 ) -> list[ConfigField]:
   assignments = store.list_route_assignments() if store else {}
   tags = tuple(
@@ -112,7 +112,7 @@ def _primary_route_desc(route_name: str) -> str:
   return f"Primary route: passed to the app as {given}"
 
 
-def _backup_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
+def _backup_fields(spec: AppSpec, store: AppStateReader | None) -> list[ConfigField]:
   on = store.backed_up_bulk() if store else set()
   return [
     ConfigField(
@@ -127,7 +127,7 @@ def _backup_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
   ]
 
 
-def network_field(spec: AppSpec, store: AppStore | None) -> ConfigField:
+def network_field(spec: AppSpec, store: AppStateReader | None) -> ConfigField:
   host = spec.network_mode == "host"
   return ConfigField(
     name=NETWORK_FIELD,

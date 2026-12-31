@@ -35,9 +35,8 @@ def apply_app_config(
   target: AppID | AppSpec, response: ConfigResponse, ctx: KelsoCtx, *, pin: bool = False
 ) -> list[str]:
   app = target if isinstance(target, AppID) else target.app
-  with ctx.locked(f"config {app}", app):
+  with ctx.locked(f"config {app}", app) as (store, _):
     spec = config_spec(app, ctx) if isinstance(target, AppID) else target
-    store = ctx.app_store(spec.app)
     for name in response.unset:
       if refusal := unset_refusal(spec, name):
         raise ValueError(refusal)
@@ -104,7 +103,7 @@ def _check_bind(
 def apply_gateway_provider_config(
   tag: str, provider: type[GatewayProvider], response: ConfigResponse, ctx: KelsoCtx
 ) -> list[str]:
-  with ctx.kelso_lock(f"gateway-provider {tag}"):
+  with ctx.kelso_lock(f"gateway-provider {tag}") as db:
     request = gateway_provider_config_request(tag, provider, ctx)
     errors = request.validate(response.values)
     if errors:
@@ -128,7 +127,7 @@ def apply_gateway_provider_config(
         continue
       if field.secret:
         ref = secret_ref(tag, field.name)
-        ctx.kelso_db.set_secret(ref, value)
+        db.set_secret(ref, value)
         args[f"{field.name}_secret"] = ref
       else:
         args[field.name] = value
@@ -143,5 +142,5 @@ def apply_gateway_provider_config(
 def decide_network(
   ctx: KelsoCtx, app: AppID, decisions: Mapping[str, str | None]
 ) -> list[str]:
-  with ctx.locked(f"net {app}", app):
-    return decide_many(ctx.require_loaded_spec(app), decisions, ctx)
+  with ctx.locked(f"net {app}", app) as (store, _):
+    return decide_many(ctx.require_loaded_spec(app), decisions, ctx, store)

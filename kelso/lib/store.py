@@ -1,13 +1,15 @@
+from __future__ import annotations
+
 import json
 import logging
 import secrets
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from filelock import FileLock
 
 from kelso.lib.app_config import ConfigSource
 from kelso.lib.config import Config
@@ -22,8 +24,6 @@ PORT_RANGE_SIZE = 1000
 KELSO_ID_KEY = "system/kelso_id"
 BACKUP_RUN_KEY = "system/backup/last_run"
 BACKUP_OK_KEY = "system/backup/last_ok"
-
-STORE_MAX_BYTES = 1 * 1024 * 1024
 
 # Set on a secret's record when a rekey appends it again under a new key: the
 # value is unchanged, so the record is not a change to apply.
@@ -43,29 +43,32 @@ class StoredConfig:
   source: ConfigSource
 
 
-class JsonLogtabStore:
-  def __init__(self, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    self._table = LogTab(path, auto_compact_size_bytes=STORE_MAX_BYTES)
+def _read(table: LogTab, key: str) -> Any:
+  entry = table.read(key)
+  return json.loads(entry.value) if entry is not None else None
 
-  def write(self, key: str, value: Any) -> None:
-    self._table.write(key, json.dumps(value, separators=(",", ":")))
 
-  def read(self, key: str) -> Any:
-    entry = self._table.read(key)
-    return json.loads(entry.value) if entry is not None else None
+def _scan(table: LogTab, prefix: str, suffix: str = "") -> dict[str, Any]:
+  return {
+    key.removeprefix(prefix): json.loads(entry.value)
+    for key, entry in table.scan(prefix, suffix).items()
+  }
 
-  def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Any]:
-    matches = self._table.scan(prefix=prefix, suffix=suffix)
-    return {k.removeprefix(prefix): json.loads(v.value) for k, v in matches.items()}
 
-  def clear(self, prefix_or_key: str) -> None:
-    if not prefix_or_key.endswith("/"):
-      raise ValueError("Prefix for clear should end with /")
-    self._table.clear(prefix_or_key)
+class _StateWriter:
+  _table: LogTab
+  _lock: FileLock
 
-  def delete(self, key: str) -> None:
-    self._table.delete(key)
+  @property
+  def _writable(self) -> LogTab:
+    if not self._lock.is_locked:
+      raise RuntimeError(
+        f"Writing {self._table.path} requires holding {self._lock.lock_file}"
+      )
+    return self._table
+
+  def _write(self, key: str, value: Any) -> None:
+    self._writable.write(key, json.dumps(value, separators=(",", ":")))
 
 
 def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
@@ -75,62 +78,40 @@ def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
     return None
 
 
-class KelsoStore:
-  @classmethod
-  def from_config(cls, config: Config) -> "KelsoStore":
-    json_store = JsonLogtabStore(config.kelsodb_path)
-    crypto = crypto_from_config(config)
-    return cls(json_store, crypto, config.port_base, config.subnet_pool)
-
-  def __init__(
-    self,
-    store: JsonLogtabStore,
-    crypto: CryptoEngine,
-    port_base: int,
-    subnet_pool: str = kproxy.DEFAULT_SUBNET_POOL,
-  ):
-    self._store = store
-    self._crypto = crypto
-    self._port_base = port_base
-    self._subnet_pool = subnet_pool
+class KelsoStateReader:
+  def __init__(self, table: LogTab, config: Config):
+    self._table = table
+    self._crypto = crypto_from_config(config)
+    self._port_base = config.port_base
+    self._subnet_pool = config.subnet_pool
 
   # Routes stay central: a host port is contended for between apps.
   def list_routes(self, app_id: str) -> dict[str, dict[str, Any]]:
-    return self._store.scan(f"routes/{app_id}/")
+    return _scan(self._table, f"routes/{app_id}/")
 
   def subdomain_holders(self) -> dict[str, set[str]]:
     holders: dict[str, set[str]] = {}
-    for key, entry in self._store.scan("routes/").items():
+    for key, entry in _scan(self._table, "routes/").items():
       if isinstance(entry, dict) and entry.get("subdomain"):
         holders.setdefault(entry["subdomain"], set()).add(key.split("/", 1)[0])
     return holders
 
-  def set_route(self, app_id: str, route_name: str, entry: dict[str, Any]) -> None:
-    self._store.write(f"routes/{app_id}/{route_name}", entry)
-
-  def clear_routes(self, app_id: str) -> None:
-    self._store.clear(f"routes/{app_id}/")
-
   def list_ports(self, app_id: str) -> dict[str, dict[str, Any]]:
-    return self._store.scan(f"ports/{app_id}/")
-
-  def set_port(self, app_id: str, port_name: str, entry: dict[str, Any]) -> None:
-    self._store.write(f"ports/{app_id}/{port_name}", entry)
+    return _scan(self._table, f"ports/{app_id}/")
 
   def prometheus_ports(self) -> dict[str, int]:
     return {
       key.split("/", 1)[0]: entry["host_port"]
-      for key, entry in self._store.scan("ports/").items()
+      for key, entry in _scan(self._table, "ports/").items()
       if isinstance(entry, dict) and entry.get("type") == "prometheus"
     }
-
-  def clear_ports(self, app_id: str) -> None:
-    self._store.clear(f"ports/{app_id}/")
 
   def free_ports(self, reserved: Iterable[int] = ()) -> Iterator[int]:
     occupied = set(reserved)
     for prefix in ("routes/", "ports/"):
-      occupied.update(entry["host_port"] for entry in self._store.scan(prefix).values())
+      occupied.update(
+        entry["host_port"] for entry in _scan(self._table, prefix).values()
+      )
     for port in range(self._port_base, self._port_base + PORT_RANGE_SIZE + 1):
       if port not in occupied:
         yield port
@@ -139,17 +120,10 @@ class KelsoStore:
   # Central: docker refuses overlapping networks. Outlives a reload, so the
   # network is not recreated.
   def get_subnet(self, app_id: str) -> str | None:
-    return self._store.read(f"subnets/{app_id}")
-
-  def set_subnet(self, app_id: str, subnet: str) -> None:
-    self._store.write(f"subnets/{app_id}", subnet)
-
-  def clear_subnet(self, app_id: str) -> None:
-    if self.get_subnet(app_id) is not None:
-      self._store.delete(f"subnets/{app_id}")
+    return _read(self._table, f"subnets/{app_id}")
 
   def next_free_subnet(self) -> str:
-    taken = set(self._store.scan("subnets/").values())
+    taken = set(_scan(self._table, "subnets/").values())
     for net in kproxy.subnets(self._subnet_pool):
       if str(net) not in taken:
         return str(net)
@@ -159,38 +133,20 @@ class KelsoStore:
     )
 
   def kelso_id(self) -> str:
-    found = self._store.read(KELSO_ID_KEY)
-    if isinstance(found, str) and found:
-      return found
-    made = secrets.token_hex(8)
-    self._store.write(KELSO_ID_KEY, made)
-    return made
-
-  def record_backup_run(self, run: dict[str, Any], *, succeeded: bool) -> None:
-    run = _fitted(run)
-    self._store.write(BACKUP_RUN_KEY, run)
-    self._store.write(f"{BACKUP_RUN_KEY}/{run['reason']}", run)
-    if succeeded:
-      self._store.write(BACKUP_OK_KEY, run)
-      self._store.write(f"{BACKUP_OK_KEY}/{run['reason']}", run)
+    found = _read(self._table, KELSO_ID_KEY)
+    return found if isinstance(found, str) else ""
 
   def last_backup_run(
     self, reason: str | None = None, *, succeeded: bool = False
   ) -> dict[str, Any] | None:
     base = BACKUP_OK_KEY if succeeded else BACKUP_RUN_KEY
     key = base if reason is None else f"{base}/{reason}"
-    found = self._store.read(key)
+    found = _read(self._table, key)
     return found if isinstance(found, dict) else None
-
-  def set_token(self, key: str, value: str, expire_at_epoch_s: int = -1) -> None:
-    self._store.write(
-      f"system/tokens/{key}",
-      {"tok": self._crypto.encrypt(value), "exp": expire_at_epoch_s},
-    )
 
   def get_token(self, key: str) -> tuple[str, int] | tuple[None, None]:
     k = f"system/tokens/{key}"
-    found = self._store.read(k)
+    found = _read(self._table, k)
 
     if not found:
       return None, None
@@ -201,44 +157,16 @@ class KelsoStore:
 
     return self._crypto.decrypt(found["tok"]), exp
 
-  def set_secret(self, name: str, value: str) -> None:
-    self._store.write(f"system/secrets/{name}", self._crypto.encrypt(value))
-
   def get_secret(self, name: str) -> str | None:
-    raw = self._store.read(f"system/secrets/{name}")
+    raw = _read(self._table, f"system/secrets/{name}")
     return self._crypto.decrypt(raw) if raw is not None else None
 
-  def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
-    written, unreadable = 0, []
-    for name, blob in self._store.scan("system/secrets/").items():
-      plain = _decrypt_or_none(old, blob)
-      if plain is None:
-        unreadable.append(f"system/secrets/{name}")
-        continue
-      self._store.write(f"system/secrets/{name}", self._crypto.encrypt(plain))
-      written += 1
-    for name, token in self._store.scan("system/tokens/").items():
-      plain = _decrypt_or_none(old, token["tok"])
-      if plain is None:
-        unreadable.append(f"system/tokens/{name}")
-        continue
-      rekeyed = {**token, "tok": self._crypto.encrypt(plain)}
-      self._store.write(f"system/tokens/{name}", rekeyed)
-      written += 1
-    return written, unreadable
-
   def list_secrets(self) -> list[str]:
-    secrets = self._store.scan("system/secrets/")
+    secrets = _scan(self._table, "system/secrets/")
     return sorted(secrets)
 
-  def del_secret(self, name: str) -> None:
-    self._store.delete(f"system/secrets/{name}")
-
-  def set_repo_state(self, name: str, *, sha: str, at: str) -> None:
-    self._store.write(f"repo/{name}", {"sha": sha, "at": at})
-
   def get_repo_state(self, name: str) -> dict[str, str] | None:
-    found = self._store.read(f"repo/{name}")
+    found = _read(self._table, f"repo/{name}")
     if not isinstance(found, dict):
       return None
     sha = found.get("sha")
@@ -247,27 +175,102 @@ class KelsoStore:
       return None
     return {"sha": sha, "at": at}
 
+  def disabled_builtins(self) -> set[str]:
+    return set(_scan(self._table, "disabled/"))
+
+  def app_ids(self) -> list[str]:
+    routes = {key.split("/")[0] for key in _scan(self._table, "routes/")}
+    ports = {key.split("/")[0] for key in _scan(self._table, "ports/")}
+    return sorted(routes | ports | set(_scan(self._table, "subnets/")))
+
+
+class KelsoStateWriter(KelsoStateReader, _StateWriter):
+  def __init__(self, table: LogTab, config: Config, lock: FileLock):
+    super().__init__(table, config)
+    self._lock = lock
+
+  def set_route(self, app_id: str, route_name: str, entry: dict[str, Any]) -> None:
+    self._write(f"routes/{app_id}/{route_name}", entry)
+
+  def clear_routes(self, app_id: str) -> None:
+    self._writable.clear(f"routes/{app_id}/")
+
+  def set_port(self, app_id: str, port_name: str, entry: dict[str, Any]) -> None:
+    self._write(f"ports/{app_id}/{port_name}", entry)
+
+  def clear_ports(self, app_id: str) -> None:
+    self._writable.clear(f"ports/{app_id}/")
+
+  def set_subnet(self, app_id: str, subnet: str) -> None:
+    self._write(f"subnets/{app_id}", subnet)
+
+  def clear_subnet(self, app_id: str) -> None:
+    if self.get_subnet(app_id) is not None:
+      self._writable.delete(f"subnets/{app_id}")
+
+  def ensure_kelso_id(self) -> str:
+    found = self.kelso_id()
+    if found:
+      return found
+    made = secrets.token_hex(8)
+    self._write(KELSO_ID_KEY, made)
+    return made
+
+  def record_backup_run(self, run: dict[str, Any], *, succeeded: bool) -> None:
+    run = _fitted(run)
+    self._write(BACKUP_RUN_KEY, run)
+    self._write(f"{BACKUP_RUN_KEY}/{run['reason']}", run)
+    if succeeded:
+      self._write(BACKUP_OK_KEY, run)
+      self._write(f"{BACKUP_OK_KEY}/{run['reason']}", run)
+
+  def set_token(self, key: str, value: str, expire_at_epoch_s: int = -1) -> None:
+    self._write(
+      f"system/tokens/{key}",
+      {"tok": self._crypto.encrypt(value), "exp": expire_at_epoch_s},
+    )
+
+  def set_secret(self, name: str, value: str) -> None:
+    self._write(f"system/secrets/{name}", self._crypto.encrypt(value))
+
+  def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
+    written, unreadable = 0, []
+    for name, blob in _scan(self._table, "system/secrets/").items():
+      plain = _decrypt_or_none(old, blob)
+      if plain is None:
+        unreadable.append(f"system/secrets/{name}")
+        continue
+      self._write(f"system/secrets/{name}", self._crypto.encrypt(plain))
+      written += 1
+    for name, token in _scan(self._table, "system/tokens/").items():
+      plain = _decrypt_or_none(old, token["tok"])
+      if plain is None:
+        unreadable.append(f"system/tokens/{name}")
+        continue
+      rekeyed = {**token, "tok": self._crypto.encrypt(plain)}
+      self._write(f"system/tokens/{name}", rekeyed)
+      written += 1
+    return written, unreadable
+
+  def del_secret(self, name: str) -> None:
+    self._writable.delete(f"system/secrets/{name}")
+
+  def set_repo_state(self, name: str, *, sha: str, at: str) -> None:
+    self._write(f"repo/{name}", {"sha": sha, "at": at})
+
   def del_repo_state(self, name: str) -> None:
-    self._store.delete(f"repo/{name}")
+    self._writable.delete(f"repo/{name}")
 
   def set_builtin_disabled(self, verb: str, disabled: bool) -> None:
     if disabled:
-      self._store.write(f"disabled/{verb}", True)
+      self._write(f"disabled/{verb}", True)
     else:
-      self._store.delete(f"disabled/{verb}")
-
-  def disabled_builtins(self) -> set[str]:
-    return set(self._store.scan("disabled/"))
-
-  def app_ids(self) -> list[str]:
-    routes = {key.split("/")[0] for key in self._store.scan("routes/")}
-    ports = {key.split("/")[0] for key in self._store.scan("ports/")}
-    return sorted(routes | ports | set(self._store.scan("subnets/")))
+      self._writable.delete(f"disabled/{verb}")
 
   def purge_app(self, app_id: str) -> bool:
     had = (
-      bool(self._store.scan(f"routes/{app_id}/"))
-      or bool(self._store.scan(f"ports/{app_id}/"))
+      bool(_scan(self._table, f"routes/{app_id}/"))
+      or bool(_scan(self._table, f"ports/{app_id}/"))
       or self.get_subnet(app_id) is not None
     )
     self.clear_routes(app_id)
@@ -276,15 +279,62 @@ class KelsoStore:
     return had
 
 
-class AppStore:
-  @classmethod
-  def from_path(cls, path: Path, crypto: CryptoEngine) -> "AppStore":
-    json_store = JsonLogtabStore(path)
-    return cls(json_store, crypto)
-
-  def __init__(self, store: JsonLogtabStore, crypto: CryptoEngine) -> None:
-    self._store = store
+class AppStateReader:
+  def __init__(self, table: LogTab, crypto: CryptoEngine) -> None:
+    self._table = table
     self._crypto = crypto
+
+  def has_config(self, name: str) -> bool:
+    return _read(self._table, f"config/{name}") is not None
+
+  def stored_config(self, name: str) -> StoredConfig | None:
+    entry = _read(self._table, f"config/{name}")
+    if entry is None:
+      return None
+    secret = entry["secret"]
+    raw = entry["value"]
+    return StoredConfig(
+      secret,
+      self._crypto.decrypt(raw) if secret else raw,
+      ConfigSource(entry.get("source", ConfigSource.SET)),
+    )
+
+  def list_binds(self) -> dict[str, str]:
+    raw = _scan(self._table, "binds/")
+    return {name: tag for name, tag in raw.items() if isinstance(tag, str)}
+
+  def get_network_mode(self) -> str | None:
+    mode = _read(self._table, "network/mode")
+    return mode if isinstance(mode, str) else None
+
+  def list_hosts(self) -> dict[str, str]:
+    raw = _scan(self._table, "hosts/")
+    return {name: v for name, v in raw.items() if v in ("allow", "deny")}
+
+  def get_route_assignment(self, route_name: str) -> list[str] | None:
+    return _read(self._table, f"routes/{route_name}")
+
+  def list_route_assignments(self) -> dict[str, list[str]]:
+    return _scan(self._table, "routes/")
+
+  def backed_up_bulk(self) -> set[str]:
+    return {name for name, on in _scan(self._table, "backup/").items() if on is True}
+
+  def disabled_cron(self) -> set[str]:
+    return {key.split("/")[0] for key in _scan(self._table, "cron/", "/disabled")}
+
+  def get_meta(self, name: str) -> Any:
+    return _read(self._table, f"meta/{name}")
+
+  def list_resolved_images(self) -> dict[str, str]:
+    raw = _scan(self._table, "meta/images/")
+    return {unit: ref for unit, ref in raw.items() if isinstance(ref, str)}
+
+
+class AppStateWriter(AppStateReader, _StateWriter):
+  def __init__(self, table: LogTab, crypto: CryptoEngine, lock: FileLock):
+    super().__init__(table, crypto)
+    self._lock = lock
 
   def set_config(
     self,
@@ -301,7 +351,7 @@ class AppStore:
     }
     if source is not ConfigSource.SET:
       entry["source"] = str(source)
-    self._store.write(f"config/{name}", entry)
+    self._write(f"config/{name}", entry)
 
   def _config_is(
     self, name: str, secret: bool, value: str, source: ConfigSource
@@ -314,33 +364,18 @@ class AppStore:
 
   def unset_config(self, name: str) -> None:
     if self.has_config(name):
-      self._store.delete(f"config/{name}")
-
-  def has_config(self, name: str) -> bool:
-    return self._store.read(f"config/{name}") is not None
-
-  def stored_config(self, name: str) -> StoredConfig | None:
-    entry = self._store.read(f"config/{name}")
-    if entry is None:
-      return None
-    secret = entry["secret"]
-    raw = entry["value"]
-    return StoredConfig(
-      secret,
-      self._crypto.decrypt(raw) if secret else raw,
-      ConfigSource(entry.get("source", ConfigSource.SET)),
-    )
+      self._writable.delete(f"config/{name}")
 
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
     written, unreadable = 0, []
-    for name, entry in self._store.scan("config/").items():
+    for name, entry in _scan(self._table, "config/").items():
       if not entry.get("secret"):
         continue
       plain = _decrypt_or_none(old, entry["value"])
       if plain is None:
         unreadable.append(f"config/{name}")
         continue
-      self._store.write(
+      self._write(
         f"config/{name}",
         {**entry, "value": self._crypto.encrypt(plain), REKEY_FIELD: True},
       )
@@ -348,64 +383,40 @@ class AppStore:
     return written, unreadable
 
   def set_bind(self, volume_name: str, host_volume: str) -> None:
-    if self._store.read(f"binds/{volume_name}") == host_volume:
+    if _read(self._table, f"binds/{volume_name}") == host_volume:
       return
-    self._store.write(f"binds/{volume_name}", host_volume)
-
-  def list_binds(self) -> dict[str, str]:
-    raw = self._store.scan("binds/")
-    return {name: tag for name, tag in raw.items() if isinstance(tag, str)}
+    self._write(f"binds/{volume_name}", host_volume)
 
   def set_network_mode(self, mode: str | None) -> None:
     if self.get_network_mode() == mode:
       return
     if mode is None:
-      self._store.delete("network/mode")
+      self._writable.delete("network/mode")
     else:
-      self._store.write("network/mode", mode)
-
-  def get_network_mode(self) -> str | None:
-    mode = self._store.read("network/mode")
-    return mode if isinstance(mode, str) else None
+      self._write("network/mode", mode)
 
   def set_host(self, name: str, verdict: str | None) -> None:
     key = f"hosts/{name}"
-    if self._store.read(key) == verdict:
+    if _read(self._table, key) == verdict:
       return
     if verdict is None:
-      self._store.delete(key)
+      self._writable.delete(key)
     else:
-      self._store.write(key, verdict)
-
-  def list_hosts(self) -> dict[str, str]:
-    raw = self._store.scan("hosts/")
-    return {name: v for name, v in raw.items() if v in ("allow", "deny")}
+      self._write(key, verdict)
 
   def set_route_assignment(self, route_name: str, tags: list[str]) -> None:
     if self.get_route_assignment(route_name) == tags:
       return
-    self._store.write(f"routes/{route_name}", tags)
-
-  def get_route_assignment(self, route_name: str) -> list[str] | None:
-    return self._store.read(f"routes/{route_name}")
-
-  def list_route_assignments(self) -> dict[str, list[str]]:
-    return self._store.scan("routes/")
+    self._write(f"routes/{route_name}", tags)
 
   def set_backup_bulk(self, volume_name: str, on: bool) -> None:
-    self._store.write(f"backup/{volume_name}", on)
-
-  def backed_up_bulk(self) -> set[str]:
-    return {name for name, on in self._store.scan("backup/").items() if on is True}
+    self._write(f"backup/{volume_name}", on)
 
   def set_cron_disabled(self, job: str, disabled: bool) -> None:
     if disabled:
-      self._store.write(f"cron/{job}/disabled", True)
+      self._write(f"cron/{job}/disabled", True)
     else:
-      self._store.delete(f"cron/{job}/disabled")
-
-  def disabled_cron(self) -> set[str]:
-    return {key.split("/")[0] for key in self._store.scan("cron/", "/disabled")}
+      self._writable.delete(f"cron/{job}/disabled")
 
   def clear_flags(self, *flags: str) -> None:
     for flag in flags:
@@ -413,22 +424,15 @@ class AppStore:
         self.set_meta(flag, None)
 
   def set_meta(self, name: str, value: Any) -> None:
-    self._store.write(f"meta/{name}", value)
-
-  def get_meta(self, name: str) -> Any:
-    return self._store.read(f"meta/{name}")
-
-  def list_resolved_images(self) -> dict[str, str]:
-    raw = self._store.scan("meta/images/")
-    return {unit: ref for unit, ref in raw.items() if isinstance(ref, str)}
+    self._write(f"meta/{name}", value)
 
   def set_resolved_images(self, resolved: Mapping[str, str]) -> None:
     current = self.list_resolved_images()
     for unit in sorted(current.keys() - resolved.keys()):
-      self._store.delete(f"meta/images/{unit}")
+      self._writable.delete(f"meta/images/{unit}")
     for unit, ref in sorted(resolved.items()):
       if current.get(unit) != ref:
-        self._store.write(f"meta/images/{unit}", ref)
+        self._write(f"meta/images/{unit}", ref)
 
 
 def _fitted(run: dict[str, Any]) -> dict[str, Any]:

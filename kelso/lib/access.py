@@ -24,7 +24,7 @@ from kelso.lib.manifest import (
   SessionBrowserSignIn,
 )
 from kelso.lib.spec import AppPort, AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import AppStateReader
 from kelso.lib.util import EnvTemplate
 
 Level = Literal["danger", "caution", "info"]
@@ -95,7 +95,7 @@ def format_access_card(
   return "\n".join(lines)
 
 
-def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
+def _host_access(spec: AppSpec, store: AppStateReader | None) -> list[AccessItem]:
   items = [
     AccessItem(
       "Host access",
@@ -133,7 +133,9 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
   return items or [AccessItem("Host access", "info", "none")]
 
 
-def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessItem]:
+def _outbound(
+  spec: AppSpec, mode: str, store: AppStateReader | None
+) -> list[AccessItem]:
   network = network_connections(spec.connections)
   decisions = store.list_hosts() if store is not None and mode in PROXIED_MODES else {}
   web = web_rules(network, decisions)

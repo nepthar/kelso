@@ -17,7 +17,12 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.observations import RunState, changes_since_start
 from kelso.lib.run_layout import ConfigIssue, command_argv, load_run_data
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
+from kelso.lib.store import (
+  FAILURE,
+  ROUTES_UNPUBLISHED,
+  STOPPED_BY_OPERATOR,
+  AppStateWriter,
+)
 from kelso.lib.util import now_ts
 from kelso.operations._common import container_recovery_message, logger
 from kelso.operations.load import (
@@ -49,8 +54,8 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
   return lines
 
 
-def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
-  ctx.app_store(app).set_meta(FAILURE, "start")
+def _start_failed(app: AppID, ctx: KelsoCtx, store: AppStateWriter) -> None:
+  store.set_meta(FAILURE, "start")
   record_app_status("start-failed", app, ctx)
 
 
@@ -58,15 +63,15 @@ def start(
   app: AppID, ctx: KelsoCtx, bundle: Path | None = None, *, dev: bool = False
 ) -> LoadResult:
   by = f"start {app}"
-  with ctx.app_lock(app, by):
+  with ctx.app_lock(app, by) as store:
     if not ctx.is_loaded(app):
       if bundle is None:
         raise ValueError(no_bundle_message(app))
       result = load(app, bundle, ctx, dev=dev)
       with ctx.kelso_lock(by):
-        return start_loaded(result, ctx)
+        return start_loaded(result, ctx, store)
 
-    with ctx.kelso_lock(by):
+    with ctx.kelso_lock(by) as db:
       spec = ctx.require_loaded_spec(app)
       run_data = load_run_data(spec, ctx)
       routes_changed = changes_since_start(
@@ -76,13 +81,19 @@ def start(
         take_down_routes(app, ctx)
       rebuild = routes_changed or run_data.needs_allocation
       if rebuild:
-        run_data = materialize(spec, ctx)
-      return start_loaded(LoadResult(spec, run_data), ctx, refresh_files=not rebuild)
+        run_data = materialize(spec, ctx, store, db)
+      return start_loaded(
+        LoadResult(spec, run_data), ctx, store, refresh_files=not rebuild
+      )
 
 
 # Caller holds the app and Kelso locks.
 def start_loaded(
-  result: LoadResult, ctx: KelsoCtx, *, refresh_files: bool = False
+  result: LoadResult,
+  ctx: KelsoCtx,
+  store: AppStateWriter,
+  *,
+  refresh_files: bool = False,
 ) -> LoadResult:
   spec, run_data = result.spec, result.run_data
   app = spec.app
@@ -92,7 +103,6 @@ def start_loaded(
   if refresh_files and not ctx.loaded_paths(app).compose_path.is_file():
     raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
 
-  store = ctx.app_store(app)
   store.clear_flags(ROUTES_UNPUBLISHED)
   routes = assigned_routes(spec, run_data.routes, ctx.config)
   unreachable: GatewayProviderUnreachable | None = None
@@ -101,10 +111,10 @@ def start_loaded(
   except GatewayProviderUnreachable as e:
     unreachable = e
   except GatewayProviderError:
-    _start_failed(app, ctx)
+    _start_failed(app, ctx, store)
     raise
 
-  _start_containers(result, ctx, refresh_files)
+  _start_containers(result, ctx, store, refresh_files)
 
   try:
     if unreachable is None:
@@ -113,7 +123,7 @@ def start_loaded(
     unreachable = e
   except GatewayProviderError as e:
     store.set_meta(ROUTES_UNPUBLISHED, str(e))
-    _start_failed(app, ctx)
+    _start_failed(app, ctx, store)
     raise ValueError(
       f"{str(e).rstrip('.')}. Containers may still be running; run `kelso stop {app}` to stop them."
     ) from e
@@ -134,7 +144,9 @@ def start_loaded(
   return result
 
 
-def _start_containers(result: LoadResult, ctx: KelsoCtx, refresh_files: bool) -> None:
+def _start_containers(
+  result: LoadResult, ctx: KelsoCtx, store: AppStateWriter, refresh_files: bool
+) -> None:
   spec, run_data = result.spec, result.run_data
   app = spec.app
   if refresh_files:
@@ -152,12 +164,12 @@ def _start_containers(result: LoadResult, ctx: KelsoCtx, refresh_files: bool) ->
   env = {**blank_env(run_data.run_path), **run_data.config_env()}
   command = ["compose", "up", "-d"]
   if awaited := spec.awaited_unit:
-    _run_awaited(app, awaited, run_data.run_path, env, ctx)
+    _run_awaited(app, awaited, run_data.run_path, env, ctx, store)
     command.extend(unit for unit in spec.run_units if unit != awaited)
   try:
     docker_run_command(command, cwd=run_data.run_path, json_output=False, env=env)
   except DockerError as e:
-    _start_failed(app, ctx)
+    _start_failed(app, ctx, store)
     raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
 
 
@@ -169,6 +181,7 @@ def _run_awaited(
   run_path: Path,
   env: dict[str, str],
   ctx: KelsoCtx,
+  store: AppStateWriter,
 ) -> None:
   was_running = bool(ctx.run_state(app).running_count)
   logger.info("Running %s before the rest of %s", unit, app)
@@ -189,7 +202,7 @@ def _run_awaited(
     docker_run_command(
       ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env
     )
-  _start_failed(app, ctx)
+  _start_failed(app, ctx, store)
   rest = "left running as it was" if was_running else "not started"
   raise ValueError(
     f"{unit} exited with code {result.returncode}, so the rest of {app} was "
@@ -276,7 +289,7 @@ def reload_app(
   dev: bool = False,
 ) -> ReloadResult:
   by = f"load {app}"
-  with ctx.app_lock(app, by):
+  with ctx.app_lock(app, by) as store:
     # Before the stop below, so a refusal or pull failure leaves a running app running.
     if dev:
       refuse_dev_load(bundle, ctx)
@@ -287,7 +300,7 @@ def reload_app(
         stop(app, ctx)
       result = load(app, bundle, ctx, dev=dev, resolved_images=candidate_images)
       if running:
-        start_loaded(result, ctx)
+        start_loaded(result, ctx, store)
       return ReloadResult(load=result, was_running=running)
 
 
@@ -303,7 +316,7 @@ def stoppable(app_id: AppID, ctx: KelsoCtx) -> RunState:
 def stop(
   app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped", keep_stopped: bool = False
 ) -> None:
-  with ctx.locked(f"stop {app_id}", app_id):
+  with ctx.locked(f"stop {app_id}", app_id) as (store, _):
     state = stoppable(app_id, ctx)
     # An app the operator stopped is unpublished, first, so that visitors
     # stop arriving: its names leave the gateway and any relay behind it.
@@ -324,7 +337,6 @@ def stop(
       raise
 
     unlink_host_volumes(state.run_path)
-    store = ctx.app_store(app_id)
     store.clear_flags(FAILURE, ROUTES_UNPUBLISHED)
     if keep_stopped:
       store.set_meta(STOPPED_BY_OPERATOR, True)

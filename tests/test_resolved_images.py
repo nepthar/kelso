@@ -495,7 +495,8 @@ def test_restore_verifies_explicit_manifest_digests_without_saved_metadata(kelso
   kelso_env.set_registry(_registry(DIGEST_A, ID_A))
   assert kelso_env.run("load", "exp-app").returncode == 0
   # Clear saved resolved images to simulate a backup made without them.
-  _ctx(kelso_env).app_store("exp-app").set_resolved_images({})
+  with _ctx(kelso_env).app_lock("exp-app", "test") as store:
+    store.set_resolved_images({})
   db = kelso_env.volumes_root / "data" / "exp-app" / "db" / "data.txt"
   db.write_text("old")
   taken = kelso_env.run("backup", "run", "exp-app")
@@ -527,8 +528,10 @@ def test_reload_failure_keeps_running_app_and_load_holds_only_app_lock(
   ctx = _ctx(kelso_env)
 
   def spy_resolve(*args, **kwargs):
+    paths = (ctx.config.app_lockfile_path("lock-app"), ctx.config.kelso_lockfile_path)
+    app_lock, host_lock = (ctx._locks.get(path) for path in paths)
     lock_states.append(
-      (ctx._app_filelock("lock-app").is_locked, ctx._kelso_lock.is_locked)
+      (bool(app_lock and app_lock.is_locked), bool(host_lock and host_lock.is_locked))
     )
     return real_resolve(*args, **kwargs)
 

@@ -2,7 +2,6 @@ import shutil
 from dataclasses import dataclass
 
 from kelso.lib import git
-from kelso.lib.config import load_config_file
 from kelso.lib.config_edit import add_repo, remove_repo
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import (
@@ -47,15 +46,14 @@ def add(ctx: KelsoCtx, location: str, *, name: str = "") -> AddResult:
   if not name:
     raise ValueError(f"Repo {location} needs a name of its own; pass --name")
 
-  with ctx.locked(f"repo add {name}"):
+  with ctx.kelso_lock(f"repo add {name}"):
     add_repo(ctx, name, url=location) if remote else add_repo(ctx, name, path=location)
-    # `ctx.config` predates the entry just written.
-    fresh = KelsoCtx(load_config_file(ctx.config.config_path))
-    repo = fresh.config.repos[name]
-    mirrored = mirror(repo, fresh) if remote else None
+    ctx.reload()
+    repo = ctx.config.repos[name]
+    mirrored = mirror(repo, ctx) if remote else None
     if not remote and repo.path.is_dir() and git.adopt(repo.path.resolve()):
       logger.info("put %s under git, so its apps can be edited", repo.path)
-  _warn_contested(fresh)
+  _warn_contested(ctx)
   return AddResult(repo, mirrored)
 
 
@@ -64,10 +62,11 @@ def update(ctx: KelsoCtx, name: str = "") -> tuple[MirrorResult, ...]:
   mirrored = [repo for repo in wanted if repo.mirrored]
   if name and not mirrored:
     raise ValueError(f"Repo {name!r} is a local directory; there is nothing to update")
-  with ctx.locked("repo update"):
+  with ctx.kelso_lock("repo update"):
     results = tuple(mirror(repo, ctx) for repo in mirrored)
   if results:
-    _warn_contested(KelsoCtx(load_config_file(ctx.config.config_path)))
+    ctx.reload()
+    _warn_contested(ctx)
   return results
 
 
@@ -92,11 +91,11 @@ def remove(ctx: KelsoCtx, name: str) -> str:
     raise ValueError(f"{LOCAL_REPO} is built in and cannot be removed")
 
   bound = bound_apps(ctx, repo.name)
-  with ctx.locked(f"repo remove {name}"):
+  with ctx.kelso_lock(f"repo remove {name}") as db:
     remove_repo(ctx, repo.name)
     if repo.checkout is not None:
       shutil.rmtree(repo.checkout, ignore_errors=True)
-      ctx.kelso_db.del_repo_state(repo.name)
+      db.del_repo_state(repo.name)
   if bound:
     logger.warning(
       "These apps were loaded from %s: %s. They keep running, "

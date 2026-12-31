@@ -76,9 +76,11 @@ def test_purge_clears_every_app_and_keeps_the_rest(kelso_env, tmp_path):
   assert refused.returncode == 2
   assert "--yes" in refused.stderr
 
-  db = KelsoCtx(load_config_file(kelso_env.config)).kelso_db
-  ok = db.last_backup_run(succeeded=True)
-  db.record_backup_run({**ok, "run": "later", "failed": ["x: broke"]}, succeeded=False)
+  with KelsoCtx(load_config_file(kelso_env.config)).kelso_lock("test") as db:
+    ok = db.last_backup_run(succeeded=True)
+    db.record_backup_run(
+      {**ok, "run": "later", "failed": ["x: broke"]}, succeeded=False
+    )
 
   declined = kelso_env.run("system", "purge", input="no\n", tty=True)
   assert "Nothing purged." in declined.stdout

@@ -33,7 +33,7 @@ from kelso.lib.resolved_images import (
 from kelso.lib.restic import Restic, ResticError
 from kelso.lib.rootfs import run_as_root
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.lib.store import ROUTES_UNPUBLISHED, AppStateWriter
 from kelso.operations._common import remove_as_root, require_stopped
 from kelso.operations.backup import backup_app
 from kelso.operations.load import materialize
@@ -448,7 +448,7 @@ def restore(
   backup = plan.backup
   app = backup.app
   # Not the kelso lock: restic reads and the backup below run without it.
-  with ctx.app_lock(app, f"restore {app}"):
+  with ctx.app_lock(app, f"restore {app}") as store:
     require_stopped(app, ctx)
     scratch = ctx.config.temp_root / "restore" / str(app)
     remove_as_root(scratch)
@@ -457,13 +457,19 @@ def restore(
         if part in backup.snapshots:
           restic.restore(backup.snapshots[part], scratch, what=f"read {app}'s backup")
       tree = scratch / APP_ROOT.lstrip("/") / str(app)
-      return _restore_from(plan, tree, ctx, restic, backup_first=backup_first)
+      return _restore_from(plan, tree, ctx, restic, store, backup_first=backup_first)
     finally:
       remove_as_root(scratch)
 
 
 def _restore_from(
-  plan: RestorePlan, tree: Path, ctx: KelsoCtx, restic: Restic, *, backup_first: bool
+  plan: RestorePlan,
+  tree: Path,
+  ctx: KelsoCtx,
+  restic: Restic,
+  store: AppStateWriter,
+  *,
+  backup_first: bool,
 ) -> RestoreResult:
   app = plan.backup.app
   if not (tree / "config.logtab").is_file():
@@ -530,7 +536,7 @@ def _restore_from(
   elif safety.status == "dev":
     skip_dev(ctx, app, PRE_RESTORE)
 
-  with ctx.kelso_lock(f"restore {app}"):
+  with ctx.kelso_lock(f"restore {app}") as db:
     for kind in (DATA, BULK):
       try:
         _replace_volumes(app, kind, tree / kind, ctx)
@@ -542,13 +548,16 @@ def _restore_from(
 
     config_path = ctx.config.app_config_path(app)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(tree / "config.logtab", config_path)
-    ctx.app_store(app).clear_flags(ROUTES_UNPUBLISHED)
+    try:
+      shutil.copyfile(tree / "config.logtab", config_path)
+    finally:
+      ctx.reload_app_store(app)
+    store.clear_flags(ROUTES_UNPUBLISHED)
     # Taken before a rekey, its secrets are under the key current then: append
     # them again under today's.
     then = master_key_at(ctx.config.master_keyfile, plan.backup.time)
     if then and then != ctx.config.master_key:
-      ctx.app_store(app).rekey_secrets(FernetCryptoEngine(then))
+      store.rekey_secrets(FernetCryptoEngine(then))
 
     run_path = ctx.loaded_paths(app).run_path
     if run_path.exists():
@@ -557,7 +566,7 @@ def _restore_from(
       run_path.mkdir(parents=True, mode=0o700)
       shutil.copytree(bundle, run_path / "app_bundle")
       try:
-        materialize(spec, ctx)
+        materialize(spec, ctx, store, db)
       except Exception as e:
         record_app_status("restore-failed", app, ctx)
         raise ValueError(

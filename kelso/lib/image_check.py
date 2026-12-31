@@ -24,7 +24,8 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
       continue
     if spec is None or (store := ctx.existing_app_store(app)) is None:
       continue
-    resolved = load_resolved_images(store.list_resolved_images(), spec)
+    installed = store.list_resolved_images()
+    resolved = load_resolved_images(installed, spec)
     before = set(store.get_meta(NEWER_IMAGES) or [])
     newer: set[str] = set()
     for name, ref in resolved.items():
@@ -39,7 +40,15 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
         newer.add(image)
     now = sorted(newer)
     if newer != before:
-      store.set_meta(NEWER_IMAGES, now or None)
+      with ctx.app_lock(app, "image-check") as write_store:
+        # An update or purge can finish while the registry is answering.
+        if (
+          ctx.readable_spec(app) != spec
+          or write_store.list_resolved_images() != installed
+          or set(write_store.get_meta(NEWER_IMAGES) or []) != before
+        ):
+          continue
+        write_store.set_meta(NEWER_IMAGES, now or None)
     if now:
       found[app] = now
   return found

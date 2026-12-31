@@ -59,3 +59,27 @@ def test_an_unreachable_registry_keeps_what_was_found(kelso_env, monkeypatch, ap
   app()
   registry_says(monkeypatch, None)
   assert app() == {APP: ["alpine:latest"]}
+
+
+@pytest.mark.parametrize("action", ["update", "purge"])
+def test_registry_reply_after_app_changes(kelso_env, monkeypatch, app, action):
+  def answer(image):
+    if action == "update":
+      kelso_env.set_registry(
+        {
+          "tags": {image: {"digest": NEW, "id": "sha256:" + "b" * 64}},
+          "digests": {f"alpine@{NEW}": {"id": "sha256:" + "b" * 64}},
+        }
+      )
+      result = kelso_env.run("update", APP, "--no-backup")
+    else:
+      result = kelso_env.run("rm", "--purge", APP, "-y")
+    assert result.returncode == 0, result.stderr
+    return NEW
+
+  monkeypatch.setattr(image_check, "registry_digest", answer)
+  assert app() == {}
+  if action == "purge":
+    assert not kelso_env.app_logtab(APP).exists()
+  else:
+    assert "newer image" not in kelso_env.run("ps").stdout

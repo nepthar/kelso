@@ -36,10 +36,10 @@ def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
         rm(removal_plan(app, ctx, mode=TEMP), ctx)
         record_app_volume_sizes(ctx, app, TEMP_KINDS)
     case Reclaim(kind="routes", app=AppID() as app):
-      with ctx.locked(by, app):
+      with ctx.locked(by, app) as (_, db):
         if not observe(app, ctx).orphaned_routes:
           raise ValueError("it is in use again")
-        ctx.kelso_db.purge_app(app)
+        db.purge_app(app)
         logger.info("Released the routes of %s", app)
     case Reclaim(kind="image", target=DockerImage() as image):
       with ctx.kelso_lock(by):
