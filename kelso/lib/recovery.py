@@ -1,6 +1,7 @@
 import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -65,18 +66,19 @@ class KeyFile:
   seed: bytes | None
 
 
-def read_keyfile(path: Path, at: str | None = None) -> KeyFile:
-  if not path.is_file():
-    return KeyFile("", None)
-  table = LogTab(path).load(at=at)
-  seed_entry = table.get(SEED_KEY)
+def read_keyfile(path: Path) -> KeyFile:
+  seed_entry = LogTab(path).read(SEED_KEY)
   seed = bytes.fromhex(seed_entry.value) if seed_entry else None
   master_key = master_key_from(seed) if seed is not None else ""
   return KeyFile(master_key, seed)
 
 
 def master_key_at(path: Path, at: str) -> str:
-  return read_keyfile(path, at=at).master_key
+  cutoff = datetime.fromisoformat(at)
+  for key, entry in reversed(LogTab(path).history(prefix=SEED_KEY)):
+    if key == SEED_KEY and entry.datetime <= cutoff:
+      return master_key_from(bytes.fromhex(entry.value))
+  return ""
 
 
 def write_seed(path: Path, entropy: bytes) -> None:

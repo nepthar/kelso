@@ -521,10 +521,10 @@ def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
   loads = 0
   real_records = LogTab._records
 
-  def counting_records(self, at=None):
+  def counting_records(self):
     nonlocal loads
     loads += 1
-    return real_records(self, at)
+    return real_records(self)
 
   monkeypatch.setattr(LogTab, "_records", counting_records)
 
