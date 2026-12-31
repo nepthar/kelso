@@ -121,11 +121,12 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
       _remove_volumes(app_id, plan.volume_paths)
 
     if plan.purges:
-      ctx.kelso_db.purge_app(app_id)
+      ctx.write_kelso_db().purge_app(app_id)
 
-    store = ctx.existing_app_store(app_id)
-    if store is not None and plan.run_path is not None:
-      store.clear_flags(STOPPED_BY_OPERATOR, FAILURE, ROUTES_UNPUBLISHED)
+    if ctx.existing_app_store(app_id) is not None and plan.run_path is not None:
+      ctx.write_app_store(app_id).clear_flags(
+        STOPPED_BY_OPERATOR, FAILURE, ROUTES_UNPUBLISHED
+      )
 
     # The activity log outlives the app, so close out its trail.
     record_app_status(_ACTIONS[plan.mode], app_id, ctx)

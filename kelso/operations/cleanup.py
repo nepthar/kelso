@@ -39,7 +39,7 @@ def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
       with ctx.locked(by, app):
         if not observe(app, ctx).orphaned_routes:
           raise ValueError("it is in use again")
-        ctx.kelso_db.purge_app(app)
+        ctx.write_kelso_db().purge_app(app)
         logger.info("Released the routes of %s", app)
     case Reclaim(kind="image", target=DockerImage() as image):
       with ctx.kelso_lock(by):

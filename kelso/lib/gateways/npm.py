@@ -9,7 +9,6 @@ import requests
 
 from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
-from kelso.lib.store import KelsoStore
 
 from .base import (
   GatewayProvider,
@@ -58,7 +57,7 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
       password=password,
       kelso_domain=conf.domain,
       route_address=route_ip(ctx),
-      kelso_db=kelso_db,
+      ctx=ctx,
       token=token,
       token_expire=token_expire,
       **args,
@@ -71,7 +70,7 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
     password: str,
     kelso_domain: str,
     route_address: str,
-    kelso_db: KelsoStore | None = None,
+    ctx: KelsoCtx | None = None,
     token: str | None = None,
     token_expire: float | None = None,
     timeout: float | str = 30.0,
@@ -81,7 +80,7 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
     self._password = password
     self.kelso_domain = kelso_domain
     self.route_address = route_address
-    self._kelso_db = kelso_db
+    self._ctx = ctx
     self._token = token
     self._token_expire = token_expire or 0.0
     self._timeout = float(timeout)
@@ -125,9 +124,10 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
     return datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp()
 
   def _cache_token(self) -> None:
-    if self._kelso_db is None:
+    if self._ctx is None:
       return
-    self._kelso_db.set_token(self._TOKEN_KEY, str(self._token), int(self._token_expire))
+    with self._ctx.kelso_lock("npm token") as db:
+      db.set_token(self._TOKEN_KEY, str(self._token), int(self._token_expire))
 
   def _request(self, method: str, path: str, **kwargs):
     url = f"{self.endpoint}{path}"

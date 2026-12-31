@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import JsonLogtabStore
+from kelso.lib.store import KELSO_ID_KEY, JsonLogtabStore
 
 from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 
@@ -409,6 +410,7 @@ def kelso_env(
     docker_state=root / "docker-state",
     docker_log=root / "docker.log",
   )
+  env.seed_db({KELSO_ID_KEY: secrets.token_hex(8)})
 
   # Both replace the `block_real_docker` guard: in-process for kelso run in
   # this process, and first on PATH for kelso run as a child.

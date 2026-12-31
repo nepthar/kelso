@@ -106,13 +106,13 @@ def _hold_subdomain(spec: AppSpec, store: AppStore, published: bool) -> str | No
 
 
 def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
-  hdb = ctx.kelso_db
+  hdb = ctx.write_kelso_db()
   hdb.clear_routes(spec.app)
   hdb.clear_ports(spec.app)
   if spec.network_mode == "host":
     return
 
-  store = ctx.app_store(spec.app)
+  store = ctx.write_app_store(spec.app)
   free = hdb.free_ports(
     item.host_port
     for item in (*spec.routes.values(), *spec.ports.values())
@@ -310,7 +310,7 @@ def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
 
 
 def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
-  db = ctx.kelso_db
+  db = ctx.write_kelso_db()
   mode = resolved_network_mode(spec, ctx.existing_app_store(spec.app))
   if mode not in PROXIED_MODES:
     db.clear_subnet(spec.app)
@@ -409,7 +409,7 @@ def load(
   resolved_images: Mapping[str, str] | None = None,
 ) -> LoadResult:
   by = f"load {app}"
-  with ctx.app_lock(app, by):
+  with ctx.app_lock(app, by) as store:
     if dev:
       refuse_dev_load(bundle, ctx)
     paths = ctx.loaded_paths(app)
@@ -460,7 +460,6 @@ def load(
         _discard_incoming(run_path)
         raise
 
-      store = ctx.app_store(app)
       store.clear_flags(ROUTES_UNPUBLISHED)
       store.set_meta("origin", str(bundle))
       store.set_meta("dev", dev or None)

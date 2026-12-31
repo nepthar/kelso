@@ -297,7 +297,8 @@ def test_start_orders_a_bundle_not_yet_loaded_by_its_own_run_group(kelso_env):
 
 def test_a_stored_run_group_that_does_not_exist_blocks_the_start(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  _ctx(kelso_env).app_store("ports-demo").set_config("run_group", False, "4")
+  with _ctx(kelso_env).app_lock("ports-demo", "test") as store:
+    store.set_config("run_group", False, "4")
 
   started = kelso_env.run("start", "ports-demo")
 

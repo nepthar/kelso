@@ -45,14 +45,14 @@ def rekey(ctx: KelsoCtx, entropy: bytes) -> RekeyResult:
 
   result = RekeyResult()
   for app in sorted(ctx.config.app_config_ids()):
-    with ctx.app_lock(app, "rekey"):
-      written, unreadable = ctx.app_store(app).rekey_secrets(old)
+    with ctx.app_lock(app, "rekey") as store:
+      written, unreadable = store.rekey_secrets(old)
     result.apps += 1
     result.values += written
     result.unreadable += [f"{app}: {name}" for name in unreadable]
 
-  with ctx.kelso_lock("rekey"):
-    written, unreadable = ctx.kelso_db.rekey_secrets(old)
+  with ctx.kelso_lock("rekey") as db:
+    written, unreadable = db.rekey_secrets(old)
   result.values += written
   result.unreadable += [f"kelsodb: {name}" for name in unreadable]
 

@@ -50,7 +50,7 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
 
 
 def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
-  ctx.app_store(app).set_meta(FAILURE, "start")
+  ctx.write_app_store(app).set_meta(FAILURE, "start")
   record_app_status("start-failed", app, ctx)
 
 
@@ -92,7 +92,7 @@ def start_loaded(
   if refresh_files and not ctx.loaded_paths(app).compose_path.is_file():
     raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
 
-  store = ctx.app_store(app)
+  store = ctx.write_app_store(app)
   store.clear_flags(ROUTES_UNPUBLISHED)
   routes = assigned_routes(spec, run_data.routes, ctx.config)
   unreachable: GatewayProviderUnreachable | None = None
@@ -324,7 +324,7 @@ def stop(
       raise
 
     unlink_host_volumes(state.run_path)
-    store = ctx.app_store(app_id)
+    store = ctx.write_app_store(app_id)
     store.clear_flags(FAILURE, ROUTES_UNPUBLISHED)
     if keep_stopped:
       store.set_meta(STOPPED_BY_OPERATOR, True)

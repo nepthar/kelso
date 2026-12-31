@@ -241,7 +241,8 @@ password_secret = "gateway_provider.npm.password"
 """
   )
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  ctx.kelso_db.set_secret("gateway_provider.npm.password", "pw")
+  with ctx.kelso_lock("test") as db:
+    db.set_secret("gateway_provider.npm.password", "pw")
 
   assert get_gateway_provider(ctx, "npm").route_address == "192.168.1.20"
 

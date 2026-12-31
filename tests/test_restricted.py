@@ -206,11 +206,11 @@ def test_start_restores_missing_network_allocations(kelso_env, missing):
   app = "restricted-demo"
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("load", app).returncode == 0
-  db = KelsoCtx(load_config()).kelso_db
-  if missing == "subnet":
-    db.clear_subnet(app)
-  else:
-    db.clear_ports(app)
+  with KelsoCtx(load_config()).kelso_lock("test") as db:
+    if missing == "subnet":
+      db.clear_subnet(app)
+    else:
+      db.clear_ports(app)
 
   started = kelso_env.run("start", app)
   assert started.returncode == 0, started.stderr

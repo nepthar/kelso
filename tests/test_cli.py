@@ -928,7 +928,8 @@ def test_doctor_names_a_secret_config_needs_but_kelso_lacks(kelso_env):
   assert len(found) == 1
   assert f"`kelso secret set {name}`" in found[0].message
 
-  ctx.kelso_db.set_secret(name, "hunter2")
+  with ctx.kelso_lock("test") as db:
+    db.set_secret(name, "hunter2")
   assert not [
     p for p in _diagnose(kelso_env).problems if p.subject == "gateway_provider.lan"
   ]
@@ -1181,12 +1182,12 @@ def test_start_repairs_route_allocations_without_reporting_missing_config(
   assert kelso_env.run("start", app_id).returncode == 0
   assert kelso_env.run("stop", app_id).returncode == 0
 
-  db = KelsoCtx(load_config_file(kelso_env.config)).kelso_db
-  if damage == "missing":
-    db.clear_routes(app_id)
-  else:
-    web = db.list_routes(app_id)["web"]
-    db.set_route(app_id, "web", {**web, "container_port": 1234})
+  with KelsoCtx(load_config_file(kelso_env.config)).kelso_lock("test") as db:
+    if damage == "missing":
+      db.clear_routes(app_id)
+    else:
+      web = db.list_routes(app_id)["web"]
+      db.set_route(app_id, "web", {**web, "container_port": 1234})
   assert (kelso_env.run_root / app_id / "compose.yml").is_file()
 
   listed = kelso_env.run("ps")
@@ -1550,9 +1551,11 @@ def test_publication_errors_end_with_the_previous_run(kelso_env, action):
   command = "start" if action == ("stop",) else "load"
   assert kelso_env.run(command, app).returncode == 0
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  ctx.app_store(app).set_meta(ROUTES_UNPUBLISHED, "old failure")
+  with ctx.app_lock(app, "test") as store:
+    store.set_meta(ROUTES_UNPUBLISHED, "old failure")
   done = kelso_env.run(*action, app)
   assert done.returncode == 0, done.stderr
+  ctx.reload()
   store = ctx.existing_app_store(app)
   assert store is None or store.get_meta(ROUTES_UNPUBLISHED) is None
 
@@ -1567,11 +1570,12 @@ def test_registration_error_replaces_an_old_failure_and_docker_failure_clears_it
   app = "routes-demo"
   assert kelso_env.run("load", app).returncode == 0
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  store = ctx.app_store(app)
-  store.set_meta(ROUTES_UNPUBLISHED, "old failure")
+  with ctx.app_lock(app, "test") as store:
+    store.set_meta(ROUTES_UNPUBLISHED, "old failure")
   failed = kelso_env.run("start", app)
   assert failed.returncode != 0
-  assert store.get_meta(ROUTES_UNPUBLISHED) == "registration refused."
+  ctx.reload()
+  assert ctx.app_store(app).get_meta(ROUTES_UNPUBLISHED) == "registration refused."
   status = kelso_env.run("status", app).stdout
   assert "registration refused. " in status and "old failure" not in status
   assert "https://photos.kelso.localhost" not in status
@@ -1581,14 +1585,16 @@ def test_registration_error_replaces_an_old_failure_and_docker_failure_clears_it
     Mock(side_effect=DockerError(["compose", "up"], 1, "compose failed")),
   )
   assert kelso_env.run("start", app).returncode != 0
-  assert store.get_meta(ROUTES_UNPUBLISHED) is None
+  ctx.reload()
+  assert ctx.app_store(app).get_meta(ROUTES_UNPUBLISHED) is None
 
 
 def test_doctor_warns_about_a_running_app_whose_routes_are_not_published(kelso_env):
   assert kelso_env.run("load", "routes-demo").returncode == 0
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   app = ctx.resolve_app_id("routes-demo")
-  ctx.app_store(app).set_meta(ROUTES_UNPUBLISHED, "no answer")
+  with ctx.app_lock(app, "test") as store:
+    store.set_meta(ROUTES_UNPUBLISHED, "no answer")
   kelso_env.set_containers(
     [{"app_id": app, "run_unit": "main", "id": "c1", "state": "running"}]
   )
@@ -2018,7 +2024,8 @@ def test_every_shipped_bundle_loads(kelso_env):
       shutil.copy2(source, dest)
     fresh = KelsoCtx(load_config_file(kelso_env.config))
     app = fresh.resolve_app_id(app_id)
-    fresh.app_store(app).set_config("subdomain", False, app.stem)
+    with fresh.app_lock(app, "test") as store:
+      store.set_config("subdomain", False, app.stem)
     load.load(app, fresh.inventory.bundle(app).path, fresh)
     assert (kelso_env.run_root / app_id / "compose.yml").is_file(), source.name
 

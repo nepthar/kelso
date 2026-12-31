@@ -399,8 +399,8 @@ def test_a_stored_secret_is_not_shown_when_the_manifest_stops_calling_it_one(
     '[config]\ntoken = { desc = "no longer a secret" }\n'
     '[run.main]\nimage = "alpine"\n',
   )
-  store = ctx().app_store("demo")
-  store.set_config("token", True, "hunter2")
+  with ctx().app_lock("demo", "test") as store:
+    store.set_config("token", True, "hunter2")
 
   field = app_config_request(spec, ctx()).field("token")
 

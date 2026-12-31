@@ -69,7 +69,8 @@ def test_an_unassigned_route_does_not_show_a_provider_failure(kelso_env):
   assert kelso_env.run("load", "probe").returncode == 0
   c = ctx()
   spec = c.require_loaded_spec(c.resolve_app_id("probe"))
-  c.app_store(spec.app).set_meta(ROUTES_UNPUBLISHED, "stale")
+  with c.app_lock(spec.app, "test") as store:
+    store.set_meta(ROUTES_UNPUBLISHED, "stale")
   description = describe(spec, load_run_data(spec, c), c)
   assert not description.routes[0].providers
   assert description.publication_error is None

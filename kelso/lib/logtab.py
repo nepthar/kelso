@@ -131,29 +131,17 @@ class LogTab:
     return LogTab._replay(LogTab._iter_records(lines, source="<text>"))
 
   @staticmethod
-  def _apply(
-    results: dict[str, LogTab.Entry],
-    operation: str,
-    key: str,
-    entry: LogTab.Entry | None = None,
-  ) -> None:
-    match operation:
-      case "set":
-        if entry is None:
-          raise ValueError("set operation requires an entry")
-        results[key] = entry
-      case "del":
-        results.pop(key, None)
-      case "clr":
-        for k in [k for k in results if k.startswith(key)]:
-          results.pop(k)
-
-  @staticmethod
   def _replay(records: Iterable[list[str]]) -> dict[str, LogTab.Entry]:
     results: dict[str, LogTab.Entry] = {}
     for ts, operation, key, value in records:
-      entry = LogTab.Entry(ts=ts, value=value) if operation == "set" else None
-      LogTab._apply(results, operation, key, entry)
+      match operation:
+        case "set":
+          results[key] = LogTab.Entry(ts=ts, value=value)
+        case "del":
+          results.pop(key, None)
+        case "clr":
+          for k in [k for k in results if k.startswith(key)]:
+            results.pop(k)
     return results
 
   def load(self, at: str | None = None) -> dict[str, Entry]:
@@ -265,11 +253,3 @@ class LogTabSnapshot:
       for k, v in self._entries.items()
       if k.startswith(prefix) and k.endswith(suffix)
     }
-
-  def apply(
-    self,
-    operation: Literal["set", "del", "clr"],
-    key: str,
-    entry: LogTab.Entry | None = None,
-  ) -> None:
-    LogTab._apply(self._entries, operation, key, entry)

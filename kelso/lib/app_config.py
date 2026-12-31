@@ -16,7 +16,7 @@ from kelso.lib.options import validate_option
 
 if TYPE_CHECKING:
   from kelso.lib.spec import AppConfig, AppSpec
-  from kelso.lib.store import AppStore
+  from kelso.lib.store import AppReader, AppStore
 
 
 class ConfigSource(StrEnum):
@@ -46,12 +46,12 @@ class ResolvedValue:
     )
 
 
-def resolved_network_mode(spec: AppSpec, store: AppStore | None) -> str:
+def resolved_network_mode(spec: AppSpec, store: AppReader | None) -> str:
   saved = store.get_network_mode() if store is not None else None
   return saved or spec.network_mode
 
 
-def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedValue:
+def resolve_value(spec: AppSpec, store: AppReader | None, name: str) -> ResolvedValue:
   config = spec.config[name]
   try:
     entry = store.stored_config(name) if store is not None else None
@@ -80,7 +80,7 @@ def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedV
   return ResolvedValue(config, None, ConfigSource.MISSING, problem)
 
 
-def resolve_config(spec: AppSpec, store: AppStore | None) -> dict[str, ResolvedValue]:
+def resolve_config(spec: AppSpec, store: AppReader | None) -> dict[str, ResolvedValue]:
   return {name: resolve_value(spec, store, name) for name in spec.config}
 
 

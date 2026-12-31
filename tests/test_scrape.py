@@ -33,18 +33,19 @@ def ctx(kelso_env, monkeypatch):
     [{"app_id": APP, "run_unit": "main", "id": "abc", "state": "running"}]
   )
   ctx = KelsoCtx(load_config())
-  ctx.kelso_db.set_port(
-    APP,
-    "metrics",
-    {
-      "name": "metrics",
-      "run_unit_name": "main",
-      "host_port": 41001,
-      "container_port": 9090,
-      "proto": "tcp",
-      "type": "prometheus",
-    },
-  )
+  with ctx.kelso_lock("test") as db:
+    db.set_port(
+      APP,
+      "metrics",
+      {
+        "name": "metrics",
+        "run_unit_name": "main",
+        "host_port": 41001,
+        "container_port": 9090,
+        "proto": "tcp",
+        "type": "prometheus",
+      },
+    )
   return ctx
 
 
@@ -147,9 +148,12 @@ def test_the_app_socket_serves_only_metrics(ctx):
 
 
 def test_prometheus_ports_follow_what_is_loaded(ctx):
-  ctx.kelso_db.set_port(APP, "http", {"host_port": 41002})
+  with ctx.kelso_lock("test") as db:
+    db.set_port(APP, "http", {"host_port": 41002})
   assert ctx.kelso_db.prometheus_ports() == {APP: 41001}
-  KelsoCtx(load_config()).kelso_db.clear_ports(APP)
+  with KelsoCtx(load_config()).kelso_lock("test") as db:
+    db.clear_ports(APP)
+  ctx.reload()
   assert ctx.kelso_db.prometheus_ports() == {}
 
 

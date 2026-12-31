@@ -255,7 +255,8 @@ def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env, valid):
     assert kelso_env.run("load", app).returncode == 0
   write_bundle(kelso_env, "1.1")
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  ctx.app_store("gone-app").set_meta(NEWER_IMAGES, ["alpine:latest"])
+  with ctx.app_lock("gone-app", "test") as store:
+    store.set_meta(NEWER_IMAGES, ["alpine:latest"])
   shutil.rmtree(kelso_env.local_repo / "gone-app.klso")
 
   updated = kelso_env.run("update", "--all", "--no-backup")

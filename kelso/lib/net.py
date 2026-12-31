@@ -51,7 +51,7 @@ def decide_many(
     if verdict not in ("allow", "deny", None):
       raise ValueError(f"{host}: decide allow, deny, or null to forget")
     named[kproxy.endpoint_name(host)] = verdict
-  store = ctx.app_store(spec.app)
+  store = ctx.write_app_store(spec.app)
   for name, verdict in named.items():
     store.set_host(name, verdict)
   if named and _proxy_running(spec.app, resolved_network_mode(spec, store), ctx):

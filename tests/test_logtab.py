@@ -479,14 +479,64 @@ def test_snapshot_reads_once_and_ignores_later_disk_writes(tmp_path):
   assert _values(snap.load()) == {"a/1": "x", "b/1": "y"}
 
 
-def test_json_store_caches_snapshot_writes_through_and_reloads(tmp_path, monkeypatch):
+def test_json_store_uses_snapshot_callback_and_hooks(tmp_path):
   from kelso.lib.store import JsonLogtabStore
 
   path = tmp_path / "store.logtab"
-  store = JsonLogtabStore(path)
+  cache: list = []
+  guard_calls = 0
+
+  def get_snap():
+    if not cache:
+      cache.append(LogTab(path).snapshot())
+    return cache[0]
+
+  def before_write():
+    nonlocal guard_calls
+    guard_calls += 1
+
+  store = JsonLogtabStore(
+    path,
+    snapshot=get_snap,
+    before_write=before_write,
+    after_write=cache.clear,
+  )
   store.write("a/1", "one")
   store.write("a/2", "two")
   store.write("b/1", "three")
+  assert guard_calls == 3
+
+  assert store.read("a/1") == "one"
+  assert store.scan("a/") == {"1": "one", "2": "two"}
+  assert len(cache) == 1
+
+  store.write("a/1", "updated")
+  assert cache == []
+  assert store.read("a/1") == "updated"
+
+  store.delete("a/2")
+  assert store.read("a/2") is None
+  store.clear("a/")
+  assert store.scan("a/") == {}
+  assert store.read("b/1") == "three"
+
+
+def test_ctx_requires_locks_for_writes_and_caches_reads(kelso_env, monkeypatch):
+  from kelso.lib.config import load_config_file
+  from kelso.lib.kelso import KelsoCtx
+
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+
+  with pytest.raises(RuntimeError, match="app_lock"):
+    ctx.write_app_store("demo")
+  with pytest.raises(RuntimeError, match="kelso_lock"):
+    ctx.write_kelso_db()
+
+  with ctx.app_lock("demo", "test") as store:
+    store.set_meta("x", "before")
+  # A handle kept past lock release still refuses writes.
+  with pytest.raises(RuntimeError, match="app_lock"):
+    store.set_meta("x", "escaped")
 
   loads = 0
   real_snapshot = LogTab.snapshot
@@ -498,52 +548,26 @@ def test_json_store_caches_snapshot_writes_through_and_reloads(tmp_path, monkeyp
 
   monkeypatch.setattr(LogTab, "snapshot", counting_snapshot)
 
-  assert store.read("a/1") == "one"
-  assert store.scan("a/") == {"1": "one", "2": "two"}
+  assert ctx.app_store("demo").get_meta("x") == "before"
+  assert ctx.app_store("demo").get_meta("x") == "before"
   assert loads == 1
-
-  store.write("a/1", "updated")
-  store.delete("a/2")
-  assert store.read("a/1") == "updated"
-  assert store.read("a/2") is None
-  store.clear("a/")
-  assert store.scan("a/") == {}
-  assert store.read("b/1") == "three"
-  assert loads == 1
-
-  LogTab(path).write("b/1", '"external"')
-  assert store.read("b/1") == "three"
-  store.reload()
-  assert store.read("b/1") == "external"
-  assert loads == 2
-
-
-def test_ctx_caches_stores_and_reloads_on_lock_and_reload(kelso_env):
-  from kelso.lib.config import load_config_file
-  from kelso.lib.kelso import KelsoCtx
-
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
-  store = ctx.app_store("demo")
-  store.set_meta("x", "before")
-  assert ctx.app_store("demo") is store
-  assert store.get_meta("x") == "before"
 
   LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"from-outside"')
-  assert store.get_meta("x") == "before"
+  assert ctx.app_store("demo").get_meta("x") == "before"
 
-  with ctx.app_lock("demo", "test"):
+  with ctx.app_lock("demo", "test") as store:
     assert store.get_meta("x") == "from-outside"
+    assert loads == 2
 
-  ctx.kelso_db.set_subnet("demo", "10.0.0.0/24")
+  with ctx.kelso_lock("test") as db:
+    db.set_subnet("demo", "10.0.0.0/24")
   assert ctx.kelso_db.get_subnet("demo") == "10.0.0.0/24"
   LogTab(kelso_env.db_path).write("subnets/demo", '"10.0.1.0/24"')
   assert ctx.kelso_db.get_subnet("demo") == "10.0.0.0/24"
 
-  with ctx.kelso_lock("test"):
-    assert ctx.kelso_db.get_subnet("demo") == "10.0.1.0/24"
+  with ctx.kelso_lock("test") as db:
+    assert db.get_subnet("demo") == "10.0.1.0/24"
 
   LogTab(kelso_env.app_logtab("demo")).write("meta/x", '"after-reload"')
   ctx.reload()
-  assert ctx.app_store("demo") is not store
   assert ctx.app_store("demo").get_meta("x") == "after-reload"
-  assert store.get_meta("x") == "after-reload"

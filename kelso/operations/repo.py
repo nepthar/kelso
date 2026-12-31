@@ -95,7 +95,7 @@ def remove(ctx: KelsoCtx, name: str) -> str:
     remove_repo(ctx, repo.name)
     if repo.checkout is not None:
       shutil.rmtree(repo.checkout, ignore_errors=True)
-      ctx.kelso_db.del_repo_state(repo.name)
+      ctx.write_kelso_db().del_repo_state(repo.name)
   if bound:
     logger.warning(
       "These apps were loaded from %s: %s. They keep running, "

@@ -169,14 +169,16 @@ def mirror(repo: Repo, ctx) -> MirrorResult:
   )
   if len(bundles) > MAX_BUNDLES or total > MAX_REPO_BYTES:
     shutil.rmtree(repo.checkout)
-    ctx.kelso_db.del_repo_state(repo.name)
+    with ctx.kelso_lock("repo mirror") as db:
+      db.del_repo_state(repo.name)
     raise ValueError(
       f"{repo.describe()} holds {len(bundles)} apps in {fmt_size(total)}, over "
       f"kelso's limit of {MAX_BUNDLES} apps or {fmt_size(MAX_REPO_BYTES)} for one "
       f"repo. Its copy was removed."
     )
 
-  ctx.kelso_db.set_repo_state(repo.name, sha=sha, at=now_ts())
+  with ctx.kelso_lock("repo mirror") as db:
+    db.set_repo_state(repo.name, sha=sha, at=now_ts())
   return MirrorResult(repo.name, sha, previous, bundles, total)
 
 

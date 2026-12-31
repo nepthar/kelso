@@ -544,12 +544,13 @@ def _restore_from(
     config_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(tree / "config.logtab", config_path)
     ctx.reload_app_store(app)
-    ctx.app_store(app).clear_flags(ROUTES_UNPUBLISHED)
+    store = ctx.write_app_store(app)
+    store.clear_flags(ROUTES_UNPUBLISHED)
     # Taken before a rekey, its secrets are under the key current then: append
     # them again under today's.
     then = master_key_at(ctx.config.master_keyfile, plan.backup.time)
     if then and then != ctx.config.master_key:
-      ctx.app_store(app).rekey_secrets(FernetCryptoEngine(then))
+      store.rekey_secrets(FernetCryptoEngine(then))
 
     run_path = ctx.loaded_paths(app).run_path
     if run_path.exists():

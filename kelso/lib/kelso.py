@@ -16,7 +16,7 @@ from kelso.lib.bundle import load_bundle
 from kelso.lib.config import Config, load_config_file
 from kelso.lib.crypto import crypto_from_config
 from kelso.lib.docker import load_kelso_run_unit_status
-from kelso.lib.logtab import LogTab
+from kelso.lib.logtab import LogTab, LogTabSnapshot
 from kelso.lib.metricdb import MetricDB, Reading
 from kelso.lib.observations import (
   AppObservation,
@@ -25,7 +25,13 @@ from kelso.lib.observations import (
   collect_observations,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore, KelsoStore
+from kelso.lib.store import (
+  STORE_MAX_BYTES,
+  AppReader,
+  AppStore,
+  KelsoReader,
+  KelsoStore,
+)
 
 logger = logging.getLogger("kelso")
 
@@ -97,7 +103,7 @@ class KelsoCtx:
     self.config.lock_root.mkdir(parents=True, exist_ok=True)
     self._kelso_lock = FileLock(self.config.kelso_lockfile_path)
     self._app_locks: dict[str, FileLock] = {}
-    self._app_stores: dict[str, AppStore] = {}
+    self._logtab_cache: dict[Path, LogTabSnapshot] = {}
 
     self.activity_log = LogTab(
       config.activity_log,
@@ -130,22 +136,43 @@ class KelsoCtx:
         f"If no other kelso is running, remove {path}"
       ) from None
 
+  def _cached_snapshot(self, path: Path) -> LogTabSnapshot:
+    snap = self._logtab_cache.get(path)
+    if snap is None:
+      if not path.is_file():
+        return LogTabSnapshot({})
+      snap = LogTab(path, auto_compact_size_bytes=STORE_MAX_BYTES).snapshot()
+      self._logtab_cache[path] = snap
+    return snap
+
+  def _invalidate_logtab(self, path: Path) -> None:
+    self._logtab_cache.pop(path, None)
+
+  def _require_kelso_lock(self) -> None:
+    if not self._kelso_lock.is_locked:
+      raise RuntimeError("Writing kelsodb requires holding kelso_lock")
+
+  def _require_app_lock(self, app: str) -> None:
+    lock = self._app_locks.get(app)
+    if lock is None or not lock.is_locked:
+      raise RuntimeError(f"Writing app store for {app} requires holding app_lock")
+
   @contextmanager
-  def kelso_lock(self, by: str) -> Generator[None]:
+  def kelso_lock(self, by: str) -> Generator[KelsoStore]:
     with self._acquire(self._kelso_lock, self.config.kelso_lockfile_path, by, "kelso"):
       if self._kelso_lock.lock_counter == 1:
-        self._reload_kelso_db()
-      yield
+        self._invalidate_logtab(self.config.kelsodb_path)
+      yield self.write_kelso_db()
 
   # Always acquire before the kelso lock.
   @contextmanager
-  def app_lock(self, app: str, by: str) -> Generator[None]:
+  def app_lock(self, app: str, by: str) -> Generator[AppStore]:
     path = self.config.app_lockfile_path(app)
     lock = self._app_filelock(app)
     with self._acquire(lock, path, by, f"app {app}"):
       if lock.lock_counter == 1:
-        self.reload_app_store(app)
-      yield
+        self._invalidate_logtab(self.config.app_config_path(app))
+      yield self.write_app_store(app)
 
   @contextmanager
   def locked(self, by: str, app: str | None = None) -> Generator[None]:
@@ -157,9 +184,22 @@ class KelsoCtx:
       with self.kelso_lock(by):
         yield
 
-  @cached_property
-  def kelso_db(self) -> KelsoStore:
-    return KelsoStore.from_config(self.config)
+  @property
+  def kelso_db(self) -> KelsoReader:
+    path = self.config.kelsodb_path
+    return KelsoReader.from_config(
+      self.config, snapshot=lambda: self._cached_snapshot(path)
+    )
+
+  def write_kelso_db(self) -> KelsoStore:
+    self._require_kelso_lock()
+    path = self.config.kelsodb_path
+    return KelsoStore.from_config(
+      self.config,
+      snapshot=lambda: self._cached_snapshot(path),
+      before_write=self._require_kelso_lock,
+      after_write=lambda: self._invalidate_logtab(path),
+    )
 
   def kelso_id(self) -> str:
     return self.kelso_db.kelso_id()
@@ -221,44 +261,42 @@ class KelsoCtx:
       raise ValueError(no_bundle_message(app))
     return load_bundle(entry.path).app_spec()
 
-  def _reload_kelso_db(self) -> None:
-    if "kelso_db" in self.__dict__:
-      self.kelso_db.reload()
-
   def reload_app_store(self, app: str | None = None) -> None:
     if app is None:
-      for store in self._app_stores.values():
-        store.reload()
-      self._app_stores.clear()
+      root = self.config.app_config_root
+      for path in [p for p in self._logtab_cache if p.parent == root]:
+        self._logtab_cache.pop(path, None)
       return
-    store = self._app_stores.get(app)
-    if store is not None:
-      store.reload()
-    if not self.config.app_config_path(app).is_file():
-      self._app_stores.pop(app, None)
+    self._invalidate_logtab(self.config.app_config_path(app))
 
   def reload(self) -> None:
     self.config = load_config_file(self.config.config_path)
     self.__dict__.pop("inventory", None)
-    if "kelso_db" in self.__dict__:
-      self.kelso_db.reload()
-      self.__dict__.pop("kelso_db", None)
-    self.reload_app_store()
+    self._logtab_cache.clear()
 
-  def app_store(self, app: str) -> AppStore:
-    store = self._app_stores.get(app)
-    if store is None:
-      store = AppStore.from_path(
-        self.config.app_config_path(app), crypto_from_config(self.config)
-      )
-      self._app_stores[app] = store
-    return store
+  def app_store(self, app: str) -> AppReader:
+    path = self.config.app_config_path(app)
+    return AppReader.from_path(
+      path,
+      crypto_from_config(self.config),
+      snapshot=lambda: self._cached_snapshot(path),
+    )
 
-  def existing_app_store(self, app: str) -> AppStore | None:
+  def existing_app_store(self, app: str) -> AppReader | None:
     if not self.config.app_config_path(app).is_file():
-      self._app_stores.pop(app, None)
       return None
     return self.app_store(app)
+
+  def write_app_store(self, app: str) -> AppStore:
+    self._require_app_lock(app)
+    path = self.config.app_config_path(app)
+    return AppStore.from_path(
+      path,
+      crypto_from_config(self.config),
+      snapshot=lambda: self._cached_snapshot(path),
+      before_write=lambda: self._require_app_lock(app),
+      after_write=lambda: self._invalidate_logtab(path),
+    )
 
   def stored_images(self, app: AppID) -> dict[str, str]:
     store = self.existing_app_store(app)

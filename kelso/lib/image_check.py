@@ -39,7 +39,8 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
         newer.add(image)
     now = sorted(newer)
     if newer != before:
-      store.set_meta(NEWER_IMAGES, now or None)
+      with ctx.app_lock(app, "image-check") as write_store:
+        write_store.set_meta(NEWER_IMAGES, now or None)
     if now:
       found[app] = now
   return found

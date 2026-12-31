@@ -275,7 +275,8 @@ def run(args: argparse.Namespace, _ctx) -> None:
   recovery.write_seed(master_key_path, entropy)
 
   config = load_config_file(config_path)
-  kelso_id = KelsoCtx(config).kelso_id()
+  with KelsoCtx(config).kelso_lock("init") as db:
+    kelso_id = db.ensure_kelso_id()
 
   print(f"Initialized kelso {kelso_id} at {root}")
   print(f"  config:      {config_path}")

@@ -133,7 +133,8 @@ def test_backup_keeps_folders_dropped_from_the_manifest(kelso_env):
   bulk = kelso_env.volumes_root / "bulk" / BASIC / "old"
   data.mkdir()
   bulk.mkdir(parents=True)
-  ctx.app_store(BASIC).set_backup_bulk("old", True)
+  with ctx.app_lock(BASIC, "test") as store:
+    store.set_backup_bulk("old", True)
   assert data in backup_lib.app_sources(ctx, BASIC)
   assert bulk in backup_lib.bulk_sources(ctx, BASIC)
 
@@ -319,7 +320,8 @@ def test_restore_replaces_config_and_backs_up_what_was_there(kelso_env):
 def test_restore_no_backup_takes_none_first(kelso_env):
   app_id = "ports-demo"
   assert kelso_env.run("load", app_id).returncode == 0
-  _ctx(kelso_env).app_store(app_id).set_meta(ROUTES_UNPUBLISHED, "old failure")
+  with _ctx(kelso_env).app_lock(app_id, "test") as store:
+    store.set_meta(ROUTES_UNPUBLISHED, "old failure")
   backup_id = _back_up(kelso_env, app_id)
   restored = kelso_env.run("restore", app_id, backup_id, "-y", "--no-backup")
   assert _ctx(kelso_env).app_store(app_id).get_meta(ROUTES_UNPUBLISHED) is None
@@ -618,7 +620,8 @@ def _record(ctx: KelsoCtx, reason: str, time: str, *failed: str, finished=True):
     "backed_up": [],
     "failed": list(failed),
   }
-  ctx.kelso_db.record_backup_run(run, succeeded=backup_lib.succeeded(run))
+  with ctx.kelso_lock("test") as db:
+    db.record_backup_run(run, succeeded=backup_lib.succeeded(run))
 
 
 def test_a_scheduled_run_resets_the_clock(kelso_env):
