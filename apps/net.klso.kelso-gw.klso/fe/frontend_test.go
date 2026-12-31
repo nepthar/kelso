@@ -1335,14 +1335,14 @@ func TestCertificates(t *testing.T) {
 	// A certificate for the domain is already stored, as after a restart.
 	storage := t.TempDir()
 	issuer := (&certmagic.ACMEIssuer{CA: ca.URL + "/directory"}).IssuerKey()
-	certPEM, keyPEM, err := selfSigned("example.com")
+	certPEM, keyPEM, err := selfSigned("*.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for key, data := range map[string][]byte{
-		certmagic.StorageKeys.SiteCert(issuer, "example.com"):       certPEM,
-		certmagic.StorageKeys.SitePrivateKey(issuer, "example.com"): keyPEM,
-		certmagic.StorageKeys.SiteMeta(issuer, "example.com"):       []byte(`{"sans": ["example.com"]}`),
+		certmagic.StorageKeys.SiteCert(issuer, "*.example.com"):       certPEM,
+		certmagic.StorageKeys.SitePrivateKey(issuer, "*.example.com"): keyPEM,
+		certmagic.StorageKeys.SiteMeta(issuer, "*.example.com"):       []byte(`{"sans": ["*.example.com"]}`),
 	} {
 		if err := (&certmagic.FileStorage{Path: storage}).Store(ctx, key, data); err != nil {
 			t.Fatal(err)
@@ -1367,19 +1367,19 @@ func TestCertificates(t *testing.T) {
 			break
 		}
 	}
-	if names := certNames(t, certs); fmt.Sprint(names) != "[*.b.example.com *.example.com example.com]" {
+	if names := certNames(t, certs); fmt.Sprint(names) != "[*.b.example.com *.example.com]" {
 		t.Errorf("managed names: %v", names)
 	}
 	for _, c := range certs {
 		m := c.(map[string]any)
-		if stored := m["name"] == "example.com"; m["ready"] != stored || (m["error"] == "") != stored {
+		if stored := m["name"] == "*.example.com"; m["ready"] != stored || (m["error"] == "") != stored {
 			t.Errorf("%v: with ACME failing, only the stored certificate is ready", m)
 		}
 	}
 	if calls.Load() == 0 {
 		t.Error("the CA was never asked")
 	}
-	for host, cn := range map[string]string{"a.b.example.com": "Kelso Gateway admin", "example.com": "example.com", "other.net": "Kelso Gateway admin"} {
+	for host, cn := range map[string]string{"a.b.example.com": "Kelso Gateway admin", "x.example.com": "*.example.com", "other.net": "Kelso Gateway admin"} {
 		resp, _ := h.get("https://" + host + "/")
 		if got := resp.TLS.PeerCertificates[0].Subject.CommonName; got != cn {
 			t.Errorf("%s got the certificate for %q, want %q", host, got, cn)
@@ -1387,7 +1387,7 @@ func TestCertificates(t *testing.T) {
 	}
 	h.mustPush(h.baseline())
 	_, status := h.controlCall("GET", "/status", nil)
-	if names := certNames(t, status["certificates"].([]any)); fmt.Sprint(names) != "[*.example.com example.com]" {
+	if names := certNames(t, status["certificates"].([]any)); fmt.Sprint(names) != "[*.example.com]" {
 		t.Errorf("after the nested hosts went: %v", names)
 	}
 }
@@ -1493,7 +1493,7 @@ func TestSeveralDomains(t *testing.T) {
 		t.Errorf("port 80 for a name under no domain: %d", code)
 	}
 	rt := h.f.routing.Load()
-	if want := []string{"*.example.com", "*.other.org", "example.com", "other.org"}; !slices.Equal(rt.certNames, want) {
+	if want := []string{"*.example.com", "*.other.org"}; !slices.Equal(rt.certNames, want) {
 		t.Errorf("certificates kept: %v", rt.certNames)
 	}
 

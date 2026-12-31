@@ -5,6 +5,7 @@ import ipaddress
 import logging
 import math
 import re
+import secrets
 import time
 from datetime import datetime
 from typing import Literal, NamedTuple
@@ -14,13 +15,14 @@ import api
 import caa_setup
 import db
 import frontend
+import lookups
 import metrics
 import reach
 import rules
 import themes
 import throttle
 import web
-from cloudflare import Failed
+from cloudflare import Failed, Zone
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -43,6 +45,8 @@ KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
 KELSO_COMMIT = re.compile(r"[0-9a-f]{40}")
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
+# How long a token entered in Add domain is held for its second step.
+OFFER_SECONDS = 600
 LISTS = ("addresses", "hosts", "methods")
 SCOPES = {
   "routes": "add and remove routes",
@@ -55,7 +59,7 @@ def _done(to: str) -> RedirectResponse:
   return RedirectResponse(to, status_code=303)
 
 
-# One answer for a domain's certificates, its own two and any for names further
+# One answer for a domain's certificates, its wildcard and any for names further
 # under it: ready only when all are, with every failure named.
 def _certificate_summary(certificates: dict[str, dict]) -> dict:
   waiting, problems, until = [], [], []
@@ -401,6 +405,7 @@ def build_admin(gw) -> FastAPI:
       title="Status",
       here="/admin/status",
       error=error,
+      no_domain=not store.domains,
       local_off=bool(store.settings.get("local_off")),
       local_active=sum(h.open_on(Network.LAN) for h in gw.policy.hosts.values()),
       internet_active=sum(
@@ -1061,7 +1066,7 @@ def build_admin(gw) -> FastAPI:
     certificates = {c["name"]: c for c in known.get("certificates") or []}
     # Its own two, and any for names further under it.
     return _certificate_summary(
-      {n: certificates.get(n, {}) for n in (name, f"*.{name}")}
+      {f"*.{name}": certificates.get(f"*.{name}", {})}
       | {
         n: c
         for n, c in certificates.items()
@@ -1087,12 +1092,13 @@ def build_admin(gw) -> FastAPI:
     looked_up = {d["name"]: d for d in known.get("domains") or []}
     routed = collections.Counter(store.domain_of(row["host"]) for row in store.routes())
     domains = []
-    for name in sorted(store.domains):
+    for name in sorted({*store.domains, *gw.setting_up}):
       found = looked_up.get(name, {})
       offered = [n for n in names if store.domain_of(n["name"]) == name]
       domains.append(
         {
           "name": name,
+          "setting_up": name in gw.setting_up,
           "certificate": _domain_certificate(known, name),
           "caa": found.get("caa", ""),
           "caa_problem": found.get("caa_problem", ""),
@@ -1116,6 +1122,10 @@ def build_admin(gw) -> FastAPI:
       settings=store.settings,
       auth_host=gw.auth_host,
       domains=domains,
+      setup_failed=[
+        (name, gw.setup_failed.pop(name)) for name in sorted(gw.setup_failed)
+      ],
+      acme_problem=known.get("acme_problem", ""),
       tokens=store.tokens(),
       new_key=new_key,
       scopes=SCOPES,
@@ -1179,40 +1189,186 @@ def build_admin(gw) -> FastAPI:
     store.delete_token(tid)
     return _done("/admin/settings")
 
+  def _domain_problem(name: str) -> str:
+    """Why name cannot be added as a domain; empty when it can."""
+    if "." not in name or not apps.SUBDOMAIN.fullmatch(name) or len(name) > 240:
+      return "A domain is a name such as example.com or apps.example.com."
+    if what := gw.reserved(name):
+      return f"{name} is {what}'s name, so it cannot be a domain."
+    # The route would change domain under its app: lose or gain sign-in, and
+    # no longer be the route kelso registered.
+    if taken := store.routes_taken_by(name):
+      one = len(taken) == 1
+      return (
+        f"{', '.join(taken)} {'is' if one else 'are'} already routed under "
+        f"another domain. Remove {'it' if one else 'them'} first, then add "
+        f"{'it' if one else 'them'} under {name}."
+      )
+    return ""
+
+  # A self-signed gateway has no CA to prove a domain to, so no token either.
   @admin.post("/admin/domains")
-  async def add_domain(request: Request, name: str = Form(""), token: str = Form("")):
-    name, token = name.strip().lower().rstrip("."), token.strip()
-    self_signed = bool((gw.frontend.status or {}).get("self_signed"))
+  async def add_domain(request: Request, name: str = Form("")):
+    name = name.strip().lower().rstrip(".")
+    if not (gw.frontend.status or {}).get("self_signed"):
+      return _settings_page(
+        request, "Add domain starts with the domain's Cloudflare token.", 400
+      )
+    if problem := _domain_problem(name):
+      return _settings_page(request, problem, 400)
+    store.put_domain(name, "")
+    log.info("domain set name=%s", name)
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  # By one-time id: when it ends, the token, and the zones it may change.
+  offers: dict[str, tuple[float, str, list[Zone]]] = {}
+
+  @admin.post("/admin/domains/token")
+  async def check_token(request: Request, token: str = Form("")):
+    token = token.strip()
+    status = gw.frontend.status or {}
     try:
-      if "." not in name or not apps.SUBDOMAIN.fullmatch(name) or len(name) > 240:
-        raise ValueError("A domain is a name such as example.com or apps.example.com.")
-      if not token and not self_signed:
+      if status.get("self_signed"):
+        raise ValueError("This gateway's certificates are self-signed: no token.")
+      if not token:
         raise ValueError(
           "A domain needs a Cloudflare API token that may edit its DNS records: "
           "the gateway proves it holds the domain with one to get its certificate."
         )
-      if what := gw.reserved(name):
-        raise ValueError(f"{name} is {what}'s name, so it cannot be a domain.")
-      # The route would change domain under its app: lose or gain sign-in, and
-      # no longer be the route kelso registered.
-      if taken := store.routes_taken_by(name):
+      if not status.get("acme_account"):
+        why = status.get("acme_problem") or "it has not answered yet"
         raise ValueError(
-          f"{', '.join(taken)} {'is' if len(taken) == 1 else 'are'} already "
-          f"routed under another domain. Remove {'it' if len(taken) == 1 else 'them'}"
-          f" first, then add {'it' if len(taken) == 1 else 'them'} under {name}."
+          "This gateway has no account with its CA yet, and a domain's CAA "
+          f"record names it. It asks again each minute. The CA said: {why}"
         )
-    except ValueError as e:
+      zones = await gw.cloudflare(token).zones()
+    except (ValueError, Failed) as e:
       return _settings_page(request, str(e), 400)
-    store.put_domain(name, token)
-    log.info("domain set name=%s", name)
-    return await _pushed(request, "/admin/settings", _settings_page)
+    now = time.time()
+    for old in [o for o, (ends, *_) in offers.items() if ends < now]:
+      del offers[old]
+    offer = secrets.token_urlsafe(16)
+    offers[offer] = (now + OFFER_SECONDS, token, zones)
+    return _done(f"/admin/domains/new/{offer}")
 
+  async def _new_domain_page(
+    request, offer: str, zone: str, prefix: str, confirmed: str | None = None
+  ):
+    """Step two of Add domain: what setting up the chosen name would change,
+    done too if confirmed is the digest of it."""
+    ends, token, zones = offers.get(offer, (0, "", []))
+    if ends < time.time():
+      return _settings_page(
+        request, "That was more than ten minutes ago. Start Add domain again.", 410
+      )
+    zone = zone or (zones[0].name if len(zones) == 1 else "")
+    prefix = prefix.strip().lower().strip(".")
+    shown = {"offer": offer, "zones": zones, "zone": zone, "prefix": prefix}
+
+    def page(error="", status=200, **context):
+      return _admin_page(
+        request,
+        "domain_new.html",
+        status,
+        title="Add domain",
+        here="/admin/settings",
+        back="/admin/settings#domains",
+        error=error,
+        **{"plan": None, "web": None, "adding": ""} | shown | context,
+      )
+
+    held = next((z for z in zones if z.name == zone), None)
+    if held is None:
+      return page("Choose one of the token's zones." if zone else "")
+    name = f"{prefix}.{zone}" if prefix else zone
+    replaces = name in store.domains
+    if problem := "" if replaces else _domain_problem(name):
+      return page(problem, 400)
+    if name in gw.setting_up:
+      return page(f"{name} is being set up already.", 400)
+    issuer, account, problem = await gw.lookups.ca(gw.frontend.status or {})
+    if problem:
+      return page(f"{problem[0].upper()}{problem[1:]}.", 400)
+    client = gw.cloudflare(token)
+    try:
+      listed = await client.caa(held, name)
+      plan = caa_setup.make_plan(name, held, listed, issuer, account)
+      shown |= {"plan": plan, "adding": name, "replaces": replaces}
+      if confirmed is None:
+        return page(web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
+      if confirmed != plan.digest:
+        why = "The records changed after they were shown to you, so nothing was done."
+        return page(why, 409, web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
+      if not plan.done:
+        await client.write(
+          held,
+          name,
+          plan.ours,
+          add=plan.add,
+          change=plan.change and plan.change.id,
+          remove=[r.record.id for r in plan.remove],
+        )
+        log.info("CAA record set domain=%s", name)
+    except Failed as e:
+      return page(str(e), 502)
+    del offers[offer]
+    if replaces:
+      store.put_domain(name, token)
+      log.info("domain token replaced name=%s", name)
+    else:
+      gw.setup_failed.pop(name, None)
+      gw.setting_up[name] = token
+      log.info("domain being set up name=%s", name)
+    return await _pushed(request, "/admin/settings#domains", _settings_page)
+
+  @admin.get("/admin/domains/new/{offer}")
+  async def new_domain(request: Request, offer: str, zone: str = "", prefix: str = ""):
+    return await _new_domain_page(request, offer, zone, prefix)
+
+  @admin.post("/admin/domains/new/{offer}")
+  async def set_up_domain(
+    request: Request,
+    offer: str,
+    zone: str = Form(""),
+    prefix: str = Form(""),
+    plan: str = Form(""),
+  ):
+    return await _new_domain_page(request, offer, zone, prefix, plan)
+
+  # Reads only: nothing is written and no certificate is asked for.
   @admin.post("/admin/domains/recheck")
   async def recheck_domains(request: Request):
     log.info("domains rechecked")
-    if problem := await gw.recheck():
-      return _settings_page(request, problem, 502)
-    return _done("/admin/settings")
+    await gw.look_up(afresh=True)
+    return _done("/admin/settings#domains")
+
+  @admin.post("/admin/domains/{name}/retry")
+  async def retry_certificate(request: Request, name: str):
+    if name not in store.domains:
+      return _settings_page(
+        request, f"{name} is not one of this gateway's domains.", 404
+      )
+    status = gw.frontend.status or {}
+    if not status.get("self_signed"):
+      issuer, account, problem = await gw.lookups.ca(status)
+      # The CA would refuse, and it allows few failures.
+      problem = problem or await gw.lookups.caa_problem(f"*.{name}", issuer, account)
+      if problem:
+        return _settings_page(
+          request,
+          f"No certificate was asked for, because {name}'s CAA record is not in "
+          f"place: {problem}. Rewrite DNS records, in its row, fixes it.",
+          409,
+        )
+    log.info("certificate retried domain=%s", name)
+    try:
+      await asyncio.to_thread(
+        gw.frontend.call, "POST", "/certificates/retry", {"domain": name}
+      )
+    except (frontend.Unreachable, frontend.Refused) as e:
+      return _settings_page(request, f"No certificate was asked for: {e}", 502)
+    await asyncio.to_thread(gw.frontend.refresh_status)
+    return _done("/admin/settings#domains")
 
   async def _caa_page(request, name, confirmed: str | None = None):
     """What name's CAA record needs, done too if confirmed is the digest of it."""
@@ -1304,6 +1460,9 @@ def build_admin(gw) -> FastAPI:
 
   @admin.post("/admin/domains/delete")
   async def delete_domain(request: Request, name: str = Form()):
+    if gw.setting_up.pop(name, None) is not None:
+      log.info("domain setup cancelled name=%s", name)
+      return await _pushed(request, "/admin/settings", _settings_page)
     hosts = [
       row["host"] for row in store.routes() if store.domain_of(row["host"]) == name
     ]

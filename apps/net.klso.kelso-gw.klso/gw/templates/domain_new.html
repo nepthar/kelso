@@ -1,0 +1,34 @@
+{% extends "frame.html" %}
+{% from "macros.html" import caa_plan_rows %}
+{% from "shared.html" import card %}
+{% block headnote %}Step 2 of 2{% endblock %}
+{% block content %}
+{% call card("Domain to set up", note="The zones this token may change") %}
+<form method="get" action="/admin/domains/new/{{ offer }}">
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="field"><select name="zone" aria-label="Zone">{% for z in zones %}<option value="{{ z.name }}"{{ " selected" if z.name == zone }}>{{ z.name }}</option>{% endfor %}</select></td>
+    <td class="muted wrap">The Cloudflare zone</td></tr>
+  <tr><td class="field"><input name="prefix" aria-label="Prefix" value="{{ prefix }}" placeholder="none" spellcheck="false"></td>
+    <td class="muted wrap">Optional. With <code>apps</code>, the domain is <code>apps.{{ zone or "example.com" }}</code>, and the rest of the zone is left alone</td></tr>
+</tbody></table></div>
+<div class="card-buttons"><button class="{{ 'default' if not plan }}">{{ "Check another" if plan else "Check" }}</button>{% if not plan %}<a href="{{ back }}">Cancel</a>{% endif %}</div>
+</form>
+{% endcall %}
+{% if plan %}
+{% call card("Set up " ~ adding, note="Nothing is written until you press OK") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="key">Public DNS</td><td class="wrap">{% if web.addresses %}<span class="mono">{{ web.addresses | join(", ") }}</span>{% elif web.error %}<span class="muted">Lookup failed: {{ web.error }}</span>{% else %}<span class="muted">None</span>{% endif %}<span class="sub">Where a name under {{ adding }} points now. Setting up does not change it.</span></td></tr>
+  <tr><td class="key">CAA records</td><td class="wrap">{{ "Set as this gateway needs" if plan.done else "Not set" if plan.add and not plan.remove else "Set for someone else" }}</td></tr>
+</tbody></table></div>
+{% if not plan.done or plan.keep %}<div class="scroll"><table><tbody>{{ caa_plan_rows(plan) }}</tbody></table></div>{% endif %}
+<div class="card-body"><p>Continue to set up {{ adding }}? This will:</p>
+<ul>
+  {% if not plan.done %}<li>Set the CAA record above, so that only this gateway can get certificates for {{ adding }} and the names under it. No other service can then, unless a name has CAA records of its own.</li>{% endif %}
+  {% if replaces %}<li>Replace the token this gateway keeps for {{ adding }}.</li>
+  {% else %}<li>Ask for the certificate for <code>*.{{ adding }}</code>. That takes a few minutes.</li>
+  <li>Add {{ adding }} to this gateway once the certificate is ready. If it is refused, the domain is not added, and the CAA record stays as set.</li>{% endif %}
+</ul></div>
+<div class="card-buttons"><form method="post" action="/admin/domains/new/{{ offer }}"><input type="hidden" name="zone" value="{{ zone }}"><input type="hidden" name="prefix" value="{{ prefix }}"><input type="hidden" name="plan" value="{{ plan.digest }}"><button class="default">OK</button></form><a href="{{ back }}">Cancel</a></div>
+{% endcall %}
+{% endif %}
+{% endblock %}

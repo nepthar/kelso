@@ -306,7 +306,7 @@ func (t *tunnels) publications(rt *routing) ([]publication, []string) {
 }
 
 func (t *tunnels) certProblem(rt *routing, name string) string {
-	cert := coveringCert(rt.domains, name)
+	cert := coveringCert(name)
 	if _, ok := t.certs.get(cert); ok {
 		return ""
 	}

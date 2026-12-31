@@ -23,7 +23,7 @@ volume. The two trust each other by `link_key`, which kelso makes.
 
 DNS-01 proves you control a domain by writing a DNS record, so no port has
 to be open to the internet and the domain can be one you use only on your own
-network. The certificate covers `<domain>` and `*.<domain>`. The domain's DNS
+network. The certificate covers `*.<domain>`. The domain's DNS
 must be hosted at Cloudflare, the only provider kelso-gw knows.
 
 ```bash
@@ -33,10 +33,26 @@ kelso start kelso-gw
 ```
 
 The gateway starts with no domain and serves only its admin page. Open [it](#the-admin-page),
-the app's `main` route, and on Settings choose **Add domain**:
-the domain's name and [a Cloudflare token for its zone](#a-dns-token-for-one-zone).
-The Domains card then shows its certificate arriving. Then tell kelso to send
-routes there:
+the app's `main` route, and on Settings choose **Add domain**. It takes two
+steps:
+
+1. Paste [a Cloudflare token for the domain's zone](#a-dns-token-for-one-zone).
+2. Choose the zone, with a prefix such as `apps` to use `apps.example.com` and
+   leave the rest of the zone alone. The page shows where public DNS points
+   now and which CAA records it would add, change and remove. Nothing is
+   written until you press **OK**.
+
+On OK the gateway sets the domain's CAA record, so that only its own account
+with Let's Encrypt can get certificates for the domain, then asks for the
+certificate for `*.<domain>`. The Domains card shows the domain as **Waiting**
+for a few minutes. If the certificate is refused, the domain is not added and
+Settings says why; the CAA record stays for the next try. A route cannot use
+the domain's own name, only a name under it.
+
+The gateway gets its Let's Encrypt account when it first starts, before any
+domain, because the CAA record names it. Until it has one, Add domain says so.
+
+Then tell kelso to send routes there:
 
 ```bash
 kelso route add-provider home --kind kelso_gw   # domain: the one you added
@@ -96,15 +112,15 @@ Other domains cannot serve routes yet.
 
 Each domain has a Cloudflare API token, entered with Add domain. The frontend
 uses it to look up the zone's id and to write a `_acme-challenge` TXT record
-whenever it gets or renews the certificate, about every 60 days. **Set up CAA
-record** on Settings uses it too, when you confirm. Make one that
+whenever it gets or renews the certificate, about every 60 days. Add domain and
+**Rewrite DNS records** use it to set the CAA record, when you confirm. Make one that
 reaches only the zone holding the domain: for `apps.example.com` that is
 `example.com`, so the token can change every record in `example.com`.
 
 The token is kept in `gateway.db`, in the gateway's `data` volume, as the relay
 key is: not in kelso's encrypted config, so a backup of that volume holds it,
 and whoever has the admin password can replace it but never read it back.
-Entering a domain that is already there, with a new token, replaces its token.
+Choosing a domain that is already there in Add domain replaces its token.
 
 In Cloudflare's dashboard, under My Profile, API Tokens, Create Token, start
 from the "Edit zone DNS" template or from scratch, and give it:
@@ -116,16 +132,19 @@ from the "Edit zone DNS" template or from scratch, and give it:
 - **TTL:** none, or remember to make a new token before it ends: renewals
   fail without one.
 
-Cloudflare shows the token once. Paste it into Add domain. If the certificate
-fails, the Domains card on Settings and `kelso logs kelso-gw` say why. The
-gateway tries once when it first has the domain, a new token for it or a new
-name to cover, and once each time it restarts still without one. It does not go on trying,
-because Let's Encrypt allows few failures an hour. Fix the cause, then press
-**Recheck DNS** on the Domains card. Renewals are tried again by themselves.
+Cloudflare shows the token once. Paste it into Add domain. If a certificate
+fails later, such as one for a nested name, the Domains card on Settings and
+`kelso logs kelso-gw` say why. The gateway tries once when it first has the
+domain, a new token for it or a new name to cover, and once each time it
+restarts still without one. It does not go on trying, because Let's Encrypt
+allows few failures an hour. Fix the cause, then press the retry button beside
+**Failed** on the Domains card. It asks for the certificate only when the
+domain's CAA record is in place in public DNS, and says what is wrong
+otherwise. Renewals are tried again by themselves.
 
 ### Your own network
 
-To use a domain on your own network, point `<domain>` and `*.<domain>` at
+To use a domain on your own network, point `*.<domain>` at
 the kelso host's LAN address, in public DNS or your network's own DNS (see
 [split DNS](#at-home-dns-picks-the-way-in)). Some routers refuse public names
 that resolve to private addresses ("DNS rebinding protection"); their DNS
@@ -188,8 +207,8 @@ before raising the limit.
    servers it uses for CAA and connects on UDP 43010. To dial a specific
    machine instead, enter `host:port` (for example, `203.0.113.7:43010`).
    One relay carries every domain: it routes by name.
-3. For each domain with a name to publish, use **Set up CAA record** under
-   Domains on Settings. It reads the domain's CAA records from Cloudflare, shows
+3. Add domain has set each domain's CAA record. If the Domains card shows it
+   is no longer in place, use **Rewrite DNS records** in the domain's row. It reads the domain's CAA records from Cloudflare, shows
    what it would add, change and remove, and writes only once you confirm. If
    they changed in between, it writes nothing and shows them again. It
    changes a record left by an earlier install, removes those that let another
@@ -203,7 +222,7 @@ before raising the limit.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
    own beside yours, and every name is refused. Cloudflare's API does not list
-   those, so Set up CAA record cannot remove them, but it says when public DNS
+   those, so Rewrite DNS records cannot remove them, but it says when public DNS
    shows them.
 5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
    record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
@@ -223,8 +242,8 @@ DNS and this gateway's own resolver point one of its names, and whether the
 relay carries any of them. The resolver the gateway asks may not be the one
 your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
-record needs changing, and each hour after. **Recheck DNS** looks at once, and
-tries again for a certificate that is not ready. Under Relay,
+record needs changing, and each hour after. **Recheck DNS** looks at once and
+changes nothing. Under Relay,
 only names that need attention appear, each with a reason. Removing a route's
 Internet grants (or turning Internet off on Status)
 withdraws its name and ends the connections it has open from the internet.

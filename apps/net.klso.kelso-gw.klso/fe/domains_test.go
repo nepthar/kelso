@@ -5,6 +5,10 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -114,7 +118,7 @@ func (i *flakyIssuer) count(name string) int {
 
 // A CA allows few failures, so only the operator asks for another try.
 func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
-	const good, bad, expired, renewing = "example.com", "*.example.com", "*.old.example.com", "*.soon.example.com"
+	const good, bad, expired, renewing = "*.good.example.com", "*.example.com", "*.old.example.com", "*.soon.example.com"
 	storage := t.TempDir()
 	self, err := newSelfIssuer()
 	if err != nil {
@@ -148,7 +152,7 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 	c := h.f.certs
 	press := func() {
 		t.Helper()
-		if code, _ := h.controlCall("POST", "/certificates/retry", nil); code != 200 {
+		if code, _ := h.controlCall("POST", "/certificates/retry", `{"domain": "example.com"}`); code != 200 {
 			t.Fatalf("retry: %d", code)
 		}
 	}
@@ -209,4 +213,36 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 	press()
 	testkit.Eventually(t, "nothing to try", settled)
 	asked("with all ready", 1, 2, 2, 2)
+}
+
+// A CAA record has to name the account before the first certificate is ordered.
+func TestAccountIsRegisteredAtStart(t *testing.T) {
+	var ca *httptest.Server
+	ca = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Replay-Nonce", "nonce")
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/directory":
+			fmt.Fprintf(w, `{"newNonce": "%[1]s/nonce", "newAccount": "%[1]s/account", "newOrder": "%[1]s/order", "revokeCert": "%[1]s/revoke", "keyChange": "%[1]s/key"}`, ca.URL)
+		case "/account":
+			w.Header().Set("Location", ca.URL+"/acct/9")
+			w.WriteHeader(http.StatusCreated)
+			io.WriteString(w, `{"status": "valid"}`)
+		}
+	}))
+	defer ca.Close()
+	storage := t.TempDir()
+	h := newHarness(t, func(f *Frontend) {
+		f.certs.start(t.Context(), acmeSettings{email: "Ops@example.com", ca: ca.URL + "/directory", storage: storage})
+	})
+	testkit.Eventually(t, "an account with no domain added", func() bool {
+		_, status := h.controlCall("GET", "/status", nil)
+		return status["acme_account"] == ca.URL+"/acct/9" && status["acme_problem"] == ""
+	})
+	// Where certmagic looks for the account it orders with.
+	for _, file := range []string{"ops.json", "ops.key"} {
+		if found, _ := filepath.Glob(filepath.Join(storage, "acme", "*", "users", "ops@example.com", file)); len(found) != 1 {
+			t.Errorf("%s is not in certmagic's storage", file)
+		}
+	}
 }

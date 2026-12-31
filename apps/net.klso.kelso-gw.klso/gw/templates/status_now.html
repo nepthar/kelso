@@ -2,6 +2,7 @@
 {% from "shared.html" import card, empty, notice, status %}
 {% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
 {% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
+{% if no_domain %}<div class="notice"><b>This gateway is not set up yet and does nothing.</b> <a href="/admin/settings#domains">Add a domain</a> to get started.</div>{% endif %}
 {% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
 {% if lockdowns %}<div class="notice">{{ status(count(lockdowns | length, "lockdown"), "danger") }} <a href="#lockdowns">Review lockdowns</a></div>{% endif %}
 {% if broken %}<div class="notice">{{ status(count(broken | length, "grant") ~ " giving less than saved", "warning") }}

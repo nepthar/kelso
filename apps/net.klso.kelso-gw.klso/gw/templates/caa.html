@@ -1,4 +1,5 @@
 {% extends "frame.html" %}
+{% from "macros.html" import caa_plan_rows %}
 {% from "shared.html" import card, notice, status %}
 {% block headnote %}{% if plan %}In the Cloudflare zone {{ plan.zone.name }}{% endif %}{% endblock %}
 
@@ -27,18 +28,13 @@
 {% elif public == "EXTRA" %}{{ universal_ssl() }}
 {% elif public == "LATE" %}<p class="card-body">Cloudflare has the right records, and public DNS does not answer with them yet. That can take a few minutes. Then use Recheck DNS.</p>
 {% else %}<p class="card-body">Cloudflare has the right records, but public DNS could not be checked: {{ public_problem }}</p>{% endif %}
-{% if certificate.state == "failed" %}<p class="card-body"><b>This domain's certificate is still failing.</b> The gateway does not try again by itself: use Recheck DNS once public DNS is right.</p>{% endif %}
+{% if certificate.state == "failed" %}<p class="card-body"><b>This domain's certificate is still failing.</b> The gateway does not try again by itself: retry it on Domains once public DNS is right.</p>{% endif %}
 <div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button class="default">Recheck DNS</button></form><a href="{{ back }}">Back to Domains</a></div>
 {% endcall %}
 {% else %}
 {% call card("Nothing to change" if plan.done else "What this will change", note="Nothing is written until you confirm" if not plan.done) %}
 {% if plan.done %}<p class="card-body">Cloudflare already has the record this gateway needs, and none that lets anyone else get a certificate.</p>{% endif %}
-<div class="scroll"><table><tbody>
-  {% if plan.add %}{{ row("Add", "ok", plan.ours, "It lets only this gateway's ACME account get certificates, by DNS-01.") }}{% endif %}
-  {% if plan.change %}<tr><td>{{ status("Change", "attention") }}</td><td class="wrap"><code>{{ plan.change.says }}</code><div>to <code>{{ plan.ours }}</code></div><span class="sub">It names another ACME account with the same CA, as an earlier install of this gateway leaves. If another service uses that account, it can no longer renew its certificates.</span></td></tr>{% endif %}
-  {% for r in plan.remove %}{{ row("Remove", "danger", r.record.says, r.why ~ " Another service may rely on it to renew its certificates.") }}{% endfor %}
-  {% for r in plan.keep %}{{ row("Keep", "", r.says) }}{% endfor %}
-</tbody></table></div>
+<div class="scroll"><table><tbody>{{ caa_plan_rows(plan) }}</tbody></table></div>
 {% if public_problem %}<p class="card-body">Public DNS could not be checked: {{ public_problem }}</p>{% endif %}
 {% if plan.done %}
 {% if public == "EXTRA" %}{{ universal_ssl() }}<p class="card-body muted">If you removed these in the last few minutes, public DNS may only be late.</p>

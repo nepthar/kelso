@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import itertools
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -149,7 +150,9 @@ class FakeCloudflare:
     match method, where.strip("/").split("/"):
       case "GET", ["zones"]:
         result = [
-          {"id": f"z-{z}", "name": z} for z in self.zones if z.lower() == asked["name"]
+          {"id": f"z-{z}", "name": z}
+          for z in self.zones
+          if asked.get("name", z.lower()) == z.lower()
         ]
       case "GET", ["zones", _, "dns_records"]:
         result = [
@@ -168,6 +171,19 @@ class FakeCloudflare:
           self.put(new["name"], **new["data"])
         result = {}
     return 200, json.dumps({"success": True, "errors": [], "result": result})
+
+
+def set_up_domain(admin, zone: str, prefix: str = "", token: str = ""):
+  """Both steps of Add domain, confirmed: its last answer."""
+  step = admin.post("/admin/domains/token", data={"token": token or DNS_TOKEN})
+  if step.status_code != 303:
+    return step
+  page, chosen = step.headers["location"], {"zone": zone, "prefix": prefix}
+  shown = admin.get(page, params=chosen)
+  digest = re.search(r'name="plan" value="([0-9a-f]+)"', shown.text)
+  if not digest:
+    return shown
+  return admin.post(page, data=chosen | {"plan": digest.group(1)})
 
 
 def look(gw) -> None:

@@ -15,6 +15,7 @@ import (
 	"maps"
 	"math/big"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/cloudflare"
 	"github.com/libdns/libdns"
+	"github.com/mholt/acmez/v3/acme"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -42,6 +44,9 @@ type certs struct {
 	dns     dnsByDomain
 	errs    map[string]string   // every name kept, with its last error
 	managed map[string]*attempt // the last attempt at each name
+
+	registering    sync.Mutex
+	accountProblem string // why the CA has given no account yet
 }
 
 type attempt struct {
@@ -229,7 +234,74 @@ func (c *certs) start(ctx context.Context, s acmeSettings) error {
 	c.mu.Lock()
 	c.ctx, c.magic, c.cache, c.issuer, c.storage = ctx, magic, cache, issuer, s.storage
 	c.mu.Unlock()
+	if issuer != nil {
+		go c.keepRegistering(ctx)
+	}
 	return nil
+}
+
+func (c *certs) keepRegistering(ctx context.Context) {
+	for c.register(ctx) != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(accountRetry):
+		}
+	}
+}
+
+const accountRetry = time.Minute
+
+// register gets the ACME account before any certificate is ordered: a
+// domain's CAA record has to name the account first. certmagic only registers
+// while ordering, so the account is stored here as certmagic stores its own.
+func (c *certs) register(ctx context.Context) error {
+	c.registering.Lock()
+	defer c.registering.Unlock()
+	c.mu.Lock()
+	magic, issuer, storage := c.magic, c.issuer, c.storage
+	c.mu.Unlock()
+	if issuer == nil || readAccount(storage, issuer) != "" {
+		return nil
+	}
+	err := func() error {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return err
+		}
+		email := strings.ToLower(strings.TrimSpace(issuer.Email))
+		account, err := (&acme.Client{Directory: issuer.CA}).NewAccount(ctx, acme.Account{
+			Contact:              []string{"mailto:" + email},
+			TermsOfServiceAgreed: true,
+			PrivateKey:           key,
+		})
+		if err != nil {
+			return err
+		}
+		reg, err := json.MarshalIndent(account, "", "\t")
+		if err != nil {
+			return err
+		}
+		keyPEM, err := certmagic.PEMEncodePrivateKey(key)
+		if err != nil {
+			return err
+		}
+		user, _, _ := strings.Cut(email, "@")
+		safe := certmagic.StorageKeys.Safe
+		file := path.Join("acme", safe(issuer.IssuerKey()), "users", safe(email), safe(user))
+		// The key first: readAccount takes the other file to mean both are there.
+		if err := magic.Storage.Store(ctx, file+".key", keyPEM); err != nil {
+			return err
+		}
+		return magic.Storage.Store(ctx, file+".json", reg)
+	}()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.accountProblem = ""
+	if err != nil {
+		c.accountProblem = err.Error()
+	}
+	return err
 }
 
 // selfIssued is whether the gateway issues its own certificates. Then there is
@@ -292,12 +364,15 @@ func (c *certs) manage(names []string, dnsTokens map[string]string) {
 	}
 }
 
-// retry tries each name without a certificate, or whose renewal failed, once
-// more, unless it still is being tried.
-func (c *certs) retry() {
+// retry tries each of domain's names without a certificate, or whose renewal
+// failed, once more, unless it still is being tried.
+func (c *certs) retry(domain string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for n, a := range c.managed {
+		if !strings.HasSuffix(n, "."+domain) {
+			continue
+		}
 		if _, ready := current(c.cache.AllMatchingCertificates(n), n); (!ready || c.errs[n] != "") && !a.running {
 			c.try(n)
 		}
@@ -323,6 +398,8 @@ func (c *certs) try(name string) {
 			// ManageSync does nothing for a certificate in the cache, even an expired
 			// one. Out of the cache, it is loaded from storage and renewed.
 			cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: name}})
+			// Its failure is in the status. A certificate in storage needs no account.
+			c.register(ctx)
 			// Not ManageAsync, which goes on trying for days.
 			err = magic.ManageSync(ctx, []string{name})
 		}
@@ -401,17 +478,18 @@ func current(certs []certmagic.Certificate, name string) (certmagic.Certificate,
 	return best, best.Leaf != nil
 }
 
-func (c *certs) status() (string, []certStatus) {
+func (c *certs) status() (account, accountProblem string, list []certStatus) {
 	c.mu.Lock()
 	if c.magic == nil {
 		c.mu.Unlock()
-		return "", []certStatus{}
+		return "", "", []certStatus{}
 	}
 	storage, issuer, cache := c.storage, c.issuer, c.cache
 	errs := maps.Clone(c.errs)
+	accountProblem = c.accountProblem
 	c.mu.Unlock()
 
-	account := readAccount(storage, issuer)
+	account = readAccount(storage, issuer)
 	out := make([]certStatus, 0, len(errs))
 	for _, name := range slices.Sorted(maps.Keys(errs)) {
 		s := certStatus{Name: name, Error: errs[name]}
@@ -421,7 +499,7 @@ func (c *certs) status() (string, []certStatus) {
 		}
 		out = append(out, s)
 	}
-	return account, out
+	return account, accountProblem, out
 }
 
 // readAccount is the URL of the ACME account certmagic stored for this email.

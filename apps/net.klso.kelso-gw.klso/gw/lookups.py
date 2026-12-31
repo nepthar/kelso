@@ -36,8 +36,8 @@ UNSETTLED_SECONDS = 60
 # wildcard record answers for it.
 PROBE = "kelso-gw-check"
 NO_ACCOUNT = (
-  "the gateway's ACME account is not known yet, so its CAA record cannot be "
-  "checked; it is known once a certificate has been issued"
+  "the gateway has no account with its CA yet, so its CAA record cannot be "
+  "checked; it asks for one each minute"
 )
 
 
@@ -365,14 +365,14 @@ class Lookups:
     return self._found.get(("caa", name, issuer, account), {"state": "", "problem": ""})
 
   def questions(
-    self, status: dict, domains: dict[str, str], offered: list[str], relay: bool
+    self, status: dict, domains: dict[str, str], offered: list[str]
   ) -> list[tuple]:
-    """domains maps each to its probe name. Only a relay needs CAA records."""
+    """domains maps each to its probe name."""
     asked = [
       (kind, name) for name in sorted(set(domains.values())) for kind in ("web", "lan")
     ]
     directory = status.get("acme_directory")
-    if not relay or status.get("self_signed") or not directory:
+    if status.get("self_signed") or not directory:
       return asked
     asked.append(("issuer", directory))
     issuer, account, problem = self._ca(status)
@@ -450,9 +450,25 @@ class Lookups:
     except TimeoutError as e:
       raise Unread("no answer in time") from e
 
-  def domain(self, status: dict, name: str, probe: str, relay: bool) -> dict:
+  async def caa_problem(self, name: str, issuer: str, account: str) -> str:
+    """Why public DNS would have the CA refuse the gateway name's certificate,
+    asked now and not kept; empty when it would not."""
+    try:
+      async with asyncio.timeout(ANSWER_SECONDS):
+        await check_caa(self._ask, name, issuer, account)
+    except (Unread, Wrong) as e:
+      return str(e)
+    except TimeoutError:
+      return "no answer in time"
+    return ""
+
+  async def web(self, name: str) -> dict:
+    """Where public DNS points name, asked now and not kept."""
+    return await self._answer(("web", name))
+
+  def domain(self, status: dict, name: str, probe: str) -> dict:
     """What Settings shows for one domain."""
-    caa = self.caa(status, name) if relay else {"state": "", "problem": ""}
+    caa = self.caa(status, name)
     issuer, account, problem = self._ca(status)
     blank = {"name": "", "addresses": [], "error": ""}
     return {

@@ -13,6 +13,7 @@ from conftest import (
   DNS_TOKEN,
   GOOD_CAA,
   look,
+  set_up_domain,
 )
 from page_checks import check_page
 from test_lookups import ACCT, ZONE
@@ -278,7 +279,7 @@ def test_where_there_is_no_ca_account_or_token_it_says_why(
   gateway, admin, fake_frontend
 ):
   look(gateway)
-  assert "ACME account is not known yet" in admin.get(PAGE).text
+  assert "has no account with its CA yet" in admin.get(PAGE).text
   assert PAGE not in admin.get("/admin/settings").text
   fake_frontend.acme_account = ACME_ACCOUNT
   look(gateway)
@@ -304,6 +305,7 @@ def test_the_ca_is_asked_for_its_name_last_and_again_after_a_failure(gateway, re
     return answer
 
   gateway.lookups._identity = identity
+  gateway.lookups._found.clear()
   gateway.store.put_domain("example.com", "")
   assert "has no Cloudflare token" in ready.get(PAGE).text and asked == []
   gateway.store.put_domain("example.com", DNS_TOKEN)
@@ -312,3 +314,83 @@ def test_the_ca_is_asked_for_its_name_last_and_again_after_a_failure(gateway, re
   assert acts(check_page(ready, PAGE)) == ["Add"]
   # Once known it is kept.
   assert ready.get(PAGE).status_code == 200 and len(asked) == 2
+
+
+def certificate(name, error=""):
+  return {"name": name, "ready": not error, "not_after": "", "error": error}
+
+
+def test_add_domain_sets_the_record_then_waits_for_the_certificate(
+  ready, gateway, fake_frontend, fake_cloudflare
+):
+  store = gateway.store
+  fake_cloudflare.zones = ("example.com", "other.org")
+  step = ready.post("/admin/domains/token", data={"token": "tok-2"})
+  page = step.headers["location"]
+  # Two zones, so one is chosen before anything is shown.
+  assert "Set up" not in check_page(ready, page).text
+  shown = check_page(ready, f"{page}?zone=other.org")
+  assert acts(shown) == ["Add"] and "tok-2" not in shown.text
+  assert fake_cloudflare.batches == [] and not gateway.setting_up
+
+  added = set_up_domain(ready, "other.org", token="tok-2")
+  assert added.status_code == 303
+  assert [b["posts"][0]["name"] for b in fake_cloudflare.batches] == ["other.org"]
+  # Its certificate is asked for, and nothing is routed under it meanwhile.
+  assert (
+    gateway.setting_up == {"other.org": "tok-2"} and "other.org" not in store.domains
+  )
+  assert {"name": "other.org", "dns_token": "tok-2"} in fake_frontend.config["domains"]
+  waiting = check_page(ready, "/admin/settings").text
+  assert "This should only take a few minutes" in waiting and "js/waiting.js" in waiting
+  again = set_up_domain(ready, "other.org", token="tok-2")
+  assert again.status_code == 400 and "being set up already" in again.text
+
+  fake_frontend.certificates = [certificate("*.other.org")]
+  asyncio.run(gateway.sync_frontend())
+  assert store.domains["other.org"] == "tok-2" and not gateway.setting_up
+  assert "js/waiting.js" not in ready.get("/admin/settings").text
+  # Chosen again, a domain that is here only has its token replaced.
+  assert set_up_domain(ready, "other.org", token="tok-3").status_code == 303
+  assert store.domains["other.org"] == "tok-3" and not gateway.setting_up
+
+
+def test_a_domain_whose_certificate_is_refused_is_not_added(
+  ready, gateway, fake_frontend, fake_cloudflare
+):
+  assert set_up_domain(ready, "example.com", "lab").status_code == 303
+  fake_frontend.certificates = [certificate("*.lab.example.com", "CAA forbids it")]
+  asyncio.run(gateway.sync_frontend())
+  assert not gateway.setting_up and "lab.example.com" not in gateway.store.domains
+  assert [d["name"] for d in fake_frontend.config["domains"]] == ["example.com"]
+  # The record stays for the next try, and the reason is shown once.
+  assert fake_cloudflare.says() == [f'lab.example.com 0 issue "{GOOD_CAA}"']
+  said = ready.get("/admin/settings").text
+  assert "lab.example.com was not added" in said and "CAA forbids it" in said
+  assert "was not added" not in ready.get("/admin/settings").text
+  # Remove gives up on one still waiting.
+  assert set_up_domain(ready, "example.com", "lab").status_code == 303
+  ready.post("/admin/domains/delete", data={"name": "lab.example.com"})
+  assert not gateway.setting_up
+  assert [d["name"] for d in fake_frontend.config["domains"]] == ["example.com"]
+
+
+def test_add_domain_says_what_is_wrong_with_a_token_or_a_choice(
+  ready, gateway, fake_frontend, fake_cloudflare
+):
+  fake_cloudflare.zones = ()
+  refused = set_up_domain(ready, "example.com")
+  assert refused.status_code == 400 and "no active Cloudflare zone" in refused.text
+  fake_cloudflare.zones = ("example.com",)
+  assert ready.get("/admin/domains/new/never-offered").status_code == 410
+  step = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
+  page = step.headers["location"]
+  stale = ready.post(page, data={"zone": "example.com", "prefix": "lab", "plan": "old"})
+  assert stale.status_code == 409 and fake_cloudflare.batches == []
+  other = ready.get(f"{page}?zone=other.org")
+  assert "Choose one of the token" in other.text
+  # A CAA record names the account, so there is no adding a domain before it.
+  fake_frontend.acme_account = ""
+  look(gateway)
+  early = set_up_domain(ready, "example.com", "lab")
+  assert early.status_code == 400 and "no account with its CA yet" in early.text

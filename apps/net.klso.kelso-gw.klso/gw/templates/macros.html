@@ -130,3 +130,11 @@
   <div class="modal-foot"><button type="button" data-close autofocus>Close</button></div>
 </dialog>
 {%- endmacro %}
+
+{#- What a caa_setup.Plan would change, as table rows. -#}
+{% macro caa_plan_rows(plan) -%}
+{% if plan.add %}<tr><td>{{ status("Add", "ok") }}</td><td class="wrap"><code>{{ plan.ours }}</code><span class="sub">It lets only this gateway's ACME account get certificates, by DNS-01.</span></td></tr>{% endif %}
+{% if plan.change %}<tr><td>{{ status("Change", "attention") }}</td><td class="wrap"><code>{{ plan.change.says }}</code><div>to <code>{{ plan.ours }}</code></div><span class="sub">It names another ACME account with the same CA, as an earlier install of this gateway leaves. If another service uses that account, it can no longer renew its certificates.</span></td></tr>{% endif %}
+{% for r in plan.remove %}<tr><td>{{ status("Remove", "danger") }}</td><td class="wrap"><code>{{ r.record.says }}</code><span class="sub">{{ r.why }} Another service may rely on it to renew its certificates.</span></td></tr>{% endfor %}
+{% for r in plan.keep %}<tr><td>{{ status("Keep") }}</td><td class="wrap"><code>{{ r.says }}</code></td></tr>{% endfor %}
+{%- endmacro %}

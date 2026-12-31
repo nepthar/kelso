@@ -75,7 +75,7 @@ func newWays(t *testing.T, change ...func(*Frontend)) *ways {
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
 		f.certs.start(ctx, acmeSettings{email: "ops@example.com", ca: ca.URL + "/directory", storage: storage})
 	}}, change...)...)
-	for _, name := range []string{"example.com", "*.example.com", "*.b.example.com"} {
+	for _, name := range []string{"*.example.com", "*.b.example.com"} {
 		w.issue(time.Now().Add(24*time.Hour), name)
 	}
 	w.startRelay("127.0.0.1:0")
@@ -110,7 +110,7 @@ func (w *ways) startRelay(quic string) {
 
 // doc is the baseline config with the relay, and Internet on for hosts.
 func (w *ways) doc(hosts ...string) configDoc {
-	doc := w.baseline(hostDoc{Host: "example.com", App: "apex", Upstream: w.echo.url.String()},
+	doc := w.baseline(hostDoc{Host: "apex.example.com", App: "apex", Upstream: w.echo.url.String()},
 		hostDoc{Host: "a.b.example.com", App: "nested", Upstream: w.echo.url.String()})
 	doc.Relay = &relayConfig{relayDoc: relayDoc{Address: w.quic, Key: relayKey}}
 	for i := range doc.Hosts {
@@ -244,7 +244,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	testkit.Eventually(t, "the relay accepting open and tlsapp", func() bool {
 		return w.relay.HasRoute("open.example.com") && w.relay.HasRoute("tlsapp.example.com")
 	})
-	for _, host := range []string{"gated.example.com", "lanonly.example.com", "example.com", "a.b.example.com", "x.example.com"} {
+	for _, host := range []string{"gated.example.com", "lanonly.example.com", "apex.example.com", "a.b.example.com", "x.example.com"} {
 		if w.relay.HasRoute(host) {
 			t.Errorf("%s was offered with its Internet switch off", host)
 		}
@@ -358,10 +358,10 @@ func TestRelayedVisitorAddresses(t *testing.T) {
 
 func TestRelayCertificates(t *testing.T) {
 	w := newWays(t)
-	names := []string{"example.com", "open.example.com", "a.b.example.com"}
+	names := []string{"apex.example.com", "open.example.com", "a.b.example.com"}
 	w.mustPush(w.doc(names...))
 	testkit.Eventually(t, "one tunnel for all certificates", func() bool {
-		return w.relay.HasRoute("example.com") && w.relay.HasRoute("open.example.com") && w.relay.HasRoute("a.b.example.com")
+		return w.relay.HasRoute("apex.example.com") && w.relay.HasRoute("open.example.com") && w.relay.HasRoute("a.b.example.com")
 	})
 	if w.tunnelsUp() != 1 {
 		t.Fatal(w.relayLog)
@@ -411,7 +411,7 @@ func TestSelfSigned(t *testing.T) {
 	}
 	w.harness = newHarness(t, func(fe *Frontend) { f = fe; start(fe) })
 	w.startRelay("127.0.0.1:0")
-	names := []string{"example.com", "open.example.com", "a.b.example.com"}
+	names := []string{"apex.example.com", "open.example.com", "a.b.example.com"}
 	w.mustPush(w.doc(names...))
 	for _, name := range names {
 		testkit.Eventually(t, name+" at the relay", func() bool { return w.relayNames()[name]["relay"] == "accepted" })

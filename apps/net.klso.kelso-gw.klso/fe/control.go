@@ -168,14 +168,14 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 		}
 		rt.domains = append(rt.domains, d.Name)
 		tokens[d.Name] = d.DNSToken
-		names[d.Name], names["*."+d.Name] = true, true
+		names["*."+d.Name] = true
 	}
 	slices.Sort(rt.domains)
 	if c.AuthHost != "" {
 		if err := rt.checkHost(c.AuthHost); err != nil {
 			return nil, fmt.Errorf("auth_host: %w", err)
 		}
-		names[coveringCert(rt.domains, c.AuthHost)] = true
+		names[coveringCert(c.AuthHost)] = true
 	}
 	locks := map[string]*rule{}
 	for _, h := range c.Hosts {
@@ -209,7 +209,7 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 			r.takeNames = append(r.takeNames, textproto.CanonicalMIMEHeaderKey(name))
 		}
 		rt.hosts[h.Host] = r
-		names[coveringCert(rt.domains, h.Host)] = true
+		names[coveringCert(h.Host)] = true
 		if h.Internet {
 			rt.offered[h.Host] = true
 			if until := c.Lockdowns[h.App]; !until.IsZero() {
@@ -317,6 +317,9 @@ func (rt *routing) checkHost(h string) error {
 	if domainOf(rt.domains, h) == "" {
 		return fmt.Errorf("host %q is not under a domain of this gateway; add its domain on the admin page's Settings", h)
 	}
+	if slices.Contains(rt.domains, h) {
+		return fmt.Errorf("host %q is a domain's own name, which the gateway keeps no certificate for; use a name under it", h)
+	}
 	return nil
 }
 
@@ -382,8 +385,15 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
 }
 
-func (f *Frontend) postRetry(w http.ResponseWriter, _ *http.Request) {
-	f.certs.retry()
+func (f *Frontend) postRetry(w http.ResponseWriter, r *http.Request) {
+	var asked struct {
+		Domain string `json:"domain"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&asked); err != nil || asked.Domain == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a retry names the domain to try again for"})
+		return
+	}
+	f.certs.retry(asked.Domain)
 	writeJSON(w, http.StatusOK, map[string]string{})
 }
 
@@ -393,7 +403,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 	if rt != nil {
 		revision = &rt.revision
 	}
-	account, list := f.certs.status()
+	account, accountProblem, list := f.certs.status()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance":     f.instance,
 		"revision":     revision,
@@ -401,6 +411,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"acme_account": account,
 		// With the account, all the controller needs to check CAA records.
 		"acme_directory": f.certs.directory(),
+		"acme_problem":   accountProblem,
 		"certificates":   list,
 		"self_signed":    f.certs.selfIssued(),
 		"relay":          f.tunnels.status(rt),
