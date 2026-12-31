@@ -35,6 +35,7 @@ stopped() {
 }
 sudo systemctl restart bouncer.service || stopped
 sleep 2
+systemctl is-active --quiet bouncer.service || stopped
 run=$(systemctl show -p InvocationID --value bouncer.service)
 echo 'The relay started. Waiting up to 45 seconds for the gateway to connect.'
 waited=0
