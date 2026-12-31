@@ -4,7 +4,7 @@ import timeline
 from api import ApiError, api
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from web import PageDep, app_tabs
+from web import PageDep
 
 router = APIRouter()
 
@@ -29,9 +29,9 @@ def activity(page: PageDep, app: str = ""):
     "Activity",
     runs=shown[:LISTED],
     total=len(shown),
-    tabs=app_tabs(owners, selected),
+    apps=sorted({*owners, selected} - {""}),
     selected_app=selected,
-    lane=timeline.whole(timeline.runs(runs, {}), share),
+    lane=timeline.week(timeline.runs(runs, {}), share),
   )
 
 

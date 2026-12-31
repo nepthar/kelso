@@ -1,5 +1,5 @@
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 
 # SVG units; CSS sizes the lane.
 WIDTH, HEIGHT, COLUMNS = 600, 10, 120
@@ -70,16 +70,10 @@ def lane(marks, since, until, shares):
   }
 
 
-# A lane with a page to itself: from the oldest mark to now, and never less
-# than an hour. `shown` is the one share to draw over the rest.
-def whole(marks, shown):
-  if not marks:
-    return None
-  times = [mark["t"] for mark in marks]
-  until = max(int(time.time()), *times)
-  since = min(*times, until - 3600)
-  return {
-    **lane(marks, since, until, [shown] if shown else []),
-    "start": datetime.fromtimestamp(since, UTC).isoformat(),
-    "shown": shown,
-  }
+# A lane with a page to itself: the last week of `marks`. `shown` is the one
+# share to draw over the rest.
+def week(marks, shown):
+  until = int(time.time())
+  since = until - 7 * 86400
+  recent = [mark for mark in marks if mark["t"] >= since]
+  return {**lane(recent, since, until, [shown] if shown else []), "shown": shown}

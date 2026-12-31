@@ -75,15 +75,12 @@
 <time datetime="{{ ts }}">{{ ts }}</time>
 {%- endmacro %}
 
-{#- An All tab and one for each app, from `web.app_tabs`, for a page's subnav. -#}
-{% macro app_filter(path, tabs, selected) -%}
-{% if tabs|length > 1 %}
-<nav class="linetabs" aria-label="Filter by app">
-  {%- for key, label, count in tabs %}
-  <a href="{{ path }}{{ '?app=' ~ key|urlencode if key }}"{% if key == selected %} aria-current="page"{% endif %}>{{ label }} <span class="mono">{{ count }}</span></a>
-  {%- endfor %}
-</nav>
-{% endif %}
+{#- A filter bar over a card's table: picking an app loads `action` again
+  with `?app=`. The page loads js/filters.js. -#}
+{% macro app_filter(action, apps, selected) -%}
+<form method="get" action="{{ action }}" class="card-buttons filters">
+  <label>App <select name="app"><option value="">all</option>{% for app in apps %}<option{{ ' selected' if app == selected }}>{{ app }}</option>{% endfor %}</select></label>
+</form>
 {%- endmacro %}
 
 {#- One track of a `.tracks`: a mark where each of `lane.runs` happened, from
@@ -103,13 +100,13 @@
 {% for x, y, w, h, kind in marks %}<rect{% if kind %} class="{{ kind }}"{% endif %} x="{{ x }}" y="{{ y }}" width="{{ w }}" height="{{ h }}"/>{% endfor %}
 {%- endmacro %}
 
-{#- A lane in a card of its own, from `timeline.whole`. The page loads
+{#- A lane in a card of its own, from `timeline.week`. The page loads
   js/graphs.js and js/timeline.js. -#}
 {% macro timeline_card(lane, title, noun) -%}
-{% call card('Timeline', note='Point at a moment to see what happened then', cls='timeline') %}
+{% call card('Timeline', note='The last 7 days. Point at a moment to see what happened then.', cls='timeline') %}
 <div class="tracks{{ ' sharing' if lane.shown }}" data-since="{{ lane.since }}" data-until="{{ lane.until }}" data-columns="{{ lane_columns }}"{% if lane.shown %} data-share="{{ lane.shown }}"{% endif %}>
   {{ lane_track(lane, title, noun, lane.shown) }}
-  <div class="track axis"><div class="track-head"></div><div class="graph-axis"><span>{{ when(lane.start) }}</span><span>now</span></div></div>
+  <div class="track axis"><div class="track-head"></div><div class="graph-axis"><span>7 days ago</span><span>now</span></div></div>
   <div class="lane-tip" hidden></div>
 </div>
 {% endcall %}

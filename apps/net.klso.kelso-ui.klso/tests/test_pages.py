@@ -585,15 +585,27 @@ def test_activity_says_who_started_each_run(client, fake):
   assert '<td class="muted"></td>' in older
 
 
-def test_activity_filters_by_app_and_keeps_kelso_runs_under_all(client, fake):
+# An hour after the newest fixture run, so the last week holds them all.
+@pytest.fixture
+def late_september(monkeypatch):
+  monkeypatch.setattr("timeline.time.time", lambda: 1790190000)
+
+
+def test_activity_filters_by_app_and_keeps_kelso_runs_under_all(
+  client, fake, late_september
+):
   everything = client.get("/activity").text
-  assert 'href="/activity?app=immich"' in everything
-  assert 'href="/activity?app=kelso"' in everything
+  bar = everything.split('<form method="get" action="/activity"')[1].split("</form>")[0]
+  assert '<option value="">all</option>' in bar
+  assert "<option>immich</option>" in bar and "<option>kelso</option>" in bar
   assert ">repo-update<" in everything and ">restart<" in everything
   assert '<span class="mono">9</span> runs' in _track(everything, "Activity")
-  assert '<div class="tracks" data-since=' in everything
+  assert '<div class="tracks" data-since="1789585200"' in everything
+  assert "<span>7 days ago</span><span>now</span>" in everything
+  assert 'src="/static/js/filters.js' in everything
 
   immich = client.get("/activity?app=immich").text
+  assert "<option selected>immich</option>" in immich
   rows = immich.split("<tbody>")[-1].split("<tr>")[1:]
   assert [re.search(r'class="name">([^<]*)<', row)[1] for row in rows] == [
     "cron",
@@ -608,16 +620,20 @@ def test_activity_filters_by_app_and_keeps_kelso_runs_under_all(client, fake):
   kelso = client.get("/activity?app=kelso").text
   assert kelso.split("<tbody>")[-1].count("<tr>") == 2
   assert '<g class="share shown" data-share="*">' in _track(kelso, "Activity")
-  assert "Nothing recorded for mealie2 yet." in client.get("/activity?app=mealie2").text
+  missing = client.get("/activity?app=mealie2").text
+  assert "Nothing recorded for mealie2 yet." in missing
+  assert "<option selected>mealie2</option>" in missing
 
 
-def test_activity_lists_the_newest_hundred_runs(client, fake, monkeypatch):
+def test_activity_lists_the_newest_hundred_and_marks_only_the_last_week(
+  client, fake, monkeypatch
+):
   run = fakekelsod.ACTIVITY["activity"][1]
   monkeypatch.setitem(fakekelsod.GET, "/activity?limit=2000", {"activity": [run] * 130})
   text = client.get("/activity").text
   assert "The newest 100 of 130" in text
   assert text.split("<tbody>")[-1].count("<tr>") == 100
-  assert '<span class="mono">130</span> runs' in _track(text, "Activity")
+  assert '<span class="mono">0</span> runs' in _track(text, "Activity")
 
 
 def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, fake):
@@ -1378,15 +1394,15 @@ def test_manifest_preview_uses_the_selected_source(client, fake):
   assert re.search(r'data-preview="1"[^>]*data-verb="update"', client.get("/apps").text)
 
 
-def test_backups_filter_and_restore_preview_ui(client, fake):
+def test_backups_filter_and_restore_preview_ui(client, fake, late_september):
   from fakekelsod import RESTORE_PREVIEW
 
   app_page = client.get("/apps/kelso-ui").text
   assert 'href="/backups?app=kelso-ui"' in app_page
 
   all_page = client.get("/backups").text
-  assert 'aria-label="Filter by app"' in all_page
-  assert 'href="/backups?app=kelso-ui"' in all_page
+  bar = all_page.split('<form method="get" action="/backups"')[1].split("</form>")[0]
+  assert "<option>kelso-ui</option>" in bar
   assert "tls, settings" in all_page
   assert "unloaded" in all_page
   assert 'class="tag"' in all_page and "undo</span>" in all_page

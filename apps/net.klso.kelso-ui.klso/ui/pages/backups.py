@@ -3,7 +3,7 @@ from urllib.parse import quote
 import timeline
 from api import api
 from fastapi import APIRouter
-from web import PageDep, api_json, app_tabs, fmt_size
+from web import PageDep, api_json, fmt_size
 
 router = APIRouter()
 
@@ -14,7 +14,6 @@ def backups(page: PageDep, app: str = ""):
   apps = api("/apps").get("apps", [])
   all_backups = view.get("backups") or []
   selected = app.strip()
-  tabs = app_tabs([entry["app_id"] for entry in all_backups], selected)
   shown = (
     [b for b in all_backups if b["app_id"] == selected] if selected else all_backups
   )
@@ -44,8 +43,8 @@ def backups(page: PageDep, app: str = ""):
     "Backups",
     back=back,
     view={**view, "backups": shown},
-    tabs=tabs,
-    lane=timeline.whole(marks, selected),
+    apps=sorted({*(b["app_id"] for b in all_backups), selected} - {""}),
+    lane=timeline.week(marks, selected),
     selected_app=selected,
     loaded_apps=loaded_apps,
     listed_apps=apps,

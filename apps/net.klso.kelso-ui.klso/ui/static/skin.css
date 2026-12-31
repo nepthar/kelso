@@ -188,3 +188,6 @@ button[role="switch"]::after { border-radius: 50%; background: var(--panel); }
 .toolbar .ribbon { border-color: transparent; background: none; }
 .toolbar .ribbon:not(:disabled):hover { background: var(--strip); }
 .toolbar .ribbon[aria-expanded="true"] { background: var(--strip); }
+.card-buttons { border-top: 1px solid var(--strip); }
+.filters { border-top: 0; border-bottom: 1px solid var(--strip); }
+.filters label { font-size: 12px; color: var(--ink-2); }

@@ -1,5 +1,4 @@
 import os
-from collections import Counter
 from typing import Annotated, NamedTuple
 from urllib.parse import urlencode
 
@@ -82,15 +81,6 @@ def nav_active(path):
   rows = [i for section in NAV for i in section.items]
   matches = [i for i in rows if path == i.href or path.startswith(i.href + "/")]
   return max(matches, key=lambda i: len(i.href), default=None)
-
-
-# (key, label, count) for an All tab and one for each app, as `app_filter` draws.
-def app_tabs(app_ids, selected):
-  counts = Counter(app_ids)
-  tabs = [("", "All", len(app_ids))] + [(a, a, counts[a]) for a in sorted(counts)]
-  if selected and selected not in counts:
-    tabs.append((selected, selected, 0))
-  return tabs
 
 
 def fmt_size(n):

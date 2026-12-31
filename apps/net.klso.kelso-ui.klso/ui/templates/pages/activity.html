@@ -4,12 +4,11 @@
 
 {% block headnote %}Recent app-related activities and output{% endblock %}
 
-{% block subnav %}{{ app_filter('/activity', tabs, selected_app) }}{% endblock %}
-
 {% block content %}
-{% if lane %}{{ timeline_card(lane, 'Activity', 'run') }}{% endif %}
+{% if apps %}{{ timeline_card(lane, 'Activity', 'run') }}{% endif %}
 
 {% call card('Activity' ~ (' · ' ~ selected_app if selected_app else ''), note='The newest ' ~ runs|length ~ ' of ' ~ total if total > runs|length else '') %}
+{% if apps %}{{ app_filter('/activity', apps, selected_app) }}{% endif %}
 {% if not runs %}
 {{ empty('Nothing recorded for ' ~ selected_app ~ ' yet.' if selected_app else 'Nothing recorded yet. Anything that changes an app or kelso lands here.') }}
 {% else %}
@@ -36,4 +35,5 @@
 {% block scripts %}
 <script type="module" src="{{ asset('js/graphs.js') }}"></script>
 <script type="module" src="{{ asset('js/timeline.js') }}"></script>
+<script type="module" src="{{ asset('js/filters.js') }}"></script>
 {% endblock %}
