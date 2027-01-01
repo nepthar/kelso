@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,6 +99,8 @@ func TestTraefikBaseline(t *testing.T) {
 	var baseline struct {
 		Cases []baselineCase `json:"cases"`
 	}
+	// Replay both sides of the frozen recording with today's gateway header names.
+	raw = regexp.MustCompile(`(?i)x[-_](kelso[-_]gw[-_])`).ReplaceAll(raw, []byte("$1"))
 	if err := json.Unmarshal(raw, &baseline); err != nil {
 		t.Fatal(err)
 	}
@@ -360,12 +363,12 @@ func expectHeaders(c *baselineCase, server string, client []string, take map[str
 			continue // so are its CF-Connecting-IP, Via and such, except for the admin page
 		case id == "trailer":
 			continue // request trailers are dropped, and so is their announcement
-		case id == "x-kelso-gw-public" && server == "admin":
+		case id == "kelso-gw-public" && server == "admin":
 			continue // added below, for any spelling
-		case id == "x-kelso-gw-admin" && server == "admin":
+		case id == "kelso-gw-admin" && server == "admin":
 			value = testKey
-		case strings.HasPrefix(id, "x-kelso-gw-") && id != "x-kelso-gw-public":
-			continue // a visitor's X-Kelso-Gw-* is removed
+		case strings.HasPrefix(id, "kelso-gw-") && id != "kelso-gw-public":
+			continue // a visitor's Kelso-Gw-* is removed
 		case id == "x-forwarded-port":
 			value = "443" // Traefik took the Host header's port
 		case id == "x-forwarded-proto":
@@ -398,23 +401,23 @@ func expectHeaders(c *baselineCase, server string, client []string, take map[str
 				origin = "internet"
 			}
 		}
-		out = append(out, "X-Kelso-Gw-Origin: "+origin, "X-Kelso-Gw-Via: direct")
+		out = append(out, "Kelso-Gw-Origin: "+origin, "Kelso-Gw-Via: direct")
 	}
 	if server == "auth" {
 		out = append(out, "X-Real-Ip: 127.0.0.1") // Traefik left it out
 	}
 	if server == "admin" && slices.ContainsFunc(client, func(l string) bool {
 		name, _, _ := strings.Cut(l, ":")
-		return headerID(name) == "x-kelso-gw-public"
+		return headerID(name) == "kelso-gw-public"
 	}) {
-		out = append(out, "X-Kelso-Gw-Public: 1") // the 443 marker, in one spelling
+		out = append(out, "Kelso-Gw-Public: 1") // the 443 marker, in one spelling
 	}
 	// Traefik drops every header spelled with _; the frontend drops only the
 	// families it sets itself and the host's take headers.
 	for _, l := range client {
 		name, _, _ := strings.Cut(l, ":")
 		id := headerID(name)
-		if strings.Contains(name, "_") && !take[id] && !strings.HasPrefix(id, "x-forwarded-") && !strings.HasPrefix(id, "x-kelso-gw-") &&
+		if strings.Contains(name, "_") && !take[id] && !strings.HasPrefix(id, "x-forwarded-") && !strings.HasPrefix(id, "kelso-gw-") &&
 			id != "x-real-ip" && (server == "admin" || !frontProxyHeaders[id]) {
 			out = append(out, l)
 		}

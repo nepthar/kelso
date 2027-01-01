@@ -365,7 +365,7 @@ func checkTake(name string) error {
 	if !validHeaderName(name) {
 		return fmt.Errorf("take %q is not a header name", name)
 	}
-	if forwarded[id] || strings.HasPrefix(id, "x-kelso-gw-") ||
+	if forwarded[id] || strings.HasPrefix(id, "kelso-gw-") ||
 		id == "forwarded" || id == "cookie" || id == "host" || slices.ContainsFunc(hopByHop, func(h string) bool { return headerID(h) == id }) {
 		return fmt.Errorf("take %q is a header the frontend sets itself", name)
 	}

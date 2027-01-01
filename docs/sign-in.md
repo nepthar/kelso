@@ -361,7 +361,7 @@ Changing it signs visitors out.
 
 kelso-gw sorts every request into the LAN or the internet, and the app never
 knows which. Its frontend decides once per request, from the connection, and
-tells the gateway service in `X-Kelso-Gw-Origin`; a visitor's own copy is
+tells the gateway service in `Kelso-Gw-Origin`; a visitor's own copy is
 removed. A request is from the LAN only when the connection's address is
 private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), loopback or
 link-local, IPv4 or IPv4-mapped IPv6, and nothing shows it came through a

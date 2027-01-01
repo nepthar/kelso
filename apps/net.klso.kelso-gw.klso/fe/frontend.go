@@ -647,7 +647,7 @@ func retryAt(w http.ResponseWriter, until, now time.Time) {
 
 // countHeader is how the controller says what a request counts as: "1" for a
 // possible guess, "0" for one a lockdown refused. Visitors never see it.
-const countHeader = "X-Kelso-Gw-Count"
+const countHeader = "Kelso-Gw-Count"
 
 func (e *entry) verdict(h http.Header) {
 	switch h.Get(countHeader) {
@@ -717,7 +717,7 @@ func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
 	retarget(pr, h.target)
 	stripVisitor(out.Header, h.take, frontProxyHeaders, h.v.strip)
 	f.setForwarded(out.Header, h.v.client(), pr.In.Host)
-	out.Header.Set("X-Kelso-Gw-Public", "1")
+	out.Header.Set("Kelso-Gw-Public", "1")
 	if h.controller {
 		setOrigin(out.Header, h.v)
 		return
@@ -733,16 +733,16 @@ func (f *Frontend) rewriteAdmin(pr *httputil.ProxyRequest) {
 	retarget(pr, f.admin)
 	public := false
 	for k := range pr.In.Header {
-		public = public || headerID(k) == "x-kelso-gw-public"
+		public = public || headerID(k) == "kelso-gw-public"
 	}
 	stripVisitor(pr.Out.Header)
 	// The marker is how the admin service refuses a request that came through
 	// 443, from a route whose upstream is this listener.
 	if public {
-		pr.Out.Header.Set("X-Kelso-Gw-Public", "1")
+		pr.Out.Header.Set("Kelso-Gw-Public", "1")
 	}
 	f.setForwarded(pr.Out.Header, peerAddr(pr.In.RemoteAddr), pr.In.Host)
-	pr.Out.Header.Set("X-Kelso-Gw-Admin", f.linkKey)
+	pr.Out.Header.Set("Kelso-Gw-Admin", f.linkKey)
 }
 
 // retarget sends the request to target with the visitor's Host, path and
@@ -780,7 +780,7 @@ func stripVisitor(h http.Header, also ...map[string]bool) {
 	for k := range h {
 		id := headerID(k)
 		if strings.HasPrefix(id, "x-forwarded-") || id == "x-real-ip" || id == "forwarded" ||
-			strings.HasPrefix(id, "x-kelso-gw-") || slices.ContainsFunc(also, func(m map[string]bool) bool { return m[id] }) {
+			strings.HasPrefix(id, "kelso-gw-") || slices.ContainsFunc(also, func(m map[string]bool) bool { return m[id] }) {
 			delete(h, k)
 		}
 	}
@@ -800,11 +800,11 @@ func (f *Frontend) setForwarded(h http.Header, peer netip.Addr, host string) {
 }
 
 func setOrigin(h http.Header, v *visit) {
-	h.Set("X-Kelso-Gw-Origin", v.origin)
-	h.Set("X-Kelso-Gw-Via", v.via)
+	h.Set("Kelso-Gw-Origin", v.origin)
+	h.Set("Kelso-Gw-Via", v.via)
 	if v.source != nil {
-		h.Set("X-Kelso-Gw-Source", v.source.name)
-		h.Set("X-Kelso-Gw-Visitor", v.visitor.String())
+		h.Set("Kelso-Gw-Source", v.source.name)
+		h.Set("Kelso-Gw-Visitor", v.visitor.String())
 	}
 }
 
@@ -841,7 +841,7 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	f.setForwarded(h, v.client(), r.Host)
 	h.Set("X-Forwarded-Method", r.Method)
 	h.Set("X-Forwarded-Uri", requestTarget(r))
-	h.Set("X-Kelso-Gw-Public", "1")
+	h.Set("Kelso-Gw-Public", "1")
 	setOrigin(h, v)
 	if _, ok := h["User-Agent"]; !ok {
 		h["User-Agent"] = []string{""}
@@ -858,7 +858,7 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	}
 	defer resp.Body.Close()
 	v.entry.verdict(resp.Header)
-	const loginHeader = "X-Kelso-Gw-Login"
+	const loginHeader = "Kelso-Gw-Login"
 	v.entry.login = resp.Header.Get(loginHeader) == "1"
 	resp.Header.Del(loginHeader)
 	if resp.StatusCode/100 == 2 {

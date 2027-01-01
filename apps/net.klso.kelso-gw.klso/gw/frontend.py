@@ -12,19 +12,19 @@ from db import Domain
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
 # the gateway itself would otherwise publish the admin page there.
-PUBLIC_HEADER = "X-Kelso-Gw-Public"
+PUBLIC_HEADER = "Kelso-Gw-Public"
 # The frontend's admin listener sets it to the link key: the admin service
 # answers nothing without it.
-ADMIN_HEADER = "X-Kelso-Gw-Admin"
+ADMIN_HEADER = "Kelso-Gw-Admin"
 # lan or internet, decided by the frontend on every request it sends here.
-ORIGIN_HEADER = "X-Kelso-Gw-Origin"
+ORIGIN_HEADER = "Kelso-Gw-Origin"
 # On an answer to the frontend, which takes it off. "1": this may be a guess, so
 # it counts toward a lockdown: a login path, a wrong password or a token the app
 # refuses. "0": a lockdown refused it, so it counts nowhere.
-LOGIN_HEADER = "X-Kelso-Gw-Login"
-COUNT_HEADER = "X-Kelso-Gw-Count"
-SOURCE_HEADER = "X-Kelso-Gw-Source"
-VISITOR_HEADER = "X-Kelso-Gw-Visitor"
+LOGIN_HEADER = "Kelso-Gw-Login"
+COUNT_HEADER = "Kelso-Gw-Count"
+SOURCE_HEADER = "Kelso-Gw-Source"
+VISITOR_HEADER = "Kelso-Gw-Visitor"
 
 
 class Unreachable(RuntimeError): ...

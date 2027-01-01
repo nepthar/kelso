@@ -263,7 +263,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 		t.Fatalf("expected authorization, got %v", auth)
 	}
 	app := one(t, w.echo)
-	if fmt.Sprint(headerOf(app, "X-Forwarded-For"), headerOf(app, "X-Kelso-Gw-Via")) != "[192.0.0.8] []" {
+	if fmt.Sprint(headerOf(app, "X-Forwarded-For"), headerOf(app, "Kelso-Gw-Via")) != "[192.0.0.8] []" {
 		t.Errorf("the app got %v", app.Headers)
 	}
 	if e := w.recentFor("/x"); e["via"] != "relay" || e["origin"] != "internet" || e["client"] != "127.0.0.1" {
@@ -337,7 +337,7 @@ func TestRelayedVisitorAddresses(t *testing.T) {
 				t.Errorf("%s: %s got %v", client, r.Server, r.Headers)
 			}
 		}
-		if fmt.Sprint(headerOf(auth, "X-Kelso-Gw-Origin"), headerOf(auth, "X-Kelso-Gw-Via")) != "[internet] [relay]" {
+		if fmt.Sprint(headerOf(auth, "Kelso-Gw-Origin"), headerOf(auth, "Kelso-Gw-Via")) != "[internet] [relay]" {
 			t.Errorf("%s: /forward-auth got %v", client, auth.Headers)
 		}
 		if e := w.recentFor("/fa/ok-identity/"); e["client"] != reported.String() || e["origin"] != "internet" {
@@ -700,7 +700,7 @@ func TestWebConnector(t *testing.T) {
 						t.Errorf("%s got the gateway's %s: %v", r.Server, name, r.Headers)
 					}
 				}
-				if r.Server == "auth" && fmt.Sprint(headerOf(r, "X-Kelso-Gw-Origin"), headerOf(r, "X-Kelso-Gw-Via")) != "[internet] [web]" {
+				if r.Server == "auth" && fmt.Sprint(headerOf(r, "Kelso-Gw-Origin"), headerOf(r, "Kelso-Gw-Via")) != "[internet] [web]" {
 					t.Errorf("/forward-auth got %v", r.Headers)
 				}
 			}

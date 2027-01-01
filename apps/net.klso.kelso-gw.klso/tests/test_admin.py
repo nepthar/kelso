@@ -174,9 +174,9 @@ def test_a_request_that_came_through_443_never_reaches_the_admin_page(
 ):
   straight = TestClient(gateway.admin, base_url="https://gw.test")
   assert straight.get("/admin/sign-in").status_code == 404
-  wrong = {"x-kelso-gw-admin": "guess"}
+  wrong = {"kelso-gw-admin": "guess"}
   assert straight.get("/api/routes", headers=wrong).status_code == 404
-  marked = {"x-kelso-gw-public": "1"}
+  marked = {"kelso-gw-public": "1"}
   assert admin.get("/admin/status").status_code == 200
   assert admin.get("/admin/status", headers=marked).status_code == 404
   assert admin.get("/admin/sign-in", headers=marked).status_code == 404
@@ -335,7 +335,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
   )
   for name, problem in (
     ("X-Forwarded-Host", "'X-Forwarded-Host' is a header the gateway sets itself"),
-    ("x-kelso-gw-origin", "'x-kelso-gw-origin' is a header the gateway sets itself"),
+    ("kelso-gw-origin", "'kelso-gw-origin' is a header the gateway sets itself"),
     ("Cookie", "'Cookie' is a header the gateway sets itself"),
     ("Remote User", "'Remote User' is not a header name"),
   ):
@@ -1212,7 +1212,7 @@ SOURCE = {
       "Content-Type",
       "Sec-WebSocket-Key",
       "X-Forwarded-Uri",
-      "X-Kelso-Gw-Origin",
+      "Kelso-Gw-Origin",
       "Host",
       "Authorization",
       "Cookie",
