@@ -226,6 +226,13 @@ class World:
     args[args.index("bouncer")] = self.relay
     self.remove_relay()
     docker(*args)
+    address = docker(
+      "inspect",
+      "-f",
+      "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+      self.relay,
+    )
+    self.post("/admin/settings/relay", address=address)
     return next(a for a in args if a.startswith("BOUNCER_KEY=")).split("=")[1]
 
 
@@ -284,7 +291,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   assert w.status("laptop", "gated.example.com") == 403
 
   first = w.run_relay()
-  w.post("/admin/settings/relay", address=f"{w.relay}:43010")
+  w.post("/admin/domains/example.com/relay", enabled="true")
 
   def reachable():
     return w.status("stranger", "open.example.com") == 200

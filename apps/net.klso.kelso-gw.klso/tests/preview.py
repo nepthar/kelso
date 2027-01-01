@@ -74,7 +74,7 @@ fake.certificates = [
   },
 ]
 fake.relay = {
-  "address": "relay.example.net:43010",
+  "address": "192.0.2.1:43010",
   # Not in the frontend's status yet: where the relay sees the gateway from.
   "seen_from": "203.0.113.80",
   "connected": True,
@@ -133,7 +133,7 @@ gw = Gateway(
 )
 store = gw.store
 for name in ("example.com", "parker.example"):
-  store.put_domain(name, "preview-dns-token")
+  store.put_domain(name, "preview-dns-token", relay=True)
 
 
 def route(
@@ -185,7 +185,7 @@ set_network(
 store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
 store.set_host_token("preview-token")
 store.set_setting("internet_off", "")
-store.set_setting("relay_address", "relay.example.net:43010")
+store.set_setting("relay_address", "192.0.2.1:43010")
 store.add_connector("cloudflare")
 
 johnny = add_account(store, "johnny", "Johnny Parker", "preview-password")

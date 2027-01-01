@@ -152,7 +152,7 @@ class Gateway:
     self._carried: list[str] | None = None
     # Domains whose first certificate is being ordered, each with its token.
     # Nothing is routed under one until it is in the store.
-    self.setting_up: dict[str, str] = {}
+    self.setting_up: dict[str, db.Domain] = {}
     # Why each domain that was given up on got no certificate, until shown.
     self.setup_failed: dict[str, str] = {}
     self.visitor = visitor.build_visitor(self)
@@ -226,7 +226,9 @@ class Gateway:
       self.store.connectors(),
       rules.active(self.store),
       self.lockdowns.app_deadlines(),
-      carried=lambda name: self.lookups.caa(status, name)["state"] == "ok",
+      carried=lambda name: (
+        self.store.relays(name) and self.lookups.caa(status, name)["state"] == "ok"
+      ),
       local_subnets=self.config.extra_lan_subnets,
     )
 
@@ -240,7 +242,7 @@ class Gateway:
       if self.store.signs_in(self.auth_host) and domain == self.store.sign_in_domain:
         probes[domain] = self.auth_host
     names = frontend.offered(desired["hosts"], desired["auth_host"])
-    return probes, names
+    return probes, [name for name in names if self.store.relays(name)]
 
   async def look_up(self, afresh: bool = False, domain: str = "") -> None:
     """afresh asks again what is not due yet, of one domain if named."""
@@ -264,7 +266,7 @@ class Gateway:
       c["name"]: c for c in (self.frontend.status or {}).get("certificates") or []
     }
     settled = False
-    for name, token in list(self.setting_up.items()):
+    for name, domain in list(self.setting_up.items()):
       certificate = held.get(f"*.{name}", {})
       # What Add domain refused it for may have become true while it waited.
       taken = ", ".join(self.store.routes_taken_by(name))
@@ -277,7 +279,7 @@ class Gateway:
       )
       match bool(certificate.get("ready")), certificate.get("error", ""), blocked:
         case True, _, "":
-          self.store.put_domain(name, token)
+          self.store.put_domain(name, *domain)
           log.info("domain set name=%s", name)
         case True, _, _:
           self.setup_failed[name] = blocked

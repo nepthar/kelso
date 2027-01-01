@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net"
-	"net/netip"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -51,7 +50,7 @@ func TestRetry(t *testing.T) {
 }
 
 func TestStartIsClosedUntilSet(t *testing.T) {
-	c, err := Start(t.Context(), Config{Relay: "down.test:43010", Key: strings.Repeat("a", 32), LookupIP: func(ctx context.Context, name string) ([]netip.Addr, error) {
+	c, err := Start(t.Context(), Config{Relay: "192.0.2.1:43010", Key: strings.Repeat("a", 32), dialAddr: func(ctx context.Context, name string) (*quic.Conn, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}})
@@ -66,7 +65,7 @@ func TestStartIsClosedUntilSet(t *testing.T) {
 
 func TestSetDuringOutage(t *testing.T) {
 	for _, addr := range []string{"bad", "x:bad", "x:65536", "x:0", ":123"} {
-		if CheckAddress(addr) == nil {
+		if CheckAddress(addr, "") == nil {
 			t.Error(addr)
 		}
 	}
@@ -74,9 +73,15 @@ func TestSetDuringOutage(t *testing.T) {
 		var logs bytes.Buffer
 		hold := make(chan struct{})
 		calls := 0
-		c, err := Start(t.Context(), Config{Relay: "down.test:43010", Key: strings.Repeat("a", 32), Logger: log.New(&logs, "", 0), LookupIP: func(ctx context.Context, name string) ([]netip.Addr, error) {
+		c, err := Start(t.Context(), Config{Relay: "192.0.2.1:43010", Key: strings.Repeat("a", 32), IPv6: "2001:db8::1", Logger: log.New(&logs, "", 0), dialAddr: func(ctx context.Context, name string) (*quic.Conn, error) {
 			calls++
+			if name != []string{"192.0.2.1:43010", "[2001:db8::1]:43010"}[(calls-1)%2] {
+				t.Error(name)
+			}
 			<-hold
+			if calls%2 == 1 {
+				return nil, &quic.HandshakeTimeoutError{}
+			}
 			return nil, errors.New("offline")
 		}})
 		if err != nil {
@@ -93,7 +98,7 @@ func TestSetDuringOutage(t *testing.T) {
 		close(hold)
 		time.Sleep(4 * time.Second)
 		synctest.Wait()
-		if calls != 3 || c.Status().Error != "offline" || logs.String() != "offline\n" {
+		if calls != 6 || !strings.Contains(c.Status().Error, "UDP") || logs.String() != c.Status().Error+"\n" {
 			t.Fatal(calls, c.Status(), logs.String())
 		}
 	})

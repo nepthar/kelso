@@ -92,7 +92,7 @@ def test_the_first_record_is_shown_then_added(ready, fake_cloudflare, fake_dns, 
   record = {"type": "CAA", "name": "example.com", "ttl": 1, "data": data}
   assert fake_cloudflare.batches == [{"posts": [record]}]
   assert "Public DNS already answers with the right records." in done.text
-  assert f'CAA record set domain=example.com added=0 issue "{GOOD_CAA}"' in caplog.text
+  assert f'DNS records set domain=example.com added=0 issue "{GOOD_CAA}"' in caplog.text
   assert DNS_TOKEN not in caplog.text and DNS_TOKEN not in done.text
   assert any(kind == "A" for _, kind in fake_dns.asked)
 
@@ -338,7 +338,8 @@ def test_add_domain_sets_the_record_then_waits_for_the_certificate(
   assert [b["posts"][0]["name"] for b in fake_cloudflare.batches] == ["other.org"]
   # Its certificate is asked for, and nothing is routed under it meanwhile.
   assert (
-    gateway.setting_up == {"other.org": "tok-2"} and "other.org" not in store.domains
+    gateway.setting_up["other.org"].token == "tok-2"
+    and "other.org" not in store.domains
   )
   assert {"name": "other.org", "dns_token": "tok-2"} in fake_frontend.config["domains"]
   waiting = check_page(ready, "/admin/settings").text
@@ -348,11 +349,11 @@ def test_add_domain_sets_the_record_then_waits_for_the_certificate(
 
   fake_frontend.certificates = [certificate("*.other.org")]
   asyncio.run(gateway.sync_frontend())
-  assert store.domains["other.org"] == "tok-2" and not gateway.setting_up
+  assert store.domains["other.org"].token == "tok-2" and not gateway.setting_up
   assert "js/waiting.js" not in ready.get("/admin/settings").text
   # Chosen again, a domain that is here only has its token replaced.
   assert set_up_domain(ready, "other.org", token="tok-3").status_code == 303
-  assert store.domains["other.org"] == "tok-3" and not gateway.setting_up
+  assert store.domains["other.org"].token == "tok-3" and not gateway.setting_up
 
 
 def test_a_domain_whose_certificate_is_refused_is_not_added(
@@ -423,7 +424,7 @@ def test_an_add_domain_step_is_done_once(ready, gateway, fake_cloudflare, monkey
     gateway, "cloudflare", lambda token: cloudflare.Cloudflare(token, pressed_again)
   )
   first = ready.post(page, data=chosen | {"plan": digest})
-  assert [first.status_code, second[0].status_code] == [303, 303]
+  assert [first.status_code, second[0].status_code] == [303, 409]
   late = ready.post(page, data=chosen | {"plan": digest})
   assert late.status_code == 410 and "used already" in late.text
   assert len(fake_cloudflare.batches) == 1
@@ -468,3 +469,165 @@ def test_add_domain_says_what_is_wrong_with_a_token_or_a_choice(
   look(gateway)
   early = set_up_domain(ready, "example.com", "lab")
   assert early.status_code == 400 and "no account with its CA yet" in early.text
+
+
+RELAY = "/admin/settings/relay"
+SWITCH = "/admin/domains/example.com/relay"
+IPS = {"address": "192.0.2.7", "ipv6": "2001:db8::7"}
+
+
+def agree(admin, path, fields, page=None):
+  if page is None:
+    page = admin.post(path, data=fields)
+  digest = re.search(r'name="plan" value="(\w+)"', page.text).group(1)
+  return admin.post(path, data=fields | {"plan": digest})
+
+
+def test_switch_previews_wildcards_and_withdraws_only_our_addresses(
+  ready, gateway, fake_cloudflare, fake_dns, fake_frontend, monkeypatch
+):
+  cf = fake_cloudflare
+  wildcard = "*.example.com"
+  own = dict(name="example.com", type="A", content="192.0.2.6", proxied=False)
+  cf.addresses = {
+    "root": own,
+    "ipv4": own | {"name": wildcard, "content": IPS["address"]},
+    "old": own
+    | {"name": wildcard, "type": "AAAA", "content": "2001:db8::5", "proxied": True},
+  }
+  assert ready.post(SWITCH, data={"enabled": "true"}).status_code == 400
+  assert ready.post(RELAY, data=IPS).is_redirect
+  assert fake_frontend.config["relay"]["ipv6"] == IPS["ipv6"]
+  on = {"enabled": "true"}
+  shown = ready.post(SWITCH, data=on)
+  assert "Proxied" in shown.text and "2001:db8::5" in shown.text
+  assert "*.example.com AAAA 2001:db8::7" in shown.text and not cf.batches
+  cf.addresses["old"]["content"] = "2001:db8::4"
+  stale = agree(ready, SWITCH, on, shown)
+  assert (
+    stale.status_code == 409
+    and not cf.batches
+    and not gateway.store.relays("example.com")
+  )
+  assert agree(ready, SWITCH, on, stale).is_redirect
+  assert gateway.store.relays("example.com")
+  [batch] = cf.batches
+  assert batch["deletes"] == [{"id": "old"}]
+  [added] = batch["posts"]
+  assert added["comment"] == cloudflare.MARK and added["proxied"] is False
+  ready.post("/admin/domains/recheck")
+  assert "Does not match the relay" in ready.get("/admin/settings").text
+  fake_dns.web = {"home.example.com": list(IPS.values())}
+  ready.post("/admin/domains/recheck")
+  assert "Does not match the relay" not in ready.get("/admin/settings").text
+
+  async def partial(name, kind):
+    if kind == "AAAA":
+      raise lookups.Unread("timeout")
+    return await fake_dns.ask(name, kind)
+
+  with monkeypatch.context() as broken:
+    broken.setattr(gateway.lookups, "_ask", partial)
+    ready.post("/admin/domains/recheck")
+    page = ready.get("/admin/settings")
+    assert "Lookup failed" in page.text and "Does not match the relay" not in page.text
+  fake_dns.web["home.example.com"].append("192.0.2.10")
+  ready.post("/admin/domains/recheck")
+  assert "Does not match the relay" in ready.get("/admin/settings").text
+  assert len(cf.batches) == 1
+  cf.addresses["edited"] = added | {"content": "2001:db8::2"}
+  assert agree(ready, SWITCH, {"enabled": "false"}).is_redirect
+  assert not gateway.store.relays("example.com")
+  assert set(cf.addresses) == {"root", "ipv4", "edited"} and cf.addresses["root"] == own
+  assert not cf.records
+
+
+def test_add_rewrite_change_and_remove_share_the_dns_plan(
+  ready, gateway, fake_cloudflare, fake_frontend
+):
+  cf = fake_cloudflare
+  store = gateway.store
+  step = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
+  assert "Use Relay?" not in ready.get(step.headers["location"]).text
+  assert ready.post(RELAY, data=IPS).is_redirect
+  assert "Use Relay?" in ready.get(step.headers["location"]).text
+  assert set_up_domain(ready, "example.com", "lab", relay=True).is_redirect
+  [batch] = cf.batches
+  assert {r["type"] for r in batch["posts"]} == {"CAA", "A", "AAAA"}
+  fake_frontend.certificates = [certificate("*.lab.example.com")]
+  asyncio.run(gateway.sync_frontend())
+  assert store.domains["lab.example.com"].relay
+  assert agree(ready, SWITCH, {"enabled": "true"}).is_redirect
+  key = next(k for k, r in cf.addresses.items() if r["name"] == "*.example.com")
+  cf.addresses[key]["content"] = "192.0.2.99"
+  shown = check_page(ready, PAGE)
+  assert "192.0.2.99" in shown.text
+  assert "Changed in Cloudflare" in confirm(ready, shown).text
+  assert {r["type"] for r in cf.batches[-1]["posts"]} == {"CAA", "A"}
+  new = {"address": "192.0.2.10:4443"}
+  before = len(cf.batches)
+  shown = ready.post(RELAY, data=new)
+  assert "*.lab.example.com" in shown.text and "*.example.com" in shown.text
+  assert store.settings["relay_address"] == "192.0.2.7:43010"
+  list(cf.addresses.values())[0]["comment"] = "changed"
+  stale = agree(ready, RELAY, new, shown)
+  assert stale.status_code == 409 and len(cf.batches) == before
+  assert agree(ready, RELAY, new, stale).is_redirect
+  assert (
+    store.settings["relay_address"] == new["address"]
+    and not store.settings["relay_ipv6"]
+  )
+  assert sorted(r["content"] for r in cf.addresses.values()) == ["192.0.2.10"] * 2
+  path, fields = "/admin/domains/delete", {"name": "lab.example.com"}
+  shown = ready.post(path, data=fields)
+  assert "CAA record stays" in shown.text and "lab.example.com" in store.domains
+  assert agree(ready, path, fields, shown).is_redirect
+  assert "lab.example.com" not in store.domains
+  assert [r["name"] for r in cf.addresses.values()] == ["*.example.com"]
+  assert len(cf.records) == 2
+
+
+def test_retry_a_relay_address_change_after_one_zone_refuses(
+  ready, gateway, fake_cloudflare, monkeypatch
+):
+  assert ready.post(RELAY, data=IPS).is_redirect
+  cf = fake_cloudflare
+  cf.zones = ("example.com", "other.org", "third.net")
+  for name in cf.zones:
+    gateway.store.put_domain(name, DNS_TOKEN, relay=True)
+
+  def refuse_second(method, path, token, body):
+    if method == "POST" and "other.org" in path:
+      raise cloudflare.Failed("write refused")
+    return cf.transport(method, path, token, body)
+
+  new = {"address": "192.0.2.33:1234", "ipv6": "2001:db8::33", "limit": "9"}
+  with monkeypatch.context() as failed:
+    failed.setattr(
+      gateway, "cloudflare", lambda token: cloudflare.Cloudflare(token, refuse_second)
+    )
+    page = agree(ready, RELAY, new)
+  assert page.status_code == 502 and "other.org: write refused" in page.text
+  assert "DNS changed for example.com" in page.text
+  assert all(f'value="{value}"' in page.text for value in new.values())
+  assert gateway.store.settings["relay_ipv6"] == IPS["ipv6"]
+  assert agree(ready, RELAY, new).is_redirect
+  assert len(cf.batches) == 3
+  assert gateway.store.settings["relay_ipv6"] == new["ipv6"]
+  cf.refuses = (403, 9000, "no access")
+  assert ready.post(RELAY, data=new | {"address": "192.0.2.33:1235"}).is_redirect
+
+
+def test_self_signed_switch_address_and_removal_never_call_cloudflare(
+  ready, gateway, fake_frontend, fake_cloudflare
+):
+  fake_frontend.self_signed = True
+  look(gateway)
+  fake_cloudflare.refuses = (403, 9000, "no access")
+  assert ready.post(RELAY, data=IPS).is_redirect
+  for enabled in (True, False, True):
+    assert ready.post(SWITCH, data={"enabled": str(enabled)}).is_redirect
+    assert gateway.store.relays("example.com") == enabled
+  assert ready.post(RELAY, data={"address": "192.0.2.33"}).is_redirect
+  assert ready.post("/admin/domains/delete", data={"name": "example.com"}).is_redirect
+  assert not gateway.store.domains and not fake_cloudflare.batches

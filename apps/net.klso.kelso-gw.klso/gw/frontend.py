@@ -7,6 +7,8 @@ import json
 import select
 import threading
 
+from db import Domain
+
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
 # the gateway itself would otherwise publish the admin page there.
@@ -34,7 +36,7 @@ class Refused(RuntimeError): ...
 def config_document(
   policies: dict,
   revisions: dict[str, str],
-  domains: dict[str, str],
+  domains: dict[str, Domain],
   sign_in_domain: str,
   auth_host: str,
   settings: dict,
@@ -67,7 +69,8 @@ def config_document(
     relay["names"] = [name for name in offered(hosts, auth_host) if carried(name)]
   return {
     "domains": [
-      {"name": name, "dns_token": token} for name, token in sorted(domains.items())
+      {"name": name, "dns_token": domain.token}
+      for name, domain in sorted(domains.items())
     ],
     "auth_host": auth_host,
     "local_off": bool(settings.get("local_off")),
@@ -103,6 +106,8 @@ def relay_document(settings: dict) -> dict | None:
   if not address:
     return None
   relay = {"address": address, "key": settings["relay_key"]}
+  if settings.get("relay_ipv6"):
+    relay["ipv6"] = settings["relay_ipv6"]
   if settings.get("relay_limit"):
     relay["limit"] = int(settings["relay_limit"])
   return relay

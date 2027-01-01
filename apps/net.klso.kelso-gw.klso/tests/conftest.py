@@ -125,6 +125,7 @@ class FakeCloudflare:
     # By record id: its name and what it says.
     self.records: dict[str, tuple[str, lookups.Property]] = {}
     self.refuses: tuple[int, int, str] | None = None
+    self.addresses: dict[str, dict] = {}
     self.batches: list[dict] = []
     self._ids = itertools.count(1)
 
@@ -141,6 +142,11 @@ class FakeCloudflare:
     # Stricter than its docs, which make type and name optional in a patch.
     refuses = self.refuses
     for new in body.get("patches", []) + body.get("posts", []):
+      if new.get("type") in ("A", "AAAA"):
+        assert (
+          new["content"] and new["proxied"] is False and new["name"].startswith("*.")
+        )
+        continue
       if new.get("type") != "CAA" or not new.get("name") or not new.get("data"):
         refuses = (400, 9000, "A record lacks its type, name or data")
     if refuses:
@@ -166,27 +172,43 @@ class FakeCloudflare:
         result = [
           {"id": record, "type": "CAA", "name": name, "data": says._asdict()}
           for record, (name, says) in self.records.items()
-          if name == asked["name"] and asked["type"] == "CAA"
+          if name == asked["name"] and asked.get("type", "CAA") == "CAA"
+        ]
+        result += [
+          dict(r, id=key)
+          for key, r in self.addresses.items()
+          if r["name"] == asked["name"] and "type" not in asked
         ]
       case "POST", ["zones", _, "dns_records", "batch"]:
         self.batches.append(body)
         for gone in body.get("deletes", []):
-          del self.records[gone["id"]]
+          if gone["id"] in self.addresses:
+            del self.addresses[gone["id"]]
+          else:
+            del self.records[gone["id"]]
         for new in body.get("patches", []):
           name, _ = self.records[new["id"]]
           self.records[new["id"]] = (name, lookups.Property(**new["data"]))
         for new in body.get("posts", []):
-          self.put(new["name"], **new["data"])
+          if new["type"] == "CAA":
+            self.put(new["name"], **new["data"])
+          else:
+            self.addresses[f"r{next(self._ids)}"] = new
         result = {}
     return 200, json.dumps({"success": True, "errors": [], "result": result})
 
 
-def set_up_domain(admin, zone: str, prefix: str = "", token: str = ""):
+def set_up_domain(
+  admin, zone: str, prefix: str = "", token: str = "", relay: bool = False
+):
   """Both steps of Add domain, confirmed: its last answer."""
   step = admin.post("/admin/domains/token", data={"token": token or DNS_TOKEN})
   if step.status_code != 303:
     return step
-  page, chosen = step.headers["location"], {"zone": zone, "prefix": prefix}
+  page, chosen = (
+    step.headers["location"],
+    {"zone": zone, "prefix": prefix, "relay": str(relay)},
+  )
   shown = admin.get(page, params=chosen)
   digest = re.search(r'name="plan" value="([0-9a-f]+)"', shown.text)
   if not digest:

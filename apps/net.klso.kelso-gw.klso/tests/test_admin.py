@@ -1106,11 +1106,14 @@ def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
 @pytest.mark.parametrize(
   "address, kept",
   [
-    (" Example.COM ", "example.com"),
-    (" Relay.Example.net:4443 ", "relay.example.net:4443"),
-    ("[2001:db8::1]:4443", "[2001:db8::1]:4443"),
+    (" Example.COM ", None),
+    (" Relay.Example.net:4443 ", None),
+    ("[2001:db8::1]:4443", None),
     ("203.0.113.7:443", "203.0.113.7:443"),
-    ("", ""),
+    (" 203.0.113.7 ", "203.0.113.7:43010"),
+    ("203.0.113.7:0", None),
+    ("203.0.113.7:65536", None),
+    ("", None),
     ("relay.example.net", None),
     ("relay.example.net:0", None),
     ("relay.example.net:70000", None),
@@ -1125,7 +1128,7 @@ def test_the_relay_is_set_by_its_address(gateway, admin, fake_frontend, address,
   assert gateway.store.settings.get("relay_address") == kept
   if kept is not None:
     key = gateway.store.settings["relay_key"]
-    relay = {"address": kept, "key": key, "names": []} if kept else None
+    relay = {"address": kept, "key": key, "names": []}
     assert sent.status_code == 303 and fake_frontend.config["relay"] == relay
     return
   assert sent.status_code == 400 and "A relay address" in sent.text
@@ -1154,7 +1157,7 @@ def test_no_relay_command_without_a_source_the_relay_can_fetch(
 def test_the_relay_command_holds_a_key_that_can_be_replaced(
   gateway, admin, fake_frontend, caplog
 ):
-  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
+  admin.post("/admin/settings/relay", data={"address": "192.0.2.1:4443"})
   first = gateway.store.settings["relay_key"]
   assert re.fullmatch(r"[0-9a-f]{64}", first)
   page = check_page(admin, "/admin/settings").text
@@ -1256,13 +1259,14 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   fake_frontend.acme_account = account
   look(gateway)
   assert "acct/&lt;7&gt;; " not in admin.get("/admin/settings").text
-  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
+  admin.post("/admin/settings/relay", data={"address": "192.0.2.1:4443"})
+  gateway.store.put_domain("example.com", "t", relay=True)
   admin.post("/admin/web-gateways", data={"name": "cloudflare"})
   # Only the names the gateway lets the relay carry are the frontend's to
   # report on: wiki's CAA record keeps it back.
   fake_dns.caa = {"mealie.example.com": [good], "home.example.com": [good]}
   fake_frontend.relay = {
-    "address": "r.test:4443",
+    "address": "192.0.2.1:4443",
     "connected": False,
     "since": "",
     "error": "the relay refused <b>us</b>",
@@ -1348,7 +1352,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   page = admin.get("/admin/settings").text
   assert "wrong relay key" not in page and "has not said how the relay" in page
 
-  fake_frontend.relay |= {"address": "r.test:4443", "error": "no app has it on"}
+  fake_frontend.relay |= {"address": "192.0.2.1:4443", "error": "no app has it on"}
   for app in ("mealie", "wiki"):
     set_network(
       gateway.policy,
@@ -1361,9 +1365,6 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   page = admin.get("/admin/settings").text
   assert "Nothing is offered to the relay" in page
   assert "not connected" in page and "No hostname has an Internet grant" in page
-  admin.post("/admin/settings/relay", data={"address": ""})
-  page = admin.get("/admin/settings").text
-  assert "has not said" not in page
 
 
 @pytest.mark.parametrize(
@@ -1480,10 +1481,10 @@ def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
 
 
 def test_status_relay_summary_and_connection_ceiling(gateway, admin, fake_frontend):
-  gateway.store.set_setting("relay_address", "r.test:4443")
+  gateway.store.set_setting("relay_address", "192.0.2.1:4443")
   gateway.store.set_setting("relay_limit", "10")
   fake_frontend.relay = {
-    "address": "r.test:4443",
+    "address": "192.0.2.1:4443",
     "connected": True,
     "seen_from": "203.0.113.80",
     "slots": 8,
@@ -1491,7 +1492,7 @@ def test_status_relay_summary_and_connection_ceiling(gateway, admin, fake_fronte
   }
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
-  assert "Connected to relay at" in page and "r.test:4443" in page
+  assert "Connected to relay at" in page and "192.0.2.1:4443" in page
   assert "203.0.113.80" in page and "3 of 8 connections open" in page
   fake_frontend.relay["connected"] = False
   asyncio.run(gateway.sync_frontend())
@@ -1518,7 +1519,7 @@ def test_failed_lockdown_lift_stays_on_status(gateway, admin, fake_frontend):
 def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_frontend):
   add_mealie(gateway)
   set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="any", grant="pass")
-  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
+  admin.post("/admin/settings/relay", data={"address": "192.0.2.1:4443"})
   assert not fake_frontend.config["internet_off"]
   assert not fake_frontend.config["local_off"]
   assert any(h["internet"] for h in fake_frontend.config["hosts"])
@@ -1574,9 +1575,11 @@ def test_fresh_database_starts_with_internet_off(tmp_path):
 
 
 def test_the_connection_limit_is_set_with_the_relay(gateway, admin, fake_frontend):
-  set_to = lambda limit: admin.post(
-    "/admin/settings/relay", data={"address": "r.test:4443", "limit": limit}
-  )
+  def set_to(limit):
+    return admin.post(
+      "/admin/settings/relay", data={"address": "192.0.2.1:4443", "limit": limit}
+    )
+
   assert set_to("40").status_code == 303
   assert fake_frontend.config["relay"]["limit"] == 40
   for bad in ("0", "-1", "many", "100000"):
@@ -1641,13 +1644,7 @@ def test_a_second_domain_serves_nothing_and_goes_only_when_unused(
   def remove(name):
     return admin.post("/admin/domains/delete", data={"name": name})
 
-  admin.post("/admin/settings/relay", data={"address": "other.org"})
-  assert fake_frontend.config["relay"]["address"] == "other.org"
-  assert "The relay is found through other.org" in remove("other.org").text
-  admin.post("/admin/settings/relay", data={"address": ""})
   assert remove("other.org").status_code == 303 and domains() == ["example.com"]
-  refused = admin.post("/admin/settings/relay", data={"address": "other.org"})
-  assert refused.status_code == 400 and "one of this gateway’s domains" in refused.text
 
 
 def add_domain(gateway, name, token="t"):
@@ -1934,7 +1931,7 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
   doc = frontend.config_document(
     gateway.policy.hosts,
     {},
-    {"example.com": "t"},
+    gateway.store.domains,
     "example.com",
     "auth.home.example.com",
     {},
@@ -2076,7 +2073,7 @@ def test_a_secondary_route_is_not_waiting_for_the_relay(gateway, admin):
   store.put_route(
     "old.other.org", "test.app", "other.org", "localhost", 8100, "http", {}, "kelso"
   )
-  store.set_setting("relay_address", "relay.example.net:43010")
+  store.set_setting("relay_address", "192.0.2.1:43010")
   page = check_page(admin, "/admin/apps/old.other.org").text
   assert "old.other.org" in page and "not offered yet" not in page
   # It cannot be served at all, so missing grants are not what is wrong.

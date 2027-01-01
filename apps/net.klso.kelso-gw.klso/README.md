@@ -39,14 +39,16 @@ steps:
 1. Paste [a Cloudflare token for the domain's zone](#a-dns-token-for-one-zone).
 2. Choose the zone, with a prefix such as `apps` to use `apps.example.com` and
    leave the rest of the zone alone. The page shows where public DNS points
-   now and which CAA records it would add, change and remove. Nothing is
+   now and which CAA records it would add, change and remove. If you saved
+   a relay address, choose **Use Relay?** and press **Check** to include
+   its wildcard address records in the preview. Nothing is
    written until you press **OK**.
 
 On OK the gateway sets the domain's CAA record, so that only its own account
 with Let's Encrypt can get certificates for the domain, then asks for the
 certificate for `*.<domain>`. The Domains card shows the domain as **Waiting**
 for a few minutes. If the certificate is refused, the domain is not added and
-Settings says why; the CAA record stays for the next try. A route cannot use
+Settings says why. The DNS records stay for the next try. A route cannot use
 the domain's own name, only a name under it.
 
 The gateway gets its Let's Encrypt account when it first starts, before any
@@ -113,7 +115,7 @@ Other domains cannot serve routes yet.
 Each domain has a Cloudflare API token, entered with Add domain. The frontend
 uses it to look up the zone's id and to write a `_acme-challenge` TXT record
 whenever it gets or renews the certificate, about every 60 days. Add domain and
-**Rewrite DNS records** use it to set the CAA record, when you confirm. Make one that
+**Rewrite DNS records** use it to set CAA and any relay records when you confirm. Make one that
 reaches only the zone holding the domain: for `apps.example.com` that is
 `example.com`, so the token can change every record in `example.com`.
 
@@ -202,11 +204,11 @@ before raising the limit.
    When kelso was not installed from a git repository, Settings shows no
    command: build the matching checkout as described in
    [Bouncer's README](fe/bouncer/README.md#running-the-relay).
-2. Enter one of the gateway's domains there and Save. On each connection the
-   gateway looks up `_bouncer-check.<that domain>` through the public DNS
-   servers it uses for CAA and connects on UDP 43010. To dial a specific
-   machine instead, enter `host:port` (for example, `203.0.113.7:43010`).
-   One relay carries every domain: it routes by name.
+2. Save the VPS's IPv4 address, optionally with the UDP port (for example
+   `203.0.113.7:43010`). Enter its IPv6 address separately if it has one.
+   The gateway tries IPv4 first and falls back to IPv6 on the same port.
+   IPv4 is required. Turning off publication for every domain leaves the
+   gateway connected to the relay.
 3. Add domain has set each domain's CAA record. If the Domains card shows it
    is no longer in place, use **Rewrite DNS records** in the domain's row. It reads the domain's CAA records from Cloudflare, shows
    what it would add, change and remove, and writes only once you confirm. If
@@ -224,11 +226,25 @@ before raising the limit.
    own beside yours, and every name is refused. Cloudflare's API does not list
    those, so Rewrite DNS records cannot remove them, but it says when public DNS
    shows them.
-5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
-   record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
+5. Under **Domains**, click **No** in **Relay enabled?** for each domain
+   to publish. Check the proposed replacements before confirming. The
+   gateway points `*.<domain>` at the relay with DNS-only A and optional AAAA
+   records. It leaves the domain's own address alone. Keep [your network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
 6. In Apps, open each hostname to publish and give access over the Internet. Nothing is offered
    to the relay before that.
+
+Click **Yes** to stop offering a domain's names to the relay, even with
+Internet grants. Turning it off or removing the domain removes only DNS-only
+wildcard addresses marked by Kelso that still point at the saved IPs.
+Matching records you already had stay, as does the CAA record.
+
+When the VPS changes address, save its new IPs under **Relay**. Review all
+enabled domains together before confirming. Cloudflare writes one domain at
+a time. If a later write fails, save again to finish. **Web DNS** flags
+missing or unexpected addresses. Use **Rewrite DNS records** to preview
+repairs to both CAA and wildcard addresses. An explicit record for the
+name shown can override the wildcard and needs checking separately.
 
 **New key** replaces the key if someone else saw it or the Docker command.
 Repeat setup with the new key. Until then the two ends refuse each other and
@@ -604,8 +620,7 @@ gateway service (`gw/`, Python) decides, remembers and shows.
   whether a visitor is signed in, applies rules, turns visitors away under
   load, carries the relay's tunnel and counts what it served. It also gets
   and renews the certificates, because it holds their keys. It keeps nothing
-  between restarts but those certificates, and looks up one thing in DNS:
-  where the relay is.
+  between restarts but those certificates and the ACME account.
 - **The gateway service** holds every setting, serves the admin and sign-in
   pages, and sends the frontend its whole configuration. Anything that asks
   the outside world a question on a timer is its job: it checks each name's

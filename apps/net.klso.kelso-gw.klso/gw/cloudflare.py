@@ -1,5 +1,4 @@
-"""The little of Cloudflare's API that adding a domain and setting its CAA
-record need.
+"""Cloudflare records for domain setup.
 https://developers.cloudflare.com/api/resources/dns/subresources/records/
 """
 
@@ -31,6 +30,17 @@ class Failed(Exception):
 class Zone(NamedTuple):
   id: str
   name: str
+
+
+MARK = "Managed by Kelso gateway"
+
+
+class Address(NamedTuple):
+  kind: str
+  content: str
+  id: str = ""
+  proxied: bool = False
+  comment: str = ""
 
 
 class Listed(NamedTuple):
@@ -131,23 +141,47 @@ class Cloudflare:
       if r["type"] == "CAA" and r["name"].lower() == domain
     ]
 
+  async def addresses(self, zone: Zone, domain: str) -> list[Address]:
+    name = f"*.{domain}"
+    query = urlencode({"name": name, "per_page": PER_PAGE})
+    found = (await self._call("GET", f"/zones/{zone.id}/dns_records?{query}"))["result"]
+    if len(found) >= PER_PAGE:
+      raise Failed(f"{name} has too many records to show here.")
+    return [
+      Address(r["type"], r["content"], r["id"], r["proxied"], r.get("comment") or "")
+      for r in found
+      if r["name"].lower() == name and r["type"] in ("A", "AAAA", "CNAME")
+    ]
+
   async def write(
     self,
     zone: Zone,
     domain: str,
-    ours: Property,
+    ours: Property | None,
     *,
     add: bool,
     change: str | None,
     remove: list[str],
+    addresses: list[Address],
   ) -> None:
     """All of it or none: Cloudflare runs a batch in one transaction."""
-    record = {"type": "CAA", "name": domain, "data": ours._asdict()}
+    record = {"type": "CAA", "name": domain, "data": ours and ours._asdict()}
     batch = {
       "deletes": [{"id": record} for record in remove],
       "patches": [{"id": change, **record}] if change else [],
       "posts": [{"ttl": 1, **record}] if add else [],
     }
+    batch["posts"].extend(
+      {
+        "type": a.kind,
+        "name": f"*.{domain}",
+        "content": a.content,
+        "proxied": False,
+        "ttl": 1,
+        "comment": MARK,
+      }
+      for a in addresses
+    )
     await self._call(
       "POST",
       f"/zones/{zone.id}/dns_records/batch",

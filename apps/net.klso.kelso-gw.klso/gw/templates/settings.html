@@ -7,7 +7,7 @@
 {% if new_key %}
 <div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code><br>It is for this gateway's admin URL, <code class="select-all">{{ admin_url }}</code></div>
 {% endif %}
-{% for name, why in setup_failed %}{{ notice(name ~ " was not added.", why ~ " Its CAA record stays as it was set. Fix the cause, then use Add domain again.", kind="error") }}{% endfor %}
+{% for name, why in setup_failed %}{{ notice(name ~ " was not added.", why ~ " Its DNS records stay as set. Fix the cause, then use Add domain again.", kind="error") }}{% endfor %}
 {% if self_signed %}
 <div class="notice"><b>This gateway's certificates are self-signed.</b> It is running with <code>GW_SELF_SIGNED</code>, which is only for testing.</div>
 {% endif %}
@@ -64,17 +64,23 @@
       {% elif dns.addresses %}<span class="mono">{{ dns.addresses | join(", ") }}</span><span class="sub">{{ dns.name }}</span>
       {% elif dns.error %}{{ status("Lookup failed", "attention") }}<span class="sub">{{ dns.name }}: {{ dns.error }}</span>
       {% else %}<span class="muted">No address</span><span class="sub">{{ dns.name }}</span>{% endif %}
+      {% if loop.first and d.drift %}{{ status("Does not match the relay", "danger") }}<span class="sub">Check this name and use Rewrite DNS records to fix the wildcard.</span>{% endif %}
     </td>
     {% endfor %}
     <td class="wrap">
       {% if not relay_set %}<span class="muted">No relay</span>
-      {% elif d.carried %}{{ status("Yes", "ok") }}<span class="sub">{{ count(d.carried, "name") }} carried</span>
-      {% elif d.offered %}{{ status("Not yet", "attention") }}<span class="sub">{{ count(d.offered, "name") }} waiting: see Relay</span>
-      {% else %}<span class="muted">No</span><span class="sub">No hostname has an Internet grant</span>{% endif %}
+      {% elif d.setting_up %}{{ "Yes" if d.enabled else "No" }}
+      {% else %}
+      <form method="post" action="/admin/domains/{{ d.name }}/relay"><button name="enabled" value="{{ not d.enabled }}" title="Turn the relay {{ 'off' if d.enabled else 'on' }} for {{ d.name }}">{{ "Yes" if d.enabled else "No" }}</button></form>
+      {% if d.enabled %}
+      {% if d.carried %}<span class="sub">{{ count(d.carried, "name") }} carried</span>
+      {% elif d.offered %}<span class="sub">{{ count(d.offered, "name") }} waiting: see Relay</span>
+      {% else %}<span class="sub">No hostname has an Internet grant</span>{% endif %}
+      {% endif %}{% endif %}
     </td>
     <td class="act">
       {% if acme_account and not self_signed and not d.setting_up %}<form method="get" action="/admin/domains/{{ d.name }}/caa">{{ icon_button("Rewrite DNS records for " ~ d.name, "pencil-outline", submit=true) }}</form>{% endif %}
-      <form method="post" action="/admin/domains/delete" data-confirm="Remove {{ d.name }}? The gateway stops serving names under it and renewing its certificate."><input type="hidden" name="name" value="{{ d.name }}">{{ icon_button("Remove " ~ d.name, "delete-outline", danger=true, submit=true, disabled=d.routes > 0) }}</form>
+      <form method="post" action="/admin/domains/delete" {% if not d.enabled or self_signed %}data-confirm="Remove {{ d.name }}? The gateway stops serving names under it and renewing its certificate. {% if not self_signed %}Its CAA record stays in place.{% endif %}"{% endif %}><input type="hidden" name="name" value="{{ d.name }}">{{ icon_button("Remove " ~ d.name, "delete-outline", danger=true, submit=true, disabled=d.routes > 0) }}</form>
     </td></tr>
   {% endfor %}
   </tbody>
@@ -89,9 +95,11 @@
 {% call card("Relay", id="relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
 <form method="post" action="/admin/settings/relay">
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay_address }}" spellcheck="false"></td>
-    <td class="muted wrap">{% if relay_address %}{% else %}<b>Empty: the relay is off.</b> {% endif %}Enter one of this gateway's domains{% if sign_in_domain %}, such as <code>{{ sign_in_domain }}</code>,{% endif %} to find the relay through public DNS on UDP 43010, or enter a host and port such as <code>relay.example.net:43010</code>. Leave empty to turn it off.</td></tr>
-  <tr><td class="field"><input name="limit" type="number" min="1" max="{{ relay_slots }}" value="{{ settings.get('relay_limit', '') }}" placeholder="{{ relay_slots }}" aria-label="Connections at once"></td>
+  <tr><td class="field"><input name="address" aria-label="Relay IPv4 address" value="{{ relay_address }}" spellcheck="false" required></td>
+    <td class="muted wrap">IPv4 address, optionally followed by a UDP port, such as <code>203.0.113.7:43010</code>. The default port is 43010.</td></tr>
+  <tr><td class="field"><input name="ipv6" aria-label="Relay IPv6 address" value="{{ relay_ipv6 }}" spellcheck="false"></td>
+    <td class="muted wrap">Optional IPv6 address. The gateway tries it on the same port if IPv4 fails.</td></tr>
+  <tr><td class="field"><input name="limit" type="number" min="1" max="{{ relay_slots }}" value="{{ relay_limit }}" placeholder="{{ relay_slots }}" aria-label="Connections at once"></td>
     <td class="muted wrap">The most connections from the internet open at once, up to {{ relay_slots }}. Leave empty for all of them. <a href="/admin/manual#limit">How the limit works</a></td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
@@ -119,14 +127,14 @@
 {% if relay_build %}<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
 </details>
-{% endif %}<p>Save the relay's address above. {% if not self_signed %}Check that each domain's CAA record is present, under <a href="#domains">Domains</a>, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
+{% endif %}<p>Save the relay's address above. Under <a href="#domains">Domains</a>, click No in the Relay enabled? column {% if self_signed %}to publish without changing DNS{% else %}to preview the wildcard DNS changes{% endif %}. Your own network’s DNS can still point them here.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>
 {% if relay_status %}
 <div class="card-body">
   {% if relay_status.connected %}<span title="Connected to {{ relay_status.address }} since {{ relay_since | when }}">{{ status("relay connected", "ok") }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}
-  {% if not relay_status.names %}· <span class="muted">Nothing is offered to the relay: no route has an Internet grant.</span>{% endif %}
+  {% if not relay_status.names %}· <span class="muted">Nothing is offered to the relay. Enable it for a domain and give a route an Internet grant.</span>{% endif %}
   {% if relay_status.error %}<div class="sub">{{ relay_status.error }}</div>{% endif %}
   {% for name, problem in relay_problems %}<div class="sub"><b>{{ name }}</b> — {{ problem }}</div>{% endfor %}
 </div>

@@ -8,6 +8,7 @@ import re
 import secrets
 import time
 from datetime import datetime
+from functools import wraps
 from typing import Literal, NamedTuple
 from urllib.parse import urlencode
 
@@ -38,7 +39,6 @@ import apps
 log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
-RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
 BOUNCER = "apps/net.klso.kelso-gw.klso/fe/bouncer"
 # These go into shell commands an operator pastes on another machine.
 KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
@@ -83,22 +83,30 @@ def _certificate_summary(certificates: dict[str, dict]) -> dict:
   }
 
 
-def _relay_address(address: str, domains) -> str:
-  address = address.strip().lower()
-  if not address or address in domains:
-    return address
-  if ":" not in address:
+def _relay_address(address: str, ipv6: str) -> tuple[str, str]:
+  host, sep, port = address.strip().partition(":")
+  if not sep:
+    port = "43010"
+  try:
+    ip = ipaddress.IPv4Address(host)
+    if not re.fullmatch("[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+      raise ValueError
+  except ValueError:
     raise ValueError(
-      "A relay address without a port must be one of this gateway’s domains"
-      + (f": {', '.join(sorted(domains))}." if domains else ", and it has none yet.")
-    )
-  found = RELAY_ADDRESS.fullmatch(address)
-  if not found or not 0 < int(found[2]) < 65536 or not _ip_ok(found[1]):
-    raise ValueError(
-      "A relay address is its host name or IP address and port, such as "
-      "relay.example.net:43010."
-    )
-  return address
+      "A relay address needs an IPv4 address and optional UDP port, such as 203.0.113.7:43010."
+    ) from None
+  ipv6 = ipv6.strip()
+  if ipv6:
+    try:
+      fallback = ipaddress.IPv6Address(ipv6)
+      if fallback.scope_id or fallback.ipv4_mapped:
+        raise ValueError
+    except ValueError:
+      raise ValueError(
+        "Enter an IPv6 address without a port, or leave it empty."
+      ) from None
+    ipv6 = str(fallback)
+  return f"{ip}:{int(port)}", ipv6
 
 
 class RelayBuild(NamedTuple):
@@ -125,16 +133,6 @@ def _relay_command(build: RelayBuild, key: str) -> str:
     "  --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only \\\n"
     f"  -e BOUNCER_KEY={key} \\\n  bouncer"
   )
-
-
-def _ip_ok(host: str) -> bool:
-  if not host.startswith("["):
-    return True
-  try:
-    ipaddress.IPv6Address(host[1:-1])
-  except ValueError:
-    return False
-  return True
 
 
 def _timestamp(rfc3339: str | None) -> float | None:
@@ -626,7 +624,7 @@ def build_admin(gw) -> FastAPI:
     gateways = [f"web gateway {c['name']}" for c in store.connectors()]
     reached = ["direct connections"]
     problems = []
-    if store.settings.get("relay_address"):
+    if store.settings.get("relay_address") and store.relays(host):
       for name in [host, gw.auth_host]:
         if problem := offered.get(name, "not offered yet"):
           problems.append(f"the relay, for {name}: {problem}")
@@ -1061,6 +1059,11 @@ def build_admin(gw) -> FastAPI:
     await gw.push()
     return _done(ACCOUNTS)
 
+  def _relay_ips():
+    return caa_setup.relay_ips(
+      store.settings.get("relay_address", ""), store.settings.get("relay_ipv6", "")
+    )
+
   def _relay_slots() -> int:
     return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
 
@@ -1078,11 +1081,12 @@ def build_admin(gw) -> FastAPI:
       }
     )
 
-  def _settings_page(request, error="", status=200, new_key="", relay_address=None):
+  def _settings_page(request, error="", status=200, new_key="", relay_form=None):
     known = gw.known()
     self_signed = bool(known.get("self_signed"))
     relay_build = _relay_build(cfg.kelso_source, cfg.kelso_commit)
     saved_relay = store.settings.get("relay_address", "")
+    relay_form = relay_form or {}
     raw_relay_status = known.get("relay")
     relay_status = (
       raw_relay_status
@@ -1096,13 +1100,24 @@ def build_admin(gw) -> FastAPI:
     looked_up = {d["name"]: d for d in known.get("domains") or []}
     routed = collections.Counter(store.domain_of(row["host"]) for row in store.routes())
     domains = []
-    for name in sorted({*store.domains, *gw.setting_up}):
+    expected = {a.content for a in _relay_ips()}
+    configured = store.domains | gw.setting_up
+    for name in sorted(configured):
       found = looked_up.get(name, {})
+      web_dns = found.get("web_dns") or {}
+      enabled = configured[name].relay
       offered = [n for n in names if store.domain_of(n["name"]) == name]
       domains.append(
         {
           "name": name,
           "setting_up": name in gw.setting_up,
+          "enabled": enabled,
+          "drift": not self_signed
+          and enabled
+          and expected
+          and web_dns.get("name")
+          and not web_dns.get("error")
+          and set(web_dns["addresses"]) != expected,
           "certificate": _domain_certificate(known, name),
           "caa": found.get("caa", ""),
           "caa_problem": found.get("caa_problem", ""),
@@ -1141,7 +1156,9 @@ def build_admin(gw) -> FastAPI:
       extra_lan_subnets=cfg.extra_lan_subnets,
       relay_set=bool(saved_relay),
       relay_slots=_relay_slots(),
-      relay_address=saved_relay if relay_address is None else relay_address,
+      relay_address=relay_form.get("address", saved_relay),
+      relay_ipv6=relay_form.get("ipv6", store.settings.get("relay_ipv6", "")),
+      relay_limit=relay_form.get("limit", store.settings.get("relay_limit", "")),
       relay_key=store.settings["relay_key"],
       relay_build=relay_build,
       relay_command=relay_build
@@ -1212,6 +1229,21 @@ def build_admin(gw) -> FastAPI:
       )
     return ""
 
+  # Two confirmations must not both read the old DNS and then overwrite each other.
+  changing_dns = asyncio.Lock()
+
+  def dns_change(action):
+    @wraps(action)
+    async def change(request, **fields):
+      if changing_dns.locked():
+        return _settings_page(
+          request, "Another DNS change is in progress. Try again when it finishes.", 409
+        )
+      async with changing_dns:
+        return await action(request, **fields)
+
+    return change
+
   # A self-signed gateway has no CA to prove a domain to, so no token either.
   @admin.post("/admin/domains")
   async def add_domain(request: Request, name: str = Form("")):
@@ -1257,8 +1289,28 @@ def build_admin(gw) -> FastAPI:
     offers[offer] = (now + OFFER_SECONDS, token, zones)
     return _done(f"/admin/domains/new/{offer}")
 
+  async def _dns_plan(client, zone, name, target, issuer="", account=""):
+    listed = await client.caa(zone, name) if issuer else []
+    previous = _relay_ips() if target is not None else None
+    addresses = await client.addresses(zone, name) if previous else []
+    return caa_setup.make_plan(
+      name,
+      zone,
+      listed,
+      issuer,
+      account,
+      addresses=addresses,
+      target=target,
+      previous=previous,
+    ), listed
+
   async def _new_domain_page(
-    request, offer: str, zone: str, prefix: str, confirmed: str | None = None
+    request,
+    offer: str,
+    zone: str,
+    prefix: str,
+    relay: bool,
+    confirmed: str | None = None,
   ):
     """Step two of Add domain: what setting up the chosen name would change,
     done too if confirmed is the digest of it."""
@@ -1273,7 +1325,14 @@ def build_admin(gw) -> FastAPI:
       )
     zone = zone or (zones[0].name if len(zones) == 1 else "")
     prefix = prefix.strip().lower().strip(".")
-    shown = {"offer": offer, "zones": zones, "zone": zone, "prefix": prefix}
+    shown = {
+      "relay_set": bool(_relay_ips()),
+      "relay": relay,
+      "offer": offer,
+      "zones": zones,
+      "zone": zone,
+      "prefix": prefix,
+    }
 
     def page(error="", status=200, **context):
       return _admin_page(
@@ -1301,9 +1360,11 @@ def build_admin(gw) -> FastAPI:
       return page(f"{problem[0].upper()}{problem[1:]}.", 400)
     client = gw.cloudflare(token)
     try:
-      listed = await client.caa(held, name)
-      plan = caa_setup.make_plan(name, held, listed, issuer, account)
-      shown |= {"plan": plan, "adding": name, "replaces": replaces}
+      enabled = store.domains[name].relay if replaces else relay and bool(_relay_ips())
+      plan, _ = await _dns_plan(
+        client, held, name, _relay_ips() if enabled else None, issuer, account
+      )
+      shown |= {"plan": plan, "adding": name, "replaces": replaces, "enabled": enabled}
       if confirmed is None:
         return page(web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       if confirmed != plan.digest:
@@ -1314,33 +1375,37 @@ def build_admin(gw) -> FastAPI:
         return _done("/admin/settings#domains")
       if not plan.done:
         await caa_setup.write(client, plan)
-        log.info("CAA record set domain=%s", name)
+        log.info("DNS records set domain=%s", name)
     except Failed as e:
       if confirmed is not None:
         offers.setdefault(offer, (ends, token, zones))
-      return page(str(e), 502)
+      return page(str(e), 502, plan=None)
     if replaces:
-      store.put_domain(name, token)
+      store.put_domain(name, token, enabled)
       log.info("domain token replaced name=%s", name)
     else:
       gw.setup_failed.pop(name, None)
-      gw.setting_up[name] = token
+      gw.setting_up[name] = db.Domain(token, enabled)
       log.info("domain being set up name=%s", name)
     return await _pushed(request, "/admin/settings#domains", _settings_page)
 
   @admin.get("/admin/domains/new/{offer}")
-  async def new_domain(request: Request, offer: str, zone: str = "", prefix: str = ""):
-    return await _new_domain_page(request, offer, zone, prefix)
+  async def new_domain(
+    request: Request, offer: str, zone: str = "", prefix: str = "", relay: bool = False
+  ):
+    return await _new_domain_page(request, offer, zone, prefix, relay)
 
   @admin.post("/admin/domains/new/{offer}")
+  @dns_change
   async def set_up_domain(
     request: Request,
     offer: str,
     zone: str = Form(""),
     prefix: str = Form(""),
+    relay: bool = Form(False),
     plan: str = Form(""),
   ):
-    return await _new_domain_page(request, offer, zone, prefix, plan)
+    return await _new_domain_page(request, offer, zone, prefix, relay, plan)
 
   # Reads only: nothing is written and no certificate is asked for.
   @admin.post("/admin/domains/recheck")
@@ -1385,7 +1450,7 @@ def build_admin(gw) -> FastAPI:
         request,
         "caa.html",
         status,
-        title=f"CAA record for {name}",
+        title=f"DNS records for {name}",
         here="/admin/settings",
         back="/admin/settings#domains",
         error=error,
@@ -1403,7 +1468,7 @@ def build_admin(gw) -> FastAPI:
       return _settings_page(
         request, f"{name} is not one of this gateway's domains.", 404
       )
-    status, token = gw.frontend.status or {}, store.domains[name]
+    status, token = gw.frontend.status or {}, store.domains[name].token
     if why := caa_setup.refusal(bool(status.get("self_signed")), token):
       return page(why, 400)
     issuer, account, problem = await gw.lookups.ca(status)
@@ -1413,8 +1478,14 @@ def build_admin(gw) -> FastAPI:
     client = gw.cloudflare(token)
     try:
       zone = await client.zone(name)
-      listed = await client.caa(zone, name)
-      plan = caa_setup.make_plan(name, zone, listed, issuer, account)
+      plan, listed = await _dns_plan(
+        client,
+        zone,
+        name,
+        _relay_ips() if store.domains[name].relay else None,
+        issuer,
+        account,
+      )
       step = caa_setup.step(confirmed, plan)
       if step is caa_setup.Step.APPLY:
         await caa_setup.write(client, plan)
@@ -1440,11 +1511,13 @@ def build_admin(gw) -> FastAPI:
         return page(why, 409, **shown)
       case caa_setup.Step.APPLY:
         log.info(
-          "CAA record set domain=%s added=%s changed=%s removed=%s",
+          "DNS records set domain=%s added=%s changed=%s removed=%s wildcard_added=%d wildcard_removed=%d",
           name,
           plan.ours if plan.add else "-",
           f"{plan.change.says} to {plan.ours}" if plan.change else "-",
           ", ".join(str(r.record.says) for r in plan.remove) or "-",
+          len(plan.publish),
+          len(plan.withdraw),
         )
         await gw.look_up(afresh=True, domain=name)
         certificate = _domain_certificate(gw.known(), name)
@@ -1455,14 +1528,87 @@ def build_admin(gw) -> FastAPI:
     return await _caa_page(request, name)
 
   @admin.post("/admin/domains/{name}/caa")
+  @dns_change
   async def set_caa(request: Request, name: str, plan: str = Form("")):
     return await _caa_page(request, name, plan)
 
+  async def _relay_changes(request, title, fields, domains, target, confirmed):
+    plans = []
+    written = []
+    try:
+      for name, domain in sorted(domains.items()):
+        client = gw.cloudflare(domain.token)
+        zone = await client.zone(name)
+        plan, _ = await _dns_plan(client, zone, name, target)
+        plans.append((client, plan))
+      digest = caa_setup.digest(
+        [request.url.path, fields, [p.digest for _, p in plans]]
+      )
+      if confirmed != digest:
+        return _admin_page(
+          request,
+          "caa.html",
+          409 if confirmed else 200,
+          title=title,
+          here="/admin/settings",
+          back="/admin/settings#domains",
+          plans=[p for _, p in plans],
+          fields=fields,
+          digest=digest,
+          error="The records changed after they were shown to you, so nothing was done."
+          if confirmed
+          else "",
+        )
+      for client, plan in plans:
+        name = plan.domain
+        if not plan.done:
+          await caa_setup.write(client, plan)
+          written.append(plan.domain)
+    except Failed as e:
+      changed = (
+        f" DNS changed for {', '.join(written)}. Save again to finish."
+        if written
+        else ""
+      )
+      return _settings_page(request, f"{name}: {e}{changed}", 502, relay_form=fields)
+
+  @admin.post("/admin/domains/{name}/relay")
+  @dns_change
+  async def domain_relay(
+    request: Request, name: str, enabled: bool = Form(), plan: str = Form("")
+  ):
+    domain = store.domains.get(name)
+    self_signed = (gw.frontend.status or {}).get("self_signed")
+    if not domain or not _relay_ips() or (not domain.token and not self_signed):
+      return _settings_page(
+        request, "Choose a domain with a DNS token and save a relay address first.", 400
+      )
+    if enabled != domain.relay:
+      title = f"Turn the relay {'on' if enabled else 'off'} for {name}?"
+      if not self_signed and (
+        page := await _relay_changes(
+          request,
+          title,
+          {"enabled": str(enabled)},
+          {name: domain},
+          _relay_ips() if enabled else [],
+          plan,
+        )
+      ):
+        return page
+      store.put_domain(name, domain.token, enabled)
+      log.info("domain relay set name=%s enabled=%s", name, enabled)
+      gw.lookups.expire(name)
+    return await _pushed(request, "/admin/settings#domains", _settings_page)
+
   @admin.post("/admin/domains/delete")
-  async def delete_domain(request: Request, name: str = Form()):
-    if gw.setting_up.pop(name, None) is not None:
-      log.info("domain setup cancelled name=%s", name)
-      return await _pushed(request, "/admin/settings", _settings_page)
+  @dns_change
+  async def delete_domain(request: Request, name: str = Form(), plan: str = Form("")):
+    domain = (store.domains | gw.setting_up).get(name)
+    if not domain:
+      return _settings_page(
+        request, f"{name} is not one of this gateway's domains.", 404
+      )
     hosts = [
       row["host"] for row in store.routes() if store.domain_of(row["host"]) == name
     ]
@@ -1472,10 +1618,6 @@ def build_admin(gw) -> FastAPI:
         raise ValueError(
           f"{name} still has routes: {', '.join(hosts)}. Remove them first, on "
           "Apps or with `kelso unload` for an app kelso runs."
-        )
-      if store.settings.get("relay_address") == name:
-        raise ValueError(
-          f"The relay is found through {name}. Change the relay address first."
         )
       if name == store.sign_in_domain and (others or store.connectors()):
         raise ValueError(
@@ -1488,25 +1630,73 @@ def build_admin(gw) -> FastAPI:
         )
     except ValueError as e:
       return _settings_page(request, str(e), 400)
-    store.delete_domain(name)
+    if (
+      domain.relay
+      and domain.token
+      and _relay_ips()
+      and not (gw.frontend.status or {}).get("self_signed")
+    ):
+      if page := await _relay_changes(
+        request, f"Remove {name}?", {"name": name}, {name: domain}, [], plan
+      ):
+        return page
+    if gw.setting_up.pop(name, None) is None:
+      store.delete_domain(name)
     log.info("domain removed name=%s", name)
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay")
-  async def set_relay(request: Request, address: str = Form(""), limit: str = Form("")):
+  @dns_change
+  async def set_relay(
+    request: Request,
+    address: str = Form(""),
+    ipv6: str = Form(""),
+    limit: str = Form(""),
+    plan: str = Form(""),
+  ):
     limit = limit.strip()
     most = _relay_slots()
     try:
-      address = _relay_address(address, store.domains)
+      address, ipv6 = _relay_address(address, ipv6)
       if limit and not (limit.isdecimal() and 1 <= int(limit) <= most):
         raise ValueError(
           f"Connections at once is a number from 1 to {most}, or empty for all {most}."
         )
     except ValueError as e:
-      return _settings_page(request, str(e), 400, relay_address=address)
-    store.set_setting("relay_address", address)
-    store.set_setting("relay_limit", limit)
-    log.info("relay set address=%s limit=%s", address or "-", limit or "-")
+      return _settings_page(
+        request,
+        str(e),
+        400,
+        relay_form={"address": address, "ipv6": ipv6, "limit": limit},
+      )
+    enabled = {
+      name: d
+      for name, d in (store.domains | gw.setting_up).items()
+      if d.relay and d.token
+    }
+    previous, target = _relay_ips(), caa_setup.relay_ips(address, ipv6)
+    if (
+      enabled
+      and previous
+      and target != previous
+      and not (gw.frontend.status or {}).get("self_signed")
+    ):
+      if page := await _relay_changes(
+        request,
+        "Change the relay address?",
+        {"address": address, "ipv6": ipv6, "limit": limit},
+        enabled,
+        target,
+        plan,
+      ):
+        return page
+    with store._tx():
+      store.set_setting("relay_address", address)
+      store.set_setting("relay_ipv6", ipv6)
+      store.set_setting("relay_limit", limit)
+    if target != previous:
+      gw.lookups.expire()
+    log.info("relay set address=%s limit=%s", address, limit or "-")
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay-key")

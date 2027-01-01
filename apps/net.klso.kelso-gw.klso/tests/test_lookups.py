@@ -346,14 +346,17 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
     "a.example.com", "a", "example.com", "10.0.0.5", 1, "http", None, "kelso"
   )
   set_network(gateway.policy, "a", "a.example.com", scope="any", grant="pass")
-  store.set_setting("relay_address", "r.test:4443")
+  store.set_setting("relay_address", "192.0.2.1:4443")
   fake_frontend.acme_account = ACME_ACCOUNT
   look(gateway)
   relay = fake_frontend.config["relay"]
-  assert relay["names"] == [] and relay["address"] == "r.test:4443"
+  assert relay["names"] == [] and relay["address"] == "192.0.2.1:4443"
   # Still on the internet another way, such as through a web gateway.
   assert fake_frontend.config["hosts"][0]["internet"]
   fake_dns.caa = {"example.com": [GOOD_CAA]}
+  look(gateway)
+  assert fake_frontend.config["relay"]["names"] == []
+  store.put_domain("example.com", "t", relay=True)
   look(gateway)
   assert fake_frontend.config["relay"]["names"] == ["a.example.com", "home.example.com"]
   # Nothing more is sent while nothing changes.

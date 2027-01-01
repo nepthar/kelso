@@ -309,13 +309,9 @@ def check_records(
 
 async def public_addresses(ask, name: str) -> list[str]:
   """Where name points for the internet, through any alias."""
-  found, problems = [], []
+  found = []
   for kind in ("A", "AAAA"):
-    try:
-      answer = await ask(name, kind)
-    except Unread as e:
-      problems.append(str(e))
-      continue
+    answer = await ask(name, kind)
     if answer.rcode() == dns.rcode.NXDOMAIN:
       break
     found += [
@@ -324,8 +320,6 @@ async def public_addresses(ask, name: str) -> list[str]:
       if rrset.rdtype == dns.rdatatype.from_text(kind)
       for rdata in rrset
     ]
-  if not found and problems:
-    raise Unread("; ".join(problems))
   return found
 
 
