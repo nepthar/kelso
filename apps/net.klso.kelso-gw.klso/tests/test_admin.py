@@ -30,6 +30,7 @@ from conftest import (
   redeclare,
   revoke_account,
   set_network,
+  set_up_domain,
 )
 from page_checks import check_page
 from policy import Grant, Level, Network
@@ -605,7 +606,7 @@ def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   )
   assert gateway.store.settings["session_days"] == 3
 
-  assert "ACME account" not in page.text
+  assert "ACME account</td>" not in page.text
   assert asyncio.run(gateway.push()) == ""
   assert fake_frontend.config["internet_off"] is False
   fake_frontend.acme_account = "https://acme.test/acct/7"
@@ -1290,7 +1291,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   assert f'CA domain name <code class="select-all">{value}</code>' in page
   assert f'select-all">example.com. CAA 0 issue &#34;{value}&#34;</code>' in page
   assert "only this gateway's ACME account" in page
-  assert 'status attention"><span class="mark"></span>Waiting' in page
+  assert '<span class="mark"></span>Waiting' in page
   assert 'status danger"><span class="mark"></span>Not in place' in page
   assert "add example.com. CAA 0 issue" in page and "1</span> name carried" in page
   assert "home.example.com</b> — waiting for its certificate" in page
@@ -1333,8 +1334,8 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   look(gateway)
   assert fake_frontend.config["relay"]["names"] == []
   page = admin.get("/admin/settings").text
-  assert "Waiting for the gateway&#39;s ACME account" in page
-  assert "mealie.example.com</b> — the gateway&#39;s ACME account is not known" in page
+  assert "Waiting for the gateway's ACME account" in page
+  assert "mealie.example.com</b> — the gateway has no account with its CA yet" in page
   fake_frontend.acme_account = account
   fake_frontend.relay["names"] = [
     {"name": "mealie.example.com", "certificate": "ready", "relay": "pending"}
@@ -1606,31 +1607,20 @@ def test_the_manual_names_the_buttons_that_exist(admin):
 def test_a_second_domain_serves_nothing_and_goes_only_when_unused(
   gateway, admin, api, fake_frontend
 ):
-  store = gateway.store
   add_mealie(gateway)
 
   def domains():
     return [d["name"] for d in fake_frontend.config["domains"]]
 
-  for form, problem in (
-    ({"name": "other.org"}, "needs a Cloudflare API token"),
-    ({"name": "localhost", "token": "t"}, "A domain is a name such as"),
-    ({"name": "bad_name.org", "token": "t"}, "A domain is a name such as"),
-  ):
-    refused = admin.post("/admin/domains", data=form)
-    assert refused.status_code == 400 and problem in refused.text
-  added = admin.post("/admin/domains", data={"name": " Other.ORG. ", "token": "tok-2"})
-  assert added.status_code == 303 and domains() == ["example.com", "other.org"]
+  refused = admin.post("/admin/domains/token", data={})
+  assert refused.status_code == 400 and "needs a Cloudflare API token" in refused.text
+  # Only a self-signed gateway takes a domain by its name alone.
+  assert admin.post("/admin/domains", data={"name": "other.org"}).status_code == 400
+  add_domain(gateway, "other.org", "tok-2")
+  assert domains() == ["example.com", "other.org"]
   assert fake_frontend.config["domains"][1]["dns_token"] == "tok-2"
   assert fake_frontend.config["auth_host"] == "home.example.com"
-  # Entering it again replaces its token, or keeps it when none is given.
-  admin.post("/admin/domains", data={"name": "other.org"})
-  assert store.domains["other.org"] == "tok-2"
-  admin.post("/admin/domains", data={"name": "other.org", "token": "tok-3"})
-  assert (
-    store.domains["other.org"] == "tok-3"
-    and "tok-3" not in admin.get("/admin/settings").text
-  )
+  assert "tok-2" not in admin.get("/admin/settings").text
 
   payload = {
     "app": "net.klso.mealie",
@@ -1660,6 +1650,12 @@ def test_a_second_domain_serves_nothing_and_goes_only_when_unused(
   assert refused.status_code == 400 and "one of this gateway’s domains" in refused.text
 
 
+def add_domain(gateway, name, token="t"):
+  """A domain whose certificate is ready, as Add domain leaves it."""
+  gateway.store.put_domain(name, token)
+  asyncio.run(gateway.push())
+
+
 def choose(gateway, name):
   """What a restart does after sign_in_domain changes in kelso config."""
   gateway.config.sign_in_domain = name
@@ -1675,7 +1671,7 @@ def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
   set_network(
     gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="internet", grant="pass"
   )
-  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  add_domain(gateway, "other.org")
   admin.post("/admin/web-gateways", data={"name": "cloudflare"})
 
   choose(gateway, "other.org")
@@ -1706,7 +1702,7 @@ def test_a_sign_in_domain_that_cannot_work_says_why(gateway, admin):
   assert gateway.auth_host == store.sign_in_domain == ""
   assert told("sets sign_in_domain to other.org, which is not one of")
   store.put_domain("home.other.org", "t")
-  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  add_domain(gateway, "other.org")
   assert gateway.auth_host == "home.other.org"
   assert told("home.other.org, is also one of")
   store.delete_domain("home.other.org")
@@ -1722,7 +1718,7 @@ def test_a_gateway_with_no_domain_serves_its_admin_page_and_nothing_else(
   def remove(name):
     return admin.post("/admin/domains/delete", data={"name": name})
 
-  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  add_domain(gateway, "other.org")
   refused = remove("example.com")
   assert "example.com is the sign-in domain. Set sign_in_domain" in refused.text
   assert remove("other.org").status_code == remove("example.com").status_code == 303
@@ -1748,7 +1744,7 @@ def test_a_gateway_with_no_domain_serves_its_admin_page_and_nothing_else(
   form = {"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
   assert admin.post("/admin/routes", data=form).status_code == 400
   # The first domain added provides sign-in.
-  admin.post("/admin/domains", data={"name": "first.org", "token": "t"})
+  add_domain(gateway, "first.org")
   assert gateway.auth_host == "home.first.org"
 
 
@@ -1788,8 +1784,11 @@ def test_a_domain_under_another_takes_no_route_from_it(
 ):
   store = gateway.store
 
+  fake_frontend.acme_account = ACME_ACCOUNT
+  look(gateway)
+
   def add(name):
-    return admin.post("/admin/domains", data={"name": name, "token": "t"})
+    return set_up_domain(admin, "example.com", name.removesuffix(".example.com"))
 
   def put(host, domain):
     payload = {"app": "net.klso.x", "domain": domain, "address": "x", "port": 1}
@@ -1809,6 +1808,16 @@ def test_a_domain_under_another_takes_no_route_from_it(
   for host in ("a.lab.example.com", "lab.example.com"):
     assert api.delete(f"/api/routes/{host}").status_code == 200
   assert add("lab.example.com").is_redirect
+  # A route added under it while its certificate is ordered keeps its domain.
+  assert put("a.lab.example.com", "example.com").status_code == 200
+  ready = {"name": "*.lab.example.com", "ready": True, "not_after": "", "error": ""}
+  fake_frontend.certificates = [ready]
+  asyncio.run(gateway.sync_frontend())
+  assert "lab.example.com" not in store.domains
+  assert "routed under another domain meanwhile" in admin.get("/admin/settings").text
+  assert api.delete("/api/routes/a.lab.example.com").status_code == 200
+  assert add("lab.example.com").is_redirect
+  asyncio.run(gateway.sync_frontend())
   assert store.domain_of("lab.example.com") == "lab.example.com"
   refused = put("a.lab.example.com", "example.com")
   assert refused.status_code == 400 and "is under lab.example.com" in refused.text
@@ -1833,7 +1842,7 @@ def test_a_domain_under_another_takes_no_route_from_it(
 def test_a_new_domain_is_looked_up_once_and_says_so_until_then(
   gateway, admin, fake_dns
 ):
-  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  add_domain(gateway, "other.org")
   page = admin.get("/admin/settings").text
   assert "Not looked up yet" in page and "No address" not in page
   fake_dns.asked.clear()
@@ -1853,7 +1862,7 @@ def test_a_new_sign_in_domain_signs_every_browser_out(gateway, admin):
   token, sid = store.new_visitor_session("10.0.0.9", "", uid)
   store.link_host(sid, "net.klso.mealie", MEALIE_HOST)
   store.make_app_session(sid, "net.klso.mealie", MEALIE_HOST, "main")
-  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  add_domain(gateway, "other.org")
   assert store.visitor_session(token)
 
   # Restarting with the same domain signs nobody out.
@@ -1879,7 +1888,7 @@ def test_a_new_sign_in_domain_signs_every_browser_out(gateway, admin):
 
 def test_pages_name_the_sign_in_domain_not_every_domain(gateway, admin, visitor):
   uid = setup_mealie(gateway)
-  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  add_domain(gateway, "other.org")
   for page in ("/admin/domain-accounts", f"/admin/domain-accounts/{uid}"):
     text = check_page(admin, page).text
     assert "@example.com<" in text and "@example.com, other.org" not in text

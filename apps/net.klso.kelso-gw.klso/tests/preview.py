@@ -59,13 +59,6 @@ fake = FakeFrontend()
 fake.acme_account = "https://acme-v02.api.letsencrypt.org/acme/acct/123456"
 fake.certificates = [
   {
-    "name": "example.com",
-    "ready": True,
-    "issuer": "Let's Encrypt R11",
-    "not_after": "2027-03-01T00:00:00Z",
-    "error": "",
-  },
-  {
     "name": "*.example.com",
     "ready": True,
     "issuer": "Let's Encrypt R11",

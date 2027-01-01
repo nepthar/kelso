@@ -281,29 +281,27 @@ def test_an_answer_is_asked_again_in_a_minute_until_it_needs_nothing_then_hourly
   assert not found._found and not found._due
 
 
-def test_what_is_asked_follows_the_relay_the_ca_and_the_account():
+def test_what_is_asked_follows_the_ca_and_the_account():
   found = lookups.Lookups(ask=zone({}), identity=lambda _: CA)
   status = {"acme_account": ACME_ACCOUNT, "acme_directory": ACME_DIRECTORY}
   probes = {"example.com": "home.example.com"}
   dns_only = [("web", "home.example.com"), ("lan", "home.example.com")]
-  # Only a relay needs CAA records.
-  assert found.questions(status, probes, ["a.example.com"], False) == dns_only
-  assert found.questions({"self_signed": True}, probes, [], True) == dns_only
-  asked = found.questions(status, probes, ["a.example.com"], True)
+  assert found.questions({"self_signed": True}, probes, []) == dns_only
+  asked = found.questions(status, probes, ["a.example.com"])
   assert asked == [*dns_only, ("issuer", ACME_DIRECTORY)]
   # The CA's name is only not looked up yet: nothing is wrong.
   assert found.caa(status, "a.example.com") == {"state": "", "problem": ""}
-  row = found.domain(status, "example.com", "home.example.com", True)
+  row = found.domain(status, "example.com", "home.example.com")
   assert row["caa_record"] == "" and row["web_dns"]["name"] == ""
   asyncio.run(found.look(asked))
-  asked = found.questions(status, probes, ["a.example.com"], True)
+  asked = found.questions(status, probes, ["a.example.com"])
   assert asked[3:] == [
     ("caa", "a.example.com", CA, ACME_ACCOUNT),
     ("caa", "example.com", CA, ACME_ACCOUNT),
   ]
   assert found.caa(status, "a.example.com") == {"state": "", "problem": ""}
   assert found.caa({"self_signed": True}, "a.example.com")["state"] == "ok"
-  assert "not known yet" in found.caa({}, "a.example.com")["problem"]
+  assert "no account with its CA yet" in found.caa({}, "a.example.com")["problem"]
   # A new account is another question, so what passed for the old one is gone.
   found._found[("caa", "a.example.com", CA, ACME_ACCOUNT)] = {
     "state": "ok",
@@ -335,7 +333,7 @@ def test_a_ca_that_names_no_caa_identity_is_said():
     (cut_off, "IncompleteRead"),
   ):
     found = lookups.Lookups(ask=zone({}), identity=identity)
-    asyncio.run(found.look(found.questions(status, {}, [], True)))
+    asyncio.run(found.look(found.questions(status, {}, [])))
     caa = found.caa(status, "a.example.com")
     assert caa["state"] == "unknown" and why in caa["problem"]
 
@@ -370,15 +368,18 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   assert fake_frontend.config["relay"]["names"] == ["a.example.com", "home.example.com"]
 
 
-def test_recheck_dns_looks_now_then_asks_for_certificates(
+def test_recheck_dns_only_looks_and_a_retry_needs_the_caa_record(
   gateway, admin, fake_frontend, fake_dns
 ):
+  retry = ("POST", "/certificates/retry")
+  fake_frontend.acme_account = ACME_ACCOUNT
   fake_frontend.certificates = [
-    {"name": "example.com", "ready": False, "issuer": "", "not_after": "", "error": "x"}
+    {"name": "*.example.com", "ready": False, "not_after": "", "error": "x"}
   ]
   look(gateway)
   page = admin.get("/admin/settings").text
-  assert "does not try again by itself" in page and "/admin/domains/recheck" in page
+  assert "does not try again by itself" in page
+  assert "/admin/domains/recheck" in page and "/admin/domains/example.com/retry" in page
 
   # Answered already, so not due for an hour.
   fake_dns.asked.clear()
@@ -386,9 +387,18 @@ def test_recheck_dns_looks_now_then_asks_for_certificates(
   assert fake_dns.asked == []
   fake_frontend.calls.clear()
   pressed = admin.post("/admin/domains/recheck")
-  assert pressed.status_code == 303 and pressed.headers["location"] == "/admin/settings"
-  assert fake_dns.asked and ("POST", "/certificates/retry") in fake_frontend.calls
+  assert pressed.status_code == 303 and fake_dns.asked
+  assert retry not in fake_frontend.calls
+
+  # The CA would refuse, and it allows few failures.
+  refused = admin.post("/admin/domains/example.com/retry")
+  assert refused.status_code == 409 and "CAA record is not in place" in refused.text
+  assert retry not in fake_frontend.calls
+  fake_dns.caa = {"example.com": [GOOD_CAA]}
+  assert admin.post("/admin/domains/example.com/retry").status_code == 303
+  assert retry in fake_frontend.calls
+  assert admin.post("/admin/domains/other.test/retry").status_code == 404
 
   fake_frontend.down = True
-  failed = admin.post("/admin/domains/recheck")
-  assert failed.status_code == 502 and "no certificate was asked for" in failed.text
+  failed = admin.post("/admin/domains/example.com/retry")
+  assert failed.status_code == 502 and "No certificate was asked for" in failed.text

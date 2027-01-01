@@ -1,12 +1,13 @@
 {% extends "frame.html" %}
 {% from "macros.html" import command_dialog, count %}
-{% from "shared.html" import card, empty, icon_button, notice, status %}
+{% from "shared.html" import card, empty, icon_button, notice, out, status %}
 {% block toolbar %}{{ command_dialog("Add domain", "domain-dialog", "plus-box-outline") }}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{{ command_dialog("New web gateway", "web-gateway-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
 {% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
 {% if new_key %}
 <div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code><br>It is for this gateway's admin URL, <code class="select-all">{{ admin_url }}</code></div>
 {% endif %}
+{% for name, why in setup_failed %}{{ notice(name ~ " was not added.", why ~ " Its CAA record stays as it was set. Fix the cause, then use Add domain again.", kind="error") }}{% endfor %}
 {% if self_signed %}
 <div class="notice"><b>This gateway's certificates are self-signed.</b> It is running with <code>GW_SELF_SIGNED</code>, which is only for testing.</div>
 {% endif %}
@@ -46,18 +47,16 @@
     <td class="wrap">
       {% set c = d.certificate %}
       {% if c.state == "ready" %}{{ status("Ready", "ok", "Until " ~ c.until) }}
-      {% elif c.state == "failed" %}{{ status("Failed", "danger") }}<span class="sub">The gateway does not try again by itself. Fix the cause, then use Recheck DNS.</span>
-      {% else %}{{ status("Waiting", "attention") }}<span class="sub">For {{ c.waiting | join(", ") }}</span>{% endif %}
+      {% elif c.state == "failed" %}{{ status("Failed", "danger") }} {% if not d.setting_up %}<form class="inline" method="post" action="/admin/domains/{{ d.name }}/retry">{{ icon_button("Retry the certificate for " ~ d.name, "refresh", submit=true) }}</form><span class="sub">The gateway does not try again by itself. Fix the cause, then retry. It asks only when the CAA record is in place.</span>{% endif %}
+      {% else %}{{ status("Waiting", "attention", "Cert has been requested and is setting up. This should only take a few minutes") }}<span class="sub">For {{ c.waiting | join(", ") }}</span>{% endif %}
       {% for name, problem in c.problems %}<span class="sub">{{ name }}: {{ problem }}</span>{% endfor %}
     </td>
     <td class="wrap">
       {% if self_signed %}<span class="muted">Not needed</span>
-      {% elif not relay_set %}<span class="muted">Not checked</span><span class="sub">Needed only with a relay</span>
       {% elif d.caa == "ok" %}{{ status("Present", "ok") }}
       {% elif d.caa == "wrong" %}{{ status("Not in place", "danger") }}<span class="sub">{{ d.caa_problem }}</span>
       {% elif d.caa == "unknown" %}{{ status("Could not check", "attention") }}<span class="sub">{{ d.caa_problem }}</span>
       {% else %}<span class="muted">Not checked yet</span>{% endif %}
-      {% if acme_account and not self_signed %}<span class="sub"><a href="/admin/domains/{{ d.name }}/caa">Set up CAA record</a></span>{% endif %}
     </td>
     {% for dns in (d.web_dns, d.lan_dns) %}
     <td class="wrap">
@@ -74,15 +73,16 @@
       {% else %}<span class="muted">No</span><span class="sub">No hostname has an Internet grant</span>{% endif %}
     </td>
     <td class="act">
+      {% if acme_account and not self_signed and not d.setting_up %}<form method="get" action="/admin/domains/{{ d.name }}/caa">{{ icon_button("Rewrite DNS records for " ~ d.name, "pencil-outline", submit=true) }}</form>{% endif %}
       <form method="post" action="/admin/domains/delete" data-confirm="Remove {{ d.name }}? The gateway stops serving names under it and renewing its certificate."><input type="hidden" name="name" value="{{ d.name }}">{{ icon_button("Remove " ~ d.name, "delete-outline", danger=true, submit=true, disabled=d.routes > 0) }}</form>
     </td></tr>
   {% endfor %}
   </tbody>
 </table></div>
-<div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button>Recheck DNS</button></form><span class="muted">Looks up DNS and CAA records now, and tries once more for each certificate that is not ready. Reload this page after a minute to see how it went.</span></div>
+<div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button>Recheck DNS</button></form><span class="muted">Looks up every domain's DNS and CAA records now. It changes nothing: Rewrite DNS records, in a domain's row, puts its records right.</span></div>
 <p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. Both are looked up again each hour once they answer. A domain that still has routes cannot be removed.</p>
 {% else %}
-{{ empty("No domain yet, so nothing is served. Add domain starts with a name such as example.com and a Cloudflare API token for it.") }}
+{{ empty("No domain yet, so nothing is served. Add domain starts with a Cloudflare API token for the domain." if not self_signed else "No domain yet, so nothing is served. Add domain starts with a name such as example.com.") }}
 {% endif %}
 {% endcall %}
 
@@ -119,7 +119,7 @@
 {% if relay_build %}<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
 </details>
-{% endif %}<p>Save the relay's address above. {% if not self_signed %}Use <b>Set up CAA record</b> for each domain, under <a href="#domains">Domains</a>, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
+{% endif %}<p>Save the relay's address above. {% if not self_signed %}Check that each domain's CAA record is present, under <a href="#domains">Domains</a>, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>
@@ -136,12 +136,13 @@
 {% endif %}
 {% endcall %}
 
-{% if acme_account or (domains and relay_set and not self_signed) %}
+{% if acme_account or acme_problem or (domains and not self_signed) %}
 {% call card("Certificates", note="Who may get a certificate for this gateway's domains") %}
 <div class="scroll"><table class="kv"><tbody>
-  {% if acme_account %}<tr><td class="key">ACME account</td><td class="mono wrap select-all">{{ acme_account }}</td></tr>{% endif %}
-  {% if relay_set and not self_signed %}{% for d in domains %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
-    <div><a href="/admin/domains/{{ d.name }}/caa">Set up CAA record</a> <span class="muted">does this in Cloudflare for you, after showing what it would change. By hand:</span></div>
+  {% if acme_account %}<tr><td class="key">ACME account</td><td class="mono wrap select-all">{{ acme_account }}</td></tr>
+  {% elif acme_problem %}<tr><td class="key">ACME account</td><td class="wrap">None yet. The gateway asks its CA for one each minute, and no domain can be added before.<span class="sub">{{ acme_problem }}</span></td></tr>{% endif %}
+  {% if not self_signed %}{% for d in domains if not d.setting_up %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
+    <div><a href="/admin/domains/{{ d.name }}/caa">Rewrite DNS records</a> <span class="muted">does this in Cloudflare for you, after showing what it would change. By hand:</span></div>
     <div>Type <code>CAA</code></div>
     <div>Name <code class="select-all">@</code> <span class="muted">or <code class="select-all">{{ d.name }}</code> if its zone in Cloudflare is a name above it</span></div>
     <div>Flags <code>0</code></div>
@@ -149,10 +150,10 @@
     <div>CA domain name <code class="select-all">{{ d.caa_value }}</code></div>
     <div>TTL <b>Auto</b></div>
     <details><summary>As one DNS record, for other tools</summary><code class="select-all">{{ d.caa_record }}</code></details>
-    {% else %}<span class="muted">{{ "Waiting for the gateway's ACME account and CA before the CAA record can be shown. Check Domains if its certificate failed." }}</span>{% endif %}</td></tr>{% endfor %}{% endif %}
+    {% else %}<span class="muted">Waiting for the gateway's ACME account and CA before the CAA record can be shown.</span>{% endif %}</td></tr>{% endfor %}{% endif %}
 </tbody></table></div>
-{% if domains and relay_set and not self_signed %}
-<p class="card-body muted">Each domain needs its CAA record in public DNS before the relay can carry its names. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
+{% if domains and not self_signed %}
+<p class="card-body muted">Add domain sets each domain's CAA record. With it, only this gateway's ACME account can get certificates for the domain, and the relay can carry its names. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
 <details class="card-body fold"><summary>Why, and what to change in Cloudflare</summary>
 <p class="muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. Turn Universal SSL off for this domain in Cloudflare (SSL/TLS, Edge Certificates): while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and no name passes. That also means one domain cannot use both a relay and names Cloudflare proxies, a Cloudflare Tunnel's included.</p>
 </details>
@@ -196,20 +197,32 @@
 {% endcall %}
 {% endblock %}
 
+{% block scripts %}{% if domains | selectattr("setting_up") | list %}<script type="module" src="{{ asset('js/waiting.js') }}"></script>{% endif %}{% endblock %}
+
 {% block dialogs %}
 <dialog id="domain-dialog" class="modal" aria-labelledby="domain-title">
-  <header class="card-head"><h2 id="domain-title">Add domain</h2></header>
+  <header class="card-head"><h2 id="domain-title">Add a new domain</h2></header>
+  {% if self_signed %}
   <form method="post" action="/admin/domains" autocomplete="off">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="domain-name">Domain</label>
       <input id="domain-name" name="name" placeholder="example.com" spellcheck="false" required autofocus>
-      <span class="sub">Names under it, such as photos.example.com, can then have routes. Entering a domain already here replaces its token.</span></div>
-    <div class="field-row-stacked"><label for="domain-token">Cloudflare API token</label>
-      <input id="domain-token" name="token" type="password" autocomplete="off"{{ "" if self_signed else " required" }}>
-      <span class="sub">One for this zone with Zone, Zone, Read and Zone, DNS, Edit. The gateway uses it to prove it holds the domain when getting its certificate, and to set its CAA record when you ask. It keeps it in its database.</span></div>
+      <span class="sub">Names under it, such as photos.example.com, can then have routes. This gateway's certificates are self-signed, so it needs no DNS token.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add</button></div>
   </form>
+  {% else %}
+  <form method="post" action="/admin/domains/token" autocomplete="off">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="domain-provider">Domain DNS provider</label>
+      <select id="domain-provider" name="provider"><option value="cloudflare">Cloudflare</option></select></div>
+    <div class="field-row-stacked"><label for="domain-token">Cloudflare API token</label>
+      <input id="domain-token" name="token" type="password" autocomplete="off" required autofocus>
+      <span class="sub">{{ out("https://dash.cloudflare.com/profile/api-tokens", "Create a token") }} for the domain's zone with the permissions Zone, Zone, Read and Zone, DNS, Edit. The gateway uses it to set the domain's CAA record and to prove it holds the domain when getting its certificate. It keeps it in its database. The next step lists the domains this token can set up.</span></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Continue</button></div>
+  </form>
+  {% endif %}
 </dialog>
 <dialog id="web-gateway-dialog" class="modal" aria-labelledby="web-gateway-title">
   <header class="card-head"><h2 id="web-gateway-title">New web gateway</h2></header>

@@ -1,4 +1,5 @@
-"""The little of Cloudflare's API that setting a domain's CAA record needs.
+"""The little of Cloudflare's API that adding a domain and setting its CAA
+record need.
 https://developers.cloudflare.com/api/resources/dns/subresources/records/
 """
 
@@ -15,6 +16,8 @@ from lookups import Property
 API = "https://api.cloudflare.com/client/v4"
 SECONDS = 15
 PER_PAGE = 100
+# The most a list of zones takes, unlike one of records.
+ZONES_PER_PAGE = 50
 PERMISSIONS = (
   "The domain's token needs the permissions Zone, Zone, Read and Zone, DNS, Edit "
   "for its zone. Add domain replaces the token."
@@ -79,6 +82,26 @@ class Cloudflare:
     )
     problem = f"Cloudflare refused: {said or f'HTTP {status}'}."
     raise Failed(f"{problem} {PERMISSIONS}" if status in (401, 403) else problem)
+
+  async def zones(self) -> list[Zone]:
+    """The active zones whose DNS records this token may change."""
+    query = urlencode({"status": "active", "per_page": ZONES_PER_PAGE})
+    found = (await self._call("GET", f"/zones?{query}"))["result"]
+    zones = sorted(
+      (
+        Zone(z["id"], z["name"].lower())
+        for z in found
+        # Cloudflare lists a zone the token may only read, too.
+        if "#dns_records:edit" in (z.get("permissions") or ())
+      ),
+      key=lambda z: z.name,
+    )
+    if not zones:
+      raise Failed(
+        "This token may change DNS records in no active Cloudflare zone. "
+        "It needs the permissions Zone, Zone, Read and Zone, DNS, Edit."
+      )
+    return zones
 
   async def zone(self, domain: str) -> Zone:
     """The zone holding domain: its own, or a parent's."""

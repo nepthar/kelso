@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import itertools
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -119,6 +120,8 @@ class FakeCloudflare:
 
   def __init__(self, zones=("example.com",)):
     self.zones = zones
+    # Zones the token may read and not change.
+    self.read_only: tuple[str, ...] = ()
     # By record id: its name and what it says.
     self.records: dict[str, tuple[str, lookups.Property]] = {}
     self.refuses: tuple[int, int, str] | None = None
@@ -149,7 +152,15 @@ class FakeCloudflare:
     match method, where.strip("/").split("/"):
       case "GET", ["zones"]:
         result = [
-          {"id": f"z-{z}", "name": z} for z in self.zones if z.lower() == asked["name"]
+          # Ids in the other order from names, as Cloudflare's are in none.
+          {
+            "id": f"{9 - i}-{z}",
+            "name": z,
+            "permissions": ["#zone:read", "#dns_records:read"]
+            + ["#dns_records:edit"] * (z not in self.read_only),
+          }
+          for i, z in enumerate(self.zones)
+          if asked.get("name", z.lower()) == z.lower()
         ]
       case "GET", ["zones", _, "dns_records"]:
         result = [
@@ -168,6 +179,19 @@ class FakeCloudflare:
           self.put(new["name"], **new["data"])
         result = {}
     return 200, json.dumps({"success": True, "errors": [], "result": result})
+
+
+def set_up_domain(admin, zone: str, prefix: str = "", token: str = ""):
+  """Both steps of Add domain, confirmed: its last answer."""
+  step = admin.post("/admin/domains/token", data={"token": token or DNS_TOKEN})
+  if step.status_code != 303:
+    return step
+  page, chosen = step.headers["location"], {"zone": zone, "prefix": prefix}
+  shown = admin.get(page, params=chosen)
+  digest = re.search(r'name="plan" value="([0-9a-f]+)"', shown.text)
+  if not digest:
+    return shown
+  return admin.post(page, data=chosen | {"plan": digest.group(1)})
 
 
 def look(gw) -> None:

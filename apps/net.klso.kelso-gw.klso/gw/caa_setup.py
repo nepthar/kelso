@@ -7,7 +7,7 @@ import json
 from enum import Enum, auto
 from typing import NamedTuple
 
-from cloudflare import Listed, Zone
+from cloudflare import Cloudflare, Listed, Zone
 from lookups import (
   Property,
   Verdict,
@@ -123,6 +123,17 @@ def make_plan(
     ],
     add=not present and not change,
     digest=hashlib.sha256(json.dumps(seen).encode()).hexdigest(),
+  )
+
+
+async def write(client: Cloudflare, plan: Plan) -> None:
+  await client.write(
+    plan.zone,
+    plan.domain,
+    plan.ours,
+    add=plan.add,
+    change=plan.change and plan.change.id,
+    remove=[r.record.id for r in plan.remove],
   )
 
 

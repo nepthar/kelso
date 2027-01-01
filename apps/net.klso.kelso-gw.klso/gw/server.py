@@ -150,6 +150,11 @@ class Gateway:
     self._looking = asyncio.Lock()
     # The names the relay was last told it may carry.
     self._carried: list[str] | None = None
+    # Domains whose first certificate is being ordered, each with its token.
+    # Nothing is routed under one until it is in the store.
+    self.setting_up: dict[str, str] = {}
+    # Why each domain that was given up on got no certificate, until shown.
+    self.setup_failed: dict[str, str] = {}
     self.visitor = visitor.build_visitor(self)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
@@ -214,7 +219,7 @@ class Gateway:
     return frontend.config_document(
       self.policy.hosts,
       self.store.revisions,
-      self.store.domains,
+      self.store.domains | self.setting_up,
       self.store.sign_in_domain,
       self.auth_host,
       self.store.settings,
@@ -225,9 +230,9 @@ class Gateway:
       local_subnets=self.config.extra_lan_subnets,
     )
 
-  def _asked(self, desired: dict) -> tuple[dict[str, str], list[str], bool]:
+  def _asked(self, desired: dict) -> tuple[dict[str, str], list[str]]:
     """What lookups is asked about: each domain with the name looked up for
-    it, the names offered to the internet, and whether a relay is set."""
+    it, and the names offered to the internet."""
     hosts = [h["host"] for h in desired["hosts"]]
     probes = {}
     for domain in self.store.domains:
@@ -235,7 +240,7 @@ class Gateway:
       if self.store.signs_in(self.auth_host) and domain == self.store.sign_in_domain:
         probes[domain] = self.auth_host
     names = frontend.offered(desired["hosts"], desired["auth_host"])
-    return probes, names, bool(desired["relay"])
+    return probes, names
 
   async def look_up(self, afresh: bool = False, domain: str = "") -> None:
     """afresh asks again what is not due yet, of one domain if named."""
@@ -252,15 +257,39 @@ class Gateway:
     if (self._desired()["relay"] or {}).get("names") != self._carried:
       await self.push()
 
-  # Returns why the frontend could not be asked, if so.
-  async def recheck(self) -> str:
-    await self.look_up(afresh=True)
-    try:
-      await asyncio.to_thread(self.frontend.call, "POST", "/certificates/retry")
-    except (frontend.Unreachable, frontend.Refused) as e:
-      return f"DNS was looked up again, but no certificate was asked for: {e}"
-    await asyncio.to_thread(self.frontend.refresh_status)
-    return ""
+  def _settle_setups(self) -> bool:
+    """Adds each domain whose first certificate is ready and gives up on each
+    whose order failed. True when either happened."""
+    held = {
+      c["name"]: c for c in (self.frontend.status or {}).get("certificates") or []
+    }
+    settled = False
+    for name, token in list(self.setting_up.items()):
+      certificate = held.get(f"*.{name}", {})
+      # What Add domain refused it for may have become true while it waited.
+      taken = ", ".join(self.store.routes_taken_by(name))
+      blocked = (
+        f"{taken} was routed under another domain meanwhile. Remove it first."
+        if taken
+        else f"It became {what}'s name meanwhile."
+        if (what := self.reserved(name))
+        else ""
+      )
+      match bool(certificate.get("ready")), certificate.get("error", ""), blocked:
+        case True, _, "":
+          self.store.put_domain(name, token)
+          log.info("domain set name=%s", name)
+        case True, _, _:
+          self.setup_failed[name] = blocked
+          log.warning("domain not added name=%s: %s", name, blocked)
+        case False, "", _:
+          continue
+        case False, why, _:
+          self.setup_failed[name] = why
+          log.warning("domain not added name=%s: %s", name, why)
+      del self.setting_up[name]
+      settled = True
+    return settled
 
   async def follow_lookups(self) -> None:
     while True:
@@ -272,10 +301,9 @@ class Gateway:
     nothing of DNS, nor of a name the relay is not to carry."""
     status = dict(self.frontend.status or {})
     desired = self._desired()
-    probes, names, relay = self._asked(desired)
+    probes, names = self._asked(desired)
     status["domains"] = [
-      {"name": d} | self.lookups.domain(status, d, probes[d], relay)
-      for d in sorted(probes)
+      {"name": d} | self.lookups.domain(status, d, probes[d]) for d in sorted(probes)
     ]
     if status.get("relay"):
       sent = {n["name"]: n for n in status["relay"].get("names") or []}
@@ -344,6 +372,8 @@ class Gateway:
     async with self._pushing:
       if await asyncio.to_thread(self.frontend.stale) or locked:
         await self._push_locked(resync=True)
+      if self._settle_setups():
+        await self._push_locked()
     if not self.frontend.unreachable:
       rules.settle(self)
       known = self.frontend.status or {}
