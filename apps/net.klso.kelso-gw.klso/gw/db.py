@@ -95,6 +95,11 @@ async def _hash(value):
   return salt, await asyncio.to_thread(_scrypt, value, salt)
 
 
+class Domain(NamedTuple):
+  token: str
+  relay: bool = False
+
+
 class Store:
   def __init__(self, path: Path):
     self.path = path
@@ -107,7 +112,7 @@ class Store:
     self.changed = asyncio.Event()
     self.settings: dict = dict(DEFAULTS)
     self._access: dict[tuple[str, str], Access] = {}
-    self._domains: dict[str, str] = {}
+    self._domains: dict[str, Domain] = {}
     self._sign_in_choice = ""
     self._written: dict[int, float] = {}
     self.connect()
@@ -150,7 +155,7 @@ class Store:
       for row in self.q("SELECT * FROM access")
     }
     self._domains = {
-      row["name"]: row["dns_token"]
+      row["name"]: Domain(row["dns_token"], bool(row["relay"]))
       for row in self.q("SELECT * FROM domains ORDER BY added")
     }
     self._written.clear()
@@ -189,7 +194,7 @@ class Store:
 
   # By name, each with its DNS token.
   @property
-  def domains(self) -> dict[str, str]:
+  def domains(self) -> dict[str, Domain]:
     return self._domains
 
   # The one whose accounts and sign-in host the gateway's sign-in uses.
@@ -217,20 +222,25 @@ class Store:
       if row["domain"] != name and self.domain_of(row["host"], after) == name
     ]
 
+  def relays(self, host: str) -> bool:
+    domain = self._domains.get(self.domain_of(host))
+    return bool(domain and domain.relay)
+
   def signs_in(self, host: str) -> bool:
     return bool(self.sign_in_domain) and self.domain_of(host) == self.sign_in_domain
 
-  def put_domain(self, name, dns_token):
+  def put_domain(self, name, dns_token, relay=False):
     with self._tx():
       self.routes_version += 1
       self.q(
-        "INSERT INTO domains (name, dns_token, added) VALUES (?, ?, ?)"
-        " ON CONFLICT (name) DO UPDATE SET dns_token = excluded.dns_token",
+        "INSERT INTO domains (name, dns_token, relay, added) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (name) DO UPDATE SET dns_token = excluded.dns_token, relay = excluded.relay",
         name,
         dns_token,
+        relay,
         time.time(),
       )
-      self._domains[name] = dns_token
+      self._domains[name] = Domain(dns_token, relay)
       self._settle_sign_in_domain()
 
   def delete_domain(self, name):

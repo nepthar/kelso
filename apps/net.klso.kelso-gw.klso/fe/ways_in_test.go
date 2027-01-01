@@ -939,28 +939,3 @@ func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
 		t.Errorf("requests did not reach both revisions' upstreams, or the tunnel redialled: %s", w.relayLog)
 	}
 }
-
-func TestRelayDomain(t *testing.T) {
-	const domain = "home.example.com"
-	doc, err := checkRelay(relayDoc{Address: domain, Key: relayKey}, []string{domain})
-	if err != nil {
-		t.Fatal(err)
-	}
-	asked := ""
-	ts := &tunnels{lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
-		asked = host
-		return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
-	}}
-	cfg := ts.relayConfig(doc)
-	host, port, err := net.SplitHostPort(cfg.Relay)
-	if err != nil || port != "43010" || cfg.LookupIP == nil {
-		t.Fatalf("cannot discover relay at %q", cfg.Relay)
-	}
-	// Through public DNS, never the home's own resolver.
-	if ips, err := cfg.LookupIP(t.Context(), host); err != nil || asked != "_bouncer-check.home.example.com" || len(ips) != 1 {
-		t.Fatalf("relay addresses %v through %q: %v", ips, asked, err)
-	}
-	if cfg := ts.relayConfig(relayDoc{Address: "relay.example.net:4443"}); cfg.LookupIP != nil || cfg.Relay != "relay.example.net:4443" {
-		t.Errorf("an address with a port: %+v", cfg)
-	}
-}

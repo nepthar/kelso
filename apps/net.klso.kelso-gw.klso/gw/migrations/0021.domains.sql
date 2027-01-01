@@ -4,6 +4,7 @@
 CREATE TABLE domains (
   name TEXT PRIMARY KEY,
   dns_token TEXT NOT NULL,
+  relay INTEGER NOT NULL,
   added REAL NOT NULL
 ) STRICT;
 

@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,7 +21,8 @@ import (
 
 type Config struct {
 	Relay, Key string
-	LookupIP   func(context.Context, string) ([]netip.Addr, error)
+	IPv6       string
+	dialAddr   func(context.Context, string) (*quic.Conn, error)
 	Logger     *log.Logger
 	OnReport   func(Report)
 }
@@ -45,10 +45,16 @@ type Client struct {
 	status  Status
 }
 
-func CheckAddress(addr string) error {
-	host, p, err := net.SplitHostPort(addr)
-	if port, e := strconv.ParseUint(p, 10, 16); err != nil || host == "" || e != nil || port == 0 {
-		return fmt.Errorf("invalid relay address %q, expected host:port", addr)
+func CheckAddress(addr, ipv6 string) error {
+	a, err := netip.ParseAddrPort(addr)
+	if err != nil || !a.Addr().Is4() || a.Port() == 0 {
+		return fmt.Errorf("invalid relay address %q, expected IPv4:port", addr)
+	}
+	if ipv6 != "" {
+		ip, err := netip.ParseAddr(ipv6)
+		if err != nil || !ip.Unmap().Is6() || ip.Zone() != "" {
+			return fmt.Errorf("invalid relay IPv6 address %q", ipv6)
+		}
 	}
 	return nil
 }
@@ -57,7 +63,7 @@ func Start(parent context.Context, cfg Config) (*Client, error) {
 	if err := CheckKey(cfg.Key); err != nil {
 		return nil, err
 	}
-	if err := CheckAddress(cfg.Relay); err != nil {
+	if err := CheckAddress(cfg.Relay, cfg.IPv6); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -176,31 +182,22 @@ func (c *Client) run(ctx context.Context) {
 }
 
 func (c *Client) dial(ctx context.Context) (*quic.Conn, error) {
-	host, port, _ := net.SplitHostPort(c.cfg.Relay)
-	lookup := c.cfg.LookupIP
-	if lookup == nil {
-		lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
-		}
+	dial := c.cfg.dialAddr
+	if dial == nil {
+		dial = dialRelay
 	}
-	timeout, cancel := context.WithTimeout(ctx, 10*time.Second)
-	ips, err := lookup(timeout, host)
-	cancel()
-	if err != nil {
-		return nil, err
+	q, err := dial(ctx, c.cfg.Relay)
+	if err != nil && ctx.Err() == nil && c.cfg.IPv6 != "" {
+		_, port, _ := net.SplitHostPort(c.cfg.Relay)
+		return dial(ctx, net.JoinHostPort(c.cfg.IPv6, port))
 	}
-	slices.SortStableFunc(ips, func(a, b netip.Addr) int { return cmp.Compare(a.Unmap().BitLen(), b.Unmap().BitLen()) })
+	return q, err
+}
+
+func dialRelay(ctx context.Context, address string) (*quic.Conn, error) {
 	// The TLS exporter proof authenticates the relay before it sees State.
 	conf := &tls.Config{NextProtos: []string{ALPN}, InsecureSkipVerify: true}
-	err = fmt.Errorf("no addresses for %s", host)
-	for _, ip := range ips {
-		var q *quic.Conn
-		q, err = quic.DialAddr(ctx, net.JoinHostPort(ip.Unmap().String(), port), conf, QUICConfig(MaxSlots, true))
-		if err == nil || ctx.Err() != nil {
-			return q, err
-		}
-	}
-	return nil, err
+	return quic.DialAddr(ctx, address, conf, QUICConfig(MaxSlots, true))
 }
 
 func (c *Client) connect(ctx context.Context) error {

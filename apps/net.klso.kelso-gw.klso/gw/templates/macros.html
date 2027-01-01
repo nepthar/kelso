@@ -132,7 +132,15 @@
 {%- endmacro %}
 
 {#- What a caa_setup.Plan would change, as table rows. -#}
+{% macro address_rows(plan, applied=false) -%}
+{% for a in plan.withdraw + plan.publish + plan.unchanged %}
+<tr><td>{% if a in plan.withdraw %}{{ status("Removed" if applied else "Remove", "danger") }}{% elif a in plan.publish %}{{ status("Added" if applied else "Add", "ok") }}{% else %}{{ status("Kept" if applied else "Keep") }}{% endif %}</td>
+<td class="wrap"><code>*.{{ plan.domain }} {{ a.kind }} {{ a.content }}</code><span class="sub">{{ "Proxied" if a.proxied else "DNS only" }}{% if a.comment %} · {{ a.comment }}{% endif %}</span></td></tr>
+{% endfor %}
+{%- endmacro %}
+
 {% macro caa_plan_rows(plan) -%}
+{{ address_rows(plan) }}
 {% if plan.add %}<tr><td>{{ status("Add", "ok") }}</td><td class="wrap"><code>{{ plan.ours }}</code><span class="sub">It lets only this gateway's ACME account get certificates, by DNS-01.</span></td></tr>{% endif %}
 {% if plan.change %}<tr><td>{{ status("Change", "attention") }}</td><td class="wrap"><code>{{ plan.change.says }}</code><div>to <code>{{ plan.ours }}</code></div><span class="sub">It names another ACME account with the same CA, as an earlier install of this gateway leaves. If another service uses that account, it can no longer renew its certificates.</span></td></tr>{% endif %}
 {% for r in plan.remove %}<tr><td>{{ status("Remove", "danger") }}</td><td class="wrap"><code>{{ r.record.says }}</code><span class="sub">{{ r.why }} Another service may rely on it to renew its certificates.</span></td></tr>{% endfor %}

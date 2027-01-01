@@ -1,13 +1,11 @@
-"""Setting a domain's CAA record at Cloudflare: what it would take, shown before
-any of it is done, and what public DNS makes of it after. lookups says which
-records pass."""
+"""Preview and apply one domain’s CAA and wildcard DNS changes together."""
 
 import hashlib
 import json
 from enum import Enum, auto
 from typing import NamedTuple
 
-from cloudflare import Cloudflare, Listed, Zone
+from cloudflare import MARK, Address, Cloudflare, Listed, Zone
 from lookups import (
   Property,
   Verdict,
@@ -33,17 +31,36 @@ class Removal(NamedTuple):
 class Plan(NamedTuple):
   domain: str
   zone: Zone
-  ours: Property
+  ours: Property | None
   keep: list[Listed]
   change: Listed | None
   remove: list[Removal]
   add: bool
+  publish: list[Address]
+  withdraw: list[Address]
+  unchanged: list[Address]
   # Of all this was worked out from, so a Confirm can only mean what was shown.
   digest: str
 
   @property
   def done(self) -> bool:
+    return self.caa_done and not (self.publish or self.withdraw)
+
+  @property
+  def caa_done(self) -> bool:
     return not (self.add or self.change or self.remove)
+
+
+def relay_ips(address: str, ipv6: str) -> list[Address]:
+  if not address:
+    return []
+  return [Address("A", address.partition(":")[0])] + (
+    [Address("AAAA", ipv6)] if ipv6 else []
+  )
+
+
+def digest(data) -> str:
+  return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
 def refusal(self_signed: bool, token: str) -> str:
@@ -98,9 +115,19 @@ def _why(says: Property, issuer: str, account: str) -> str:
 
 
 def make_plan(
-  domain: str, zone: Zone, listed: list[Listed], issuer: str, account: str
+  domain: str,
+  zone: Zone,
+  listed: list[Listed],
+  issuer: str,
+  account: str,
+  *,
+  addresses: list[Address] | None = None,
+  target: list[Address] | None = None,
+  previous: list[Address] | None = None,
 ) -> Plan:
-  ours = Property(0, "issue", caa_value(issuer, account))
+  """An absent issuer leaves CAA alone. A target of None leaves wildcard
+  records alone, an empty list withdraws only our saved relay addresses."""
+  ours = Property(0, "issue", caa_value(issuer, account)) if issuer else None
   # Cloudflare promises no order, and which record is changed follows from it.
   listed = sorted(listed)
   records = [r.says for r in listed]
@@ -109,7 +136,22 @@ def make_plan(
   present = _allows_us(records, "issue", issuer, account)
   old = [r for r, fate in fates if fate is Fate.CHANGE]
   change = old[0] if old and not present else None
-  seen = [zone.id, domain, ours, listed]
+  addresses = sorted(addresses or [])
+  publish = list(target or [])
+  withdraw, unchanged = [], []
+  for record in addresses:
+    value = Address(record.kind, record.content)
+    if target:
+      if not record.proxied and value in publish:
+        publish.remove(value)
+        unchanged.append(record)
+      else:
+        withdraw.append(record)
+    elif record.comment == MARK and not record.proxied and value in (previous or []):
+      withdraw.append(record)
+    else:
+      unchanged.append(record)
+  seen = [zone.id, domain, ours, listed, addresses, target, previous]
   return Plan(
     domain,
     zone,
@@ -121,19 +163,25 @@ def make_plan(
       for r, fate in fates
       if fate is not Fate.KEEP and r is not change
     ],
-    add=not present and not change,
-    digest=hashlib.sha256(json.dumps(seen).encode()).hexdigest(),
+    add=ours is not None and not present and not change,
+    publish=publish,
+    withdraw=withdraw,
+    unchanged=unchanged,
+    digest=digest(seen),
   )
 
 
 async def write(client: Cloudflare, plan: Plan) -> None:
+  if plan.done:
+    return
   await client.write(
     plan.zone,
     plan.domain,
     plan.ours,
     add=plan.add,
     change=plan.change and plan.change.id,
-    remove=[r.record.id for r in plan.remove],
+    remove=[r.record.id for r in plan.remove] + [r.id for r in plan.withdraw],
+    addresses=plan.publish,
   )
 
 

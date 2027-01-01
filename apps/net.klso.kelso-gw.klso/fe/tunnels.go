@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,7 +18,6 @@ import (
 
 type tunnels struct {
 	certs  *certs
-	lookup func(context.Context, string) ([]netip.Addr, error)
 	every  time.Duration
 	log    *log.Logger
 	kicks  chan struct{}
@@ -172,29 +170,13 @@ type publication struct {
 	send bool
 }
 
-// The relay is found through public resolvers: on a split-DNS LAN the home's
-// own would answer with the gateway itself.
-var publicDNS = []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}
-
-func publicLookup() func(context.Context, string) ([]netip.Addr, error) {
-	var turn atomic.Uint32
-	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		// Each try asks the next server.
-		server := publicDNS[int(turn.Add(1))%len(publicDNS)]
-		return (&net.Dialer{}).DialContext(ctx, network, server)
-	}}
-	return func(ctx context.Context, host string) ([]netip.Addr, error) {
-		return r.LookupNetIP(ctx, "ip", host+".")
-	}
-}
-
 func newTunnels(c *certs) *tunnels {
 	return &tunnels{
-		certs:  c,
-		lookup: publicLookup(),
-		every:  5 * time.Second,
-		log:    log.New(os.Stderr, "kelso-gw: relay: ", 0),
-		kicks:  make(chan struct{}, 1),
+		certs: c,
+
+		every: 5 * time.Second,
+		log:   log.New(os.Stderr, "kelso-gw: relay: ", 0),
+		kicks: make(chan struct{}, 1),
 	}
 }
 
@@ -203,17 +185,6 @@ func (t *tunnels) kick() {
 	case t.kicks <- struct{}{}:
 	default:
 	}
-}
-
-func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
-	cfg := tunnel.Config{Relay: relay.Address, Key: relay.Key}
-	// An address with no port is one of the gateway's domains: compile let
-	// through nothing else.
-	if !strings.Contains(relay.Address, ":") {
-		cfg.Relay = net.JoinHostPort("_bouncer-check."+relay.Address, tunnel.DefaultPort)
-		cfg.LookupIP = t.lookup
-	}
-	return cfg
 }
 
 func (t *tunnels) open() bool {
@@ -240,7 +211,7 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 			t.gate.set(admission{Close: true})
 			relay = target
 			if target.Address != "" {
-				cfg := t.relayConfig(target)
+				cfg := tunnel.Config{Relay: target.Address, IPv6: target.IPv6, Key: target.Key}
 				cfg.Logger, cfg.OnReport = t.log, t.report
 				var err error
 				client, err = tunnel.Start(ctx, cfg)

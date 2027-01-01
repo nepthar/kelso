@@ -292,9 +292,9 @@ def test_refusal_rates_are_on_live_only(gateway, admin, fake_frontend):
     },
   }
   gateway.metrics._app_id = "net.klso.kelso-gw"
-  gateway.store.settings["relay_address"] = "r.test:4443"
+  gateway.store.settings["relay_address"] = "192.0.2.1:4443"
   fake_frontend.relay = {
-    "address": "r.test:4443",
+    "address": "192.0.2.1:4443",
     "connected": True,
     "names": [],
     "closed": {"full": 500},

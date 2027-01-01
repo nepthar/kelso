@@ -960,10 +960,10 @@ func TestConfigValidation(t *testing.T) {
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"Cookie"} }), "sets itself"},
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"Remote User"} }), "not a header name"},
 		{edit(func(c *configDoc) {
-			c.Relay = &relayConfig{relayDoc: relayDoc{Address: "relay.example.net", Key: relayKey}}
-		}), "not host:port"},
+			c.Relay = &relayConfig{relayDoc: relayDoc{Address: "relay.example.net:4443", Key: relayKey}}
+		}), "expected IPv4"},
 		{edit(func(c *configDoc) {
-			c.Relay = &relayConfig{relayDoc: relayDoc{Address: "relay.example.net:4443", Key: "short"}}
+			c.Relay = &relayConfig{relayDoc: relayDoc{Address: "192.0.2.1:4443", Key: "short"}}
 		}), "32 characters"},
 		{edit(func(c *configDoc) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: "short.example.com", AddressHeader: "CF-Connecting-IP"}}
@@ -1019,7 +1019,7 @@ func TestConfigValidation(t *testing.T) {
 	if code, body := h.push(edit(func(c *configDoc) {
 		c.LocalSubnets = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 		c.Hosts[3].Upstream = ""
-		c.Relay = &relayConfig{relayDoc: relayDoc{Address: "relay.example.net:4443", Key: relayKey}}
+		c.Relay = &relayConfig{relayDoc: relayDoc{Address: "192.0.2.1:4443", Key: relayKey}}
 		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
 		c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.7", "2001:db8::/32"}}, ExpiresAt: new(time.Now().Add(-time.Hour))}}
 	})); code != 200 || body["revision"] != 2.0 {

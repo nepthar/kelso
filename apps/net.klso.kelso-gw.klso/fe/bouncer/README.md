@@ -1,11 +1,14 @@
 # Bouncer
 
-The gateway dials one relay over QUIC on UDP 43010. The relay reads the
+The gateway dials the saved IPv4 address over QUIC (UDP 43010 by default)
+and tries the optional IPv6 address on the same port if that fails. The relay reads the
 hostname from a visitor's TLS hello on TCP 443 and forwards the original bytes
 to the gateway. The gateway holds the certificates and checks CAA. TCP 80
 redirects only published names.
 
-For DNS, CAA and publishing a route, start with the [gateway's setup guide](../../README.md#through-a-bouncer-relay).
+Save those addresses under Relay in the gateway's Settings. Enable the
+relay for each domain under Domains and confirm the wildcard DNS changes.
+For CAA and publishing a route, start with the [gateway's setup guide](../../README.md#through-a-bouncer-relay).
 This page covers the VPS and the tests you can run on it.
 
 ## Running the relay

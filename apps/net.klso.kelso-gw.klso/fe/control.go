@@ -30,17 +30,17 @@ import (
 
 // configDoc is the whole desired state, as the controller sends it.
 type configDoc struct {
-	Revision       *int64               `json:"revision"`
-	Domains        []domainDoc          `json:"domains"`
+	Revision     *int64               `json:"revision"`
+	Domains      []domainDoc          `json:"domains"`
 	AuthHost     string               `json:"auth_host"`
 	LocalOff     bool                 `json:"local_off"`
 	InternetOff  bool                 `json:"internet_off"`
 	LocalSubnets []string             `json:"local_subnets"`
-	Hosts          []hostDoc            `json:"hosts"`
-	Relay          *relayConfig         `json:"relay"`
-	Connectors     []connectorDoc       `json:"connectors"`
-	Rules          []ruleDoc            `json:"rules"`
-	Lockdowns      map[string]time.Time `json:"lockdowns"`
+	Hosts        []hostDoc            `json:"hosts"`
+	Relay        *relayConfig         `json:"relay"`
+	Connectors   []connectorDoc       `json:"connectors"`
+	Rules        []ruleDoc            `json:"rules"`
+	Lockdowns    map[string]time.Time `json:"lockdowns"`
 }
 
 // domainDoc is a domain the gateway serves names under, with the Cloudflare
@@ -51,6 +51,7 @@ type domainDoc struct {
 }
 
 type relayDoc struct {
+	IPv6    string `json:"ipv6"`
 	Address string `json:"address"`
 	Key     string `json:"key"`
 }
@@ -86,15 +87,15 @@ type hostDoc struct {
 
 // routing is a validated config, swapped in whole.
 type routing struct {
-	revision       int64
-	domains        []string
+	revision     int64
+	domains      []string
 	authHost     string // "" when no domain provides sign-in
 	localOff     bool
 	internetOff  bool
 	localSubnets []netip.Prefix
-	hosts          map[string]*route
-	sent           map[string]*atomic.Int64 // response bytes, including open streams
-	certNames      []string
+	hosts        map[string]*route
+	sent         map[string]*atomic.Int64 // response bytes, including open streams
+	certNames    []string
 	// offered holds the names served to the internet through the relay or a
 	// web gateway: hosts whose app has Internet on, and the sign-in host when
 	// one of them uses it.
@@ -229,11 +230,14 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 	}
 	rt.certNames = slices.Sorted(maps.Keys(names))
 	if c.Relay != nil {
-		if len(rt.offered) > tunnel.MaxNames {
+		if len(c.Relay.Names) > tunnel.MaxNames {
 			return nil, fmt.Errorf("the relay serves at most %d names, turn off Internet for some routes", tunnel.MaxNames)
 		}
-		relay, err := checkRelay(c.Relay.relayDoc, rt.domains)
-		if err != nil {
+		relay := c.Relay.relayDoc
+		if err := tunnel.CheckAddress(relay.Address, relay.IPv6); err != nil {
+			return nil, err
+		}
+		if err := tunnel.CheckKey(relay.Key); err != nil {
 			return nil, err
 		}
 		for _, name := range c.Relay.Names {
@@ -273,13 +277,6 @@ func validLowerHost(h string) bool {
 // request with no Host header must not match the missing sign-in host.
 func (rt *routing) isAuthHost(host string) bool {
 	return rt.authHost != "" && host == rt.authHost
-}
-
-func checkRelay(r relayDoc, domains []string) (relayDoc, error) {
-	if !slices.Contains(domains, r.Address) && tunnel.CheckAddress(r.Address) != nil {
-		return r, fmt.Errorf("relay address %q is not host:port or one of the gateway's domains", r.Address)
-	}
-	return r, tunnel.CheckKey(r.Key)
 }
 
 // minServerLabel is 128 random bits in base32.
