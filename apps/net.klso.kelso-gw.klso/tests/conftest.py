@@ -170,7 +170,7 @@ class FakeCloudflare:
           if asked.get("name", z.lower()) == z.lower()
         ]
       case "GET" | "PATCH", ["zones", zone, "ssl", "universal", "settings"]:
-        if token == "dns-only":
+        if token == "dns-only" or (token == "ssl-read" and method == "PATCH"):
           return 403, '{"success": false}'
         name = zone.split("-", 1)[1]
         if method == "PATCH":

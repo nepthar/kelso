@@ -140,11 +140,11 @@
 {%- endmacro %}
 
 {% macro caa_plan_rows(plan) -%}
-{% if plan.ours or plan.relay %}
-<tr><td>{{ status("Turn off", "danger") if plan.disable_ssl else status("Check" if plan.universal_ssl is none else "Leave") }}</td>
-<td class="wrap">CF Universal SSL: {{ "unknown" if plan.universal_ssl is none else "on" if plan.universal_ssl else "off" }}
-{% if plan.universal_ssl is none %} · {{ out("https://dash.cloudflare.com/?to=/:account/" ~ plan.zone.name ~ "/ssl-tls/edge-certificates", "Check Edge Certificates in Cloudflare") }}{% endif %}
-{% if plan.relay and plan.universal_ssl is not false %}
+{% if plan.universal_ssl %}
+<tr><td>{{ status("Turn off", "danger") if plan.disable_ssl else status("Check" if plan.universal_ssl == "unknown" else "Leave") }}</td>
+<td class="wrap">CF Universal SSL: {{ plan.universal_ssl }}
+{% if plan.universal_ssl == "unknown" %} · {{ out("https://dash.cloudflare.com/?to=/:account/" ~ plan.zone.name ~ "/ssl-tls/edge-certificates", "Check Edge Certificates in Cloudflare") }}{% endif %}
+{% if plan.relay and plan.universal_ssl != "off" %}
 <span class="sub">{% if plan.disable_ssl %}Turn off Universal SSL{% else %}If Universal SSL is on, turn it off in Cloudflare{% endif %} for the entire {{ plan.zone.name }} zone. Names Cloudflare proxies there will need another certificate at Cloudflare. A domain cannot use both the relay and a Cloudflare Tunnel. The gateway never turns Universal SSL back on.</span>
 {% endif %}</td></tr>
 {% endif %}

@@ -576,7 +576,9 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   assert {r["type"] for r in cf.batches[-1]["posts"]} == {"CAA", "A"}
   new = {"address": "192.0.2.10:4443"}
   before = len(cf.batches)
+  cf.ssl["example.com"] = True
   shown = ready.post(RELAY, data=new)
+  assert "Universal SSL" not in shown.text
   assert "*.lab.example.com" in shown.text and "*.example.com" in shown.text
   assert store.settings["relay_address"] == "192.0.2.7:43010"
   list(cf.addresses.values())[0]["comment"] = "changed"
@@ -594,7 +596,7 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   assert agree(ready, path, fields, shown).is_redirect
   assert "lab.example.com" not in store.domains
   assert [r["name"] for r in cf.addresses.values()] == ["*.example.com"]
-  assert len(cf.records) == 2
+  assert len(cf.records) == 2 and cf.ssl["example.com"]
 
 
 def test_rewrite_confirms_ssl_even_when_dns_already_matches(ready, fake_cloudflare):
@@ -628,6 +630,23 @@ def test_dns_only_token_leaves_ssl_to_the_operator(
   assert fake_cloudflare.ssl["example.com"] and fake_cloudflare.records
   assert "Universal SSL is the likely cause" in done.text
   assert "replace the token" in done.text
+
+
+def test_ssl_refusal_after_dns_names_the_remaining_step(
+  ready, gateway, fake_cloudflare
+):
+  assert ready.post(RELAY, data=IPS).is_redirect
+  gateway.store.put_domain("example.com", "ssl-read", relay=False)
+  on = {"enabled": "true"}
+  refused = agree(ready, SWITCH, on)
+  assert refused.status_code == 502
+  assert (
+    "DNS records are in place" in refused.text and "Edge Certificates" in refused.text
+  )
+  assert not gateway.store.relays("example.com") and fake_cloudflare.ssl["example.com"]
+  fake_cloudflare.ssl["example.com"] = False
+  assert agree(ready, SWITCH, on).is_redirect
+  assert gateway.store.relays("example.com") and len(fake_cloudflare.batches) == 1
 
 
 def test_retry_a_relay_address_change_after_one_zone_refuses(

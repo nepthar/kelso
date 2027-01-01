@@ -7,6 +7,7 @@ import http.client
 import json
 import urllib.error
 import urllib.request
+from enum import StrEnum
 from typing import NamedTuple
 from urllib.parse import urlencode
 
@@ -26,6 +27,12 @@ PERMISSIONS = (
 
 class Failed(Exception):
   """Why Cloudflare could not be asked or refused, for the operator to read."""
+
+
+class UniversalSSL(StrEnum):
+  ON = "on"
+  OFF = "off"
+  UNKNOWN = "unknown"
 
 
 class Zone(NamedTuple):
@@ -127,12 +134,18 @@ class Cloudflare:
       f"This token reaches no active Cloudflare zone holding {domain}. {PERMISSIONS}"
     )
 
-  async def universal_ssl(self, zone: Zone) -> bool | None:
+  async def universal_ssl(self, zone: Zone) -> UniversalSSL:
     try:
       answer = await self._call("GET", f"/zones/{zone.id}/ssl/universal/settings")
     except Failed:
-      return None
-    return answer["result"].get("enabled")
+      return UniversalSSL.UNKNOWN
+    match answer["result"].get("enabled"):
+      case True:
+        return UniversalSSL.ON
+      case False:
+        return UniversalSSL.OFF
+      case _:
+        return UniversalSSL.UNKNOWN
 
   async def disable_universal_ssl(self, zone: Zone) -> None:
     await self._call(

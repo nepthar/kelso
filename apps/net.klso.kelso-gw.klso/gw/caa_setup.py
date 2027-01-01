@@ -5,7 +5,7 @@ import json
 from enum import Enum, auto
 from typing import NamedTuple
 
-from cloudflare import MARK, Address, Cloudflare, Failed, Listed, Zone
+from cloudflare import MARK, Address, Cloudflare, Failed, Listed, UniversalSSL, Zone
 from lookups import (
   Property,
   Verdict,
@@ -39,7 +39,7 @@ class Plan(NamedTuple):
   publish: list[Address]
   withdraw: list[Address]
   unchanged: list[Address]
-  universal_ssl: bool | None
+  universal_ssl: UniversalSSL | None
   relay: bool
   # Of all this was worked out from, so a Confirm can only mean what was shown.
   digest: str
@@ -50,7 +50,7 @@ class Plan(NamedTuple):
 
   @property
   def disable_ssl(self) -> bool:
-    return self.relay and self.universal_ssl is True
+    return self.relay and self.universal_ssl is UniversalSSL.ON
 
   @property
   def dns_done(self) -> bool:
@@ -134,7 +134,7 @@ def make_plan(
   addresses: list[Address] | None = None,
   target: list[Address] | None = None,
   previous: list[Address] | None = None,
-  universal_ssl: bool | None = None,
+  universal_ssl: UniversalSSL | None = None,
 ) -> Plan:
   """An absent issuer leaves CAA alone. A target of None leaves wildcard
   records alone, an empty list withdraws only our saved relay addresses."""

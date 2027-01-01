@@ -1289,7 +1289,9 @@ def build_admin(gw) -> FastAPI:
     offers[offer] = (now + OFFER_SECONDS, token, zones)
     return _done(f"/admin/domains/new/{offer}")
 
-  async def _dns_plan(client, zone, name, target, issuer="", account=""):
+  async def _dns_plan(
+    client, zone, name, target, issuer="", account="", *, enabling=False
+  ):
     listed = await client.caa(zone, name) if issuer else []
     previous = _relay_ips() if target is not None else None
     addresses = await client.addresses(zone, name) if previous else []
@@ -1302,7 +1304,7 @@ def build_admin(gw) -> FastAPI:
       addresses=addresses,
       target=target,
       previous=previous,
-      universal_ssl=await client.universal_ssl(zone) if issuer or target else None,
+      universal_ssl=await client.universal_ssl(zone) if issuer or enabling else None,
     ), listed
 
   async def _new_domain_page(
@@ -1540,7 +1542,9 @@ def build_admin(gw) -> FastAPI:
       for name, domain in sorted(domains.items()):
         client = gw.cloudflare(domain.token)
         zone = await client.zone(name)
-        plan, _ = await _dns_plan(client, zone, name, target)
+        plan, _ = await _dns_plan(
+          client, zone, name, target, enabling=bool(target) and not domain.relay
+        )
         plans.append((client, plan))
       digest = caa_setup.digest(
         [request.url.path, fields, [p.digest for _, p in plans]]

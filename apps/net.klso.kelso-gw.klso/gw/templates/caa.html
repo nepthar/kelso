@@ -9,7 +9,7 @@
 
 {% macro universal_ssl() -%}
 {{ notice("Public DNS also answers with records Cloudflare's API does not list.", "Universal SSL is the likely cause: while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and the relay carries no name under this domain.", kind="error") }}
-<p class="card-body">{% if plan.disable_ssl or plan.universal_ssl is false %}Universal SSL is off. Allow a few minutes for public DNS to catch up, then use Recheck DNS.
+<p class="card-body">{% if plan.disable_ssl or plan.universal_ssl == "off" %}Universal SSL is off. Allow a few minutes for public DNS to catch up, then use Recheck DNS.
 {% elif plan.relay %}Use Add domain to replace the token with one that can edit SSL and Certificates, then confirm the Universal SSL change. Or turn it off in Cloudflare under SSL/TLS, Edge Certificates and use Recheck DNS.
 {% else %}When you turn on the relay, check the Universal SSL step before confirming.{% endif %}</p>
 <div class="card-body">{% for r in extra %}<div><code>{{ r }}</code></div>{% endfor %}</div>
@@ -20,7 +20,7 @@
 {% if "address" in fields %}<p>Save <code>{{ fields.address }}</code>{% if fields.ipv6 %} and <code>{{ fields.ipv6 }}</code>{% endif %} for the relay. Each domain is written separately.</p>{% endif %}
 {% for p in plans %}
 {% call card(p.domain, note="The CAA record stays in place") %}
-{% if p.relay or p.publish or p.withdraw or p.unchanged %}
+{% if p.universal_ssl or p.publish or p.withdraw or p.unchanged %}
 <div class="scroll"><table><tbody>{{ caa_plan_rows(p) }}</tbody></table></div>
 {% else %}<p class="card-body">No address records to change.</p>{% endif %}
 {% if p.publish %}<p class="card-body">Changing the wildcard can redirect visitors from other services.</p>{% endif %}
