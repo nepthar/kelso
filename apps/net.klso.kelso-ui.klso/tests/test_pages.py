@@ -27,7 +27,7 @@ PAGES = [
   "/backups",
   "/routes",
   "/routes/web",
-  "/routes/fresh?kind=pangolin",
+  "/routes/fresh?kind=kelso_gw_remote",
   "/routes/new",
   "/volumes/new",
   "/settings",
@@ -76,7 +76,10 @@ def test_routes_page_lists_published_routes(client, fake):
   "path, location",
   [
     ("/", "/apps"),
-    ("/routes/new?tag=fresh&kind=pangolin", "/routes/fresh?kind=pangolin"),
+    (
+      "/routes/new?tag=fresh&kind=kelso_gw_remote",
+      "/routes/fresh?kind=kelso_gw_remote",
+    ),
   ],
 )
 def test_old_and_indirect_paths_redirect(client, path, location):

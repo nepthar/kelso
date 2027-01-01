@@ -64,8 +64,12 @@ def test_orphaned_volume_delete_names_app_and_volume(client, fake):
 
 def test_gateway_provider_new_keeps_kind_on_error(client, fake):
   fake.fail = "bad domain"
-  response = client.post("/routes/fresh", data={"kind": "pangolin", "set.domain": "x"})
-  assert response.headers["location"] == "/routes/fresh?kind=pangolin&err=bad+domain"
+  response = client.post(
+    "/routes/fresh", data={"kind": "kelso_gw_remote", "set.domain": "x"}
+  )
+  assert (
+    response.headers["location"] == "/routes/fresh?kind=kelso_gw_remote&err=bad+domain"
+  )
 
 
 def test_gateway_provider_saved(client, fake):

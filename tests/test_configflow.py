@@ -206,7 +206,7 @@ def test_resolving_an_existing_tag_reads_its_kind_and_refuses_a_different_one(
 
   assert resolve_gateway_provider("cf", ctx) is CF
   with pytest.raises(ValueError, match="already 'cloudflare_tunnel'"):
-    resolve_gateway_provider("cf", ctx, "pangolin")
+    resolve_gateway_provider("cf", ctx, "kelso_gw_remote")
 
 
 def test_provider_request_asks_for_the_secret_not_its_reference(kelso_env):
