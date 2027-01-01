@@ -79,6 +79,9 @@ func TestSetDuringOutage(t *testing.T) {
 				t.Error(name)
 			}
 			<-hold
+			if calls%2 == 1 {
+				return nil, &quic.HandshakeTimeoutError{}
+			}
 			return nil, errors.New("offline")
 		}})
 		if err != nil {
@@ -95,7 +98,7 @@ func TestSetDuringOutage(t *testing.T) {
 		close(hold)
 		time.Sleep(4 * time.Second)
 		synctest.Wait()
-		if calls != 6 || c.Status().Error != "offline" || logs.String() != "offline\n" {
+		if calls != 6 || !strings.Contains(c.Status().Error, "UDP") || logs.String() != c.Status().Error+"\n" {
 			t.Fatal(calls, c.Status(), logs.String())
 		}
 	})

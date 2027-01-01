@@ -207,6 +207,8 @@ before raising the limit.
 2. Save the VPS's IPv4 address, optionally with the UDP port (for example
    `203.0.113.7:43010`). Enter its IPv6 address separately if it has one.
    The gateway tries IPv4 first and falls back to IPv6 on the same port.
+   IPv4 is required. Turning off publication for every domain leaves the
+   gateway connected to the relay.
 3. Add domain has set each domain's CAA record. If the Domains card shows it
    is no longer in place, use **Rewrite DNS records** in the domain's row. It reads the domain's CAA records from Cloudflare, shows
    what it would add, change and remove, and writes only once you confirm. If
@@ -618,8 +620,7 @@ gateway service (`gw/`, Python) decides, remembers and shows.
   whether a visitor is signed in, applies rules, turns visitors away under
   load, carries the relay's tunnel and counts what it served. It also gets
   and renews the certificates, because it holds their keys. It keeps nothing
-  between restarts but those certificates, and looks up one thing in DNS:
-  where the relay is.
+  between restarts but those certificates and the ACME account.
 - **The gateway service** holds every setting, serves the admin and sign-in
   pages, and sends the frontend its whole configuration. Anything that asks
   the outside world a question on a timer is its job: it checks each name's

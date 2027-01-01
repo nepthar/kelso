@@ -1128,7 +1128,7 @@ def test_the_relay_is_set_by_its_address(gateway, admin, fake_frontend, address,
   assert gateway.store.settings.get("relay_address") == kept
   if kept is not None:
     key = gateway.store.settings["relay_key"]
-    relay = {"address": kept, "key": key, "names": []} if kept else None
+    relay = {"address": kept, "key": key, "names": []}
     assert sent.status_code == 303 and fake_frontend.config["relay"] == relay
     return
   assert sent.status_code == 400 and "A relay address" in sent.text

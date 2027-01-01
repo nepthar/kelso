@@ -1081,13 +1081,12 @@ def build_admin(gw) -> FastAPI:
       }
     )
 
-  def _settings_page(
-    request, error="", status=200, new_key="", relay_address=None, relay_ipv6=None
-  ):
+  def _settings_page(request, error="", status=200, new_key="", relay_form=None):
     known = gw.known()
     self_signed = bool(known.get("self_signed"))
     relay_build = _relay_build(cfg.kelso_source, cfg.kelso_commit)
     saved_relay = store.settings.get("relay_address", "")
+    relay_form = relay_form or {}
     raw_relay_status = known.get("relay")
     relay_status = (
       raw_relay_status
@@ -1117,7 +1116,8 @@ def build_admin(gw) -> FastAPI:
           and enabled
           and expected
           and web_dns.get("name")
-          and (web_dns.get("error") or set(web_dns["addresses"]) != expected),
+          and not web_dns.get("error")
+          and set(web_dns["addresses"]) != expected,
           "certificate": _domain_certificate(known, name),
           "caa": found.get("caa", ""),
           "caa_problem": found.get("caa_problem", ""),
@@ -1156,10 +1156,9 @@ def build_admin(gw) -> FastAPI:
       extra_lan_subnets=cfg.extra_lan_subnets,
       relay_set=bool(saved_relay),
       relay_slots=_relay_slots(),
-      relay_address=saved_relay if relay_address is None else relay_address,
-      relay_ipv6=store.settings.get("relay_ipv6", "")
-      if relay_ipv6 is None
-      else relay_ipv6,
+      relay_address=relay_form.get("address", saved_relay),
+      relay_ipv6=relay_form.get("ipv6", store.settings.get("relay_ipv6", "")),
+      relay_limit=relay_form.get("limit", store.settings.get("relay_limit", "")),
       relay_key=store.settings["relay_key"],
       relay_build=relay_build,
       relay_command=relay_build
@@ -1512,11 +1511,13 @@ def build_admin(gw) -> FastAPI:
         return page(why, 409, **shown)
       case caa_setup.Step.APPLY:
         log.info(
-          "CAA record set domain=%s added=%s changed=%s removed=%s",
+          "DNS records set domain=%s added=%s changed=%s removed=%s wildcard_added=%d wildcard_removed=%d",
           name,
           plan.ours if plan.add else "-",
           f"{plan.change.says} to {plan.ours}" if plan.change else "-",
           ", ".join(str(r.record.says) for r in plan.remove) or "-",
+          len(plan.publish),
+          len(plan.withdraw),
         )
         await gw.look_up(afresh=True, domain=name)
         certificate = _domain_certificate(gw.known(), name)
@@ -1559,6 +1560,7 @@ def build_admin(gw) -> FastAPI:
           else "",
         )
       for client, plan in plans:
+        name = plan.domain
         if not plan.done:
           await caa_setup.write(client, plan)
           written.append(plan.domain)
@@ -1568,7 +1570,7 @@ def build_admin(gw) -> FastAPI:
         if written
         else ""
       )
-      return _settings_page(request, f"{name}: {e}{changed}", 502)
+      return _settings_page(request, f"{name}: {e}{changed}", 502, relay_form=fields)
 
   @admin.post("/admin/domains/{name}/relay")
   @dns_change
@@ -1628,7 +1630,12 @@ def build_admin(gw) -> FastAPI:
         )
     except ValueError as e:
       return _settings_page(request, str(e), 400)
-    if domain.relay and domain.token and _relay_ips():
+    if (
+      domain.relay
+      and domain.token
+      and _relay_ips()
+      and not (gw.frontend.status or {}).get("self_signed")
+    ):
       if page := await _relay_changes(
         request, f"Remove {name}?", {"name": name}, {name: domain}, [], plan
       ):
@@ -1657,25 +1664,29 @@ def build_admin(gw) -> FastAPI:
         )
     except ValueError as e:
       return _settings_page(
-        request, str(e), 400, relay_address=address, relay_ipv6=ipv6
+        request,
+        str(e),
+        400,
+        relay_form={"address": address, "ipv6": ipv6, "limit": limit},
       )
     enabled = {
       name: d
       for name, d in (store.domains | gw.setting_up).items()
       if d.relay and d.token
     }
+    previous, target = _relay_ips(), caa_setup.relay_ips(address, ipv6)
     if (
       enabled
-      and _relay_ips()
-      and (address, ipv6)
-      != (store.settings.get("relay_address"), store.settings.get("relay_ipv6", ""))
+      and previous
+      and target != previous
+      and not (gw.frontend.status or {}).get("self_signed")
     ):
       if page := await _relay_changes(
         request,
         "Change the relay address?",
         {"address": address, "ipv6": ipv6, "limit": limit},
         enabled,
-        caa_setup.relay_ips(address, ipv6),
+        target,
         plan,
       ):
         return page
@@ -1683,7 +1694,9 @@ def build_admin(gw) -> FastAPI:
       store.set_setting("relay_address", address)
       store.set_setting("relay_ipv6", ipv6)
       store.set_setting("relay_limit", limit)
-    log.info("relay set address=%s limit=%s", address or "-", limit or "-")
+    if target != previous:
+      gw.lookups.expire()
+    log.info("relay set address=%s limit=%s", address, limit or "-")
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay-key")

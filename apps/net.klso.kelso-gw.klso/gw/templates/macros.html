@@ -133,8 +133,8 @@
 
 {#- What a caa_setup.Plan would change, as table rows. -#}
 {% macro address_rows(plan, applied=false) -%}
-{% for a in plan.withdraw + plan.publish + plan.unchanged %}
-<tr><td>{% if a in plan.withdraw %}{{ status("Removed" if applied else "Remove", "danger") }}{% elif a in plan.publish %}{{ status("Added" if applied else "Add", "ok") }}{% else %}{{ status("Kept" if applied else "Keep") }}{% endif %}</td>
+{% for a in plan.withdraw + plan.publish + ([] if applied else plan.unchanged) %}
+<tr><td>{% if a in plan.withdraw %}{{ status("Removed" if applied else "Remove", "ok" if applied else "danger") }}{% elif a in plan.publish %}{{ status("Added" if applied else "Add", "ok") }}{% else %}{{ status("Keep") }}{% endif %}</td>
 <td class="wrap"><code>*.{{ plan.domain }} {{ a.kind }} {{ a.content }}</code><span class="sub">{{ "Proxied" if a.proxied else "DNS only" }}{% if a.comment %} · {{ a.comment }}{% endif %}</span></td></tr>
 {% endfor %}
 {%- endmacro %}

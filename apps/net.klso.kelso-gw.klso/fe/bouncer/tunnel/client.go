@@ -189,7 +189,11 @@ func (c *Client) dial(ctx context.Context) (*quic.Conn, error) {
 	q, err := dial(ctx, c.cfg.Relay)
 	if err != nil && ctx.Err() == nil && c.cfg.IPv6 != "" {
 		_, port, _ := net.SplitHostPort(c.cfg.Relay)
-		return dial(ctx, net.JoinHostPort(c.cfg.IPv6, port))
+		fallback, err6 := dial(ctx, net.JoinHostPort(c.cfg.IPv6, port))
+		if err6 != nil {
+			return nil, fmt.Errorf("%w (IPv6 %s: %v)", err, c.cfg.IPv6, err6)
+		}
+		return fallback, nil
 	}
 	return q, err
 }

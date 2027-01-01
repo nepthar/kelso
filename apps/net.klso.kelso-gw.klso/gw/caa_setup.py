@@ -129,14 +129,14 @@ def make_plan(
   records alone, an empty list withdraws only our saved relay addresses."""
   ours = Property(0, "issue", caa_value(issuer, account)) if issuer else None
   # Cloudflare promises no order, and which record is changed follows from it.
-  listed = sorted(listed)
+  listed = sorted(listed) if issuer else []
   records = [r.says for r in listed]
   wild_ours = _allows_us(records, "issuewild", issuer, account)
   fates = [(r, _fate(r.says, issuer, account, wild_ours)) for r in listed]
   present = _allows_us(records, "issue", issuer, account)
   old = [r for r, fate in fates if fate is Fate.CHANGE]
   change = old[0] if old and not present else None
-  addresses = sorted(addresses or [])
+  addresses = sorted(addresses or []) if target is not None else []
   publish = list(target or [])
   withdraw, unchanged = [], []
   for record in addresses:

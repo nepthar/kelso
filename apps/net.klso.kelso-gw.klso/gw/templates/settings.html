@@ -99,7 +99,7 @@
     <td class="muted wrap">IPv4 address, optionally followed by a UDP port, such as <code>203.0.113.7:43010</code>. The default port is 43010.</td></tr>
   <tr><td class="field"><input name="ipv6" aria-label="Relay IPv6 address" value="{{ relay_ipv6 }}" spellcheck="false"></td>
     <td class="muted wrap">Optional IPv6 address. The gateway tries it on the same port if IPv4 fails.</td></tr>
-  <tr><td class="field"><input name="limit" type="number" min="1" max="{{ relay_slots }}" value="{{ settings.get('relay_limit', '') }}" placeholder="{{ relay_slots }}" aria-label="Connections at once"></td>
+  <tr><td class="field"><input name="limit" type="number" min="1" max="{{ relay_slots }}" value="{{ relay_limit }}" placeholder="{{ relay_slots }}" aria-label="Connections at once"></td>
     <td class="muted wrap">The most connections from the internet open at once, up to {{ relay_slots }}. Leave empty for all of them. <a href="/admin/manual#limit">How the limit works</a></td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
