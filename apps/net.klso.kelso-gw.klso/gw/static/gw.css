@@ -30,7 +30,7 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .status-toggle { display: inline-flex; align-items: center; gap: 10px; }
 .status-toggle form { display: inline-flex; margin: 0; }
 
-/* Network ranges in Settings */
+/* Local network ranges on Status */
 .net-ranges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .net-cidr { display: inline-block; padding: 1px 6px; border-radius: 3px; background: var(--strip); font: 12px var(--mono); }
 
@@ -49,7 +49,6 @@ table.grants tr:nth-child(even) { background: transparent; }
 #grant-filters input { flex: 1 1 14rem; max-width: 26rem; }
 #grant-filters [role=status] { margin-left: auto; font-size: 13px; }
 table.all-grants :is(th, td) { padding-block: 4px; white-space: nowrap; }
-.all-grants .sub { display: block; white-space: normal; font-size: 12px; }
 @container (max-width: 740px) {
   .all-grants, .all-grants tbody { display: block; }
   .all-grants thead { display: none; }
@@ -87,6 +86,7 @@ table.grants .status { font-size: 12px; }
 dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
 #domain-step { width: min(46rem, calc(100vw - 28px)); }
 #domain-step .card { flex: none; margin: 4px 0 0; }
+button.switch:disabled { opacity: .5; }
 .status[title], .hint { cursor: help; }
 .hint { text-decoration: underline dotted; text-underline-offset: 3px; }
 .tip {

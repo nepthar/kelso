@@ -119,7 +119,7 @@
 {% if relay_build %}<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
 </details>
-{% endif %}<p>Save the relay's address above. Under <a href="#domains">Domains</a>, click No in the Relay enabled? column {% if self_signed %}to publish without changing DNS{% else %}to preview the wildcard DNS changes{% endif %}. Your own network’s DNS can still point them here.</p>
+{% endif %}<p>Save the relay's address above. Under <a href="#domains">Domains</a>, turn on the switch in the Relay enabled? column {% if self_signed %}to publish without changing DNS{% else %}to preview the wildcard DNS changes{% endif %}. Your own network’s DNS can still point them here.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>
@@ -139,7 +139,7 @@
   <tbody>
   {% for c in certificates %}
   <tr><td class="name">{{ c.name }}</td>
-    {% if c.ready %}<td class="mono">{{ c.get("not_before", "")[:10] or "—" }}</td><td class="mono">{{ c.get("not_after", "")[:10] or "—" }}</td>
+    {% if c.ready %}<td class="mono">{{ c.get("not_before", "")[:10] or "—" }}</td><td class="mono">{{ c.get("not_after", "")[:10] or "—" }}{% if c.error %} {{ status("Renewal failed", "danger", c.error) }}{% endif %}</td>
     {% else %}<td colspan="2">{% if c.error %}{{ status("Failed", "danger", c.error) }}{% else %}{{ status("Waiting", "attention") }}{% endif %}</td>{% endif %}
     {% if not self_signed %}<td>{% if c.domain and not c.domain.setting_up %}<button type="button" data-open="caa-{{ c.domain.name }}">View</button>{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
   </tr>
@@ -233,7 +233,7 @@
 </dialog>
 {% endfor %}{% endif %}
 <dialog id="web-gateway-dialog" class="modal" aria-labelledby="web-gateway-title">
-  <header class="card-head"><h2 id="web-gateway-title">New web gateway</h2></header>
+  <header class="card-head"><h2 id="web-gateway-title">Add a web gateway</h2></header>
   <form method="post" action="/admin/web-gateways">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="web-gateway-name">Name</label>
@@ -244,7 +244,7 @@
   </form>
 </dialog>
 <dialog id="token-dialog" class="modal" aria-labelledby="token-title">
-  <header class="card-head"><h2 id="token-title">New token</h2></header>
+  <header class="card-head"><h2 id="token-title">Add a token</h2></header>
   <form method="post" action="/admin/tokens">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="token-name">Name</label>

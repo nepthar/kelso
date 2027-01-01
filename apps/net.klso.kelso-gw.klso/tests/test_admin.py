@@ -1324,6 +1324,8 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   assert 'status ok"><span class="mark"></span>Present' in page
   assert "203.0.113.7</span>" in page and "No address" in page
   assert '<span class="mark"></span>Relay connected' in page
+  assert 'data-open="caa-example.com">View</button>' in page
+  assert '<dialog id="caa-example.com"' in page
   assert "mealie.example.com — " not in page
   fake_frontend.relay |= {"connected": False, "error": ""}
   asyncio.run(gateway.sync_frontend())
