@@ -1382,6 +1382,7 @@ def build_admin(gw) -> FastAPI:
       "zones": zones,
       "zone": zone,
       "prefix": prefix,
+      "replaces": False,
     }
 
     def page(error="", status=200, **context):

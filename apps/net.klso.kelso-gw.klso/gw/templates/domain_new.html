@@ -16,8 +16,8 @@
         <input id="domain-prefix" name="prefix" value="{{ prefix }}" placeholder="none" spellcheck="false">
         <span class="sub">Optional. With <code>apps</code>, the domain is <code>apps.{{ zone or "example.com" }}</code>. DNS records outside that domain stay as they are. Universal SSL covers the whole zone.</span></div>
       {% if relay_set %}<div class="field-row-stacked"><label for="domain-relay">Use Relay?</label>
-        <select id="domain-relay" name="relay"><option value="false">No</option><option value="true"{{ " selected" if relay }}>Yes</option></select>
-        <span class="sub">Select Yes and press Check to preview wildcard DNS for a new domain. An existing domain keeps its relay setting.</span></div>{% endif %}
+        <select id="domain-relay" name="relay"{{ " disabled" if replaces }}><option value="false">No</option><option value="true"{{ " selected" if (enabled if replaces else relay) }}>Yes</option></select>
+        <span class="sub">{% if replaces %}{{ adding }} is already a domain here and keeps its relay setting. Change it under Domains.{% else %}Select Yes and press Check to preview wildcard DNS for a new domain.{% endif %}</span></div>{% endif %}
     </form>
     {% if plan %}
     <section class="card">

@@ -566,6 +566,10 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   fake_frontend.certificates = [certificate("*.lab.example.com")]
   asyncio.run(gateway.sync_frontend())
   assert store.domains["lab.example.com"].relay
+  again = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
+  kept = ready.get(again.headers["location"], params={"prefix": "lab"}).text
+  assert 'name="relay" disabled' in kept and 'value="true" selected' in kept
+  assert "<td>Yes</td>" in kept
   assert agree(ready, SWITCH, {"enabled": "true"}).is_redirect
   key = next(k for k, r in cf.addresses.items() if r["name"] == "*.example.com")
   cf.addresses[key]["content"] = "192.0.2.99"

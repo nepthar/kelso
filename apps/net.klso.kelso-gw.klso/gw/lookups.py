@@ -392,7 +392,8 @@ class Lookups:
         found = await (
           self._lan(name) if kind == "lan" else public_addresses(self._ask, name)
         )
-        return {"name": name, "addresses": sorted(set(found)), "error": ""}
+        ipv4_first = sorted(set(found), key=lambda a: (":" in a, a))
+        return {"name": name, "addresses": ipv4_first, "error": ""}
     except (Unread, Wrong, TimeoutError, OSError, ValueError, HTTPException) as e:
       why = str(e) or "no answer in time"
       if kind == "issuer":
