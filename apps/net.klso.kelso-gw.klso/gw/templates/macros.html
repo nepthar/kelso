@@ -140,6 +140,14 @@
 {%- endmacro %}
 
 {% macro caa_plan_rows(plan) -%}
+{% if plan.ours or plan.relay %}
+<tr><td>{{ status("Turn off", "danger") if plan.disable_ssl else status("Check" if plan.universal_ssl is none else "Leave") }}</td>
+<td class="wrap">CF Universal SSL: {{ "unknown" if plan.universal_ssl is none else "on" if plan.universal_ssl else "off" }}
+{% if plan.universal_ssl is none %} · {{ out("https://dash.cloudflare.com/?to=/:account/" ~ plan.zone.name ~ "/ssl-tls/edge-certificates", "Check Edge Certificates in Cloudflare") }}{% endif %}
+{% if plan.relay and plan.universal_ssl is not false %}
+<span class="sub">{% if plan.disable_ssl %}Turn off Universal SSL{% else %}If Universal SSL is on, turn it off in Cloudflare{% endif %} for the entire {{ plan.zone.name }} zone. Names Cloudflare proxies there will need another certificate at Cloudflare. A domain cannot use both the relay and a Cloudflare Tunnel. The gateway never turns Universal SSL back on.</span>
+{% endif %}</td></tr>
+{% endif %}
 {{ address_rows(plan) }}
 {% if plan.add %}<tr><td>{{ status("Add", "ok") }}</td><td class="wrap"><code>{{ plan.ours }}</code><span class="sub">It lets only this gateway's ACME account get certificates, by DNS-01.</span></td></tr>{% endif %}
 {% if plan.change %}<tr><td>{{ status("Change", "attention") }}</td><td class="wrap"><code>{{ plan.change.says }}</code><div>to <code>{{ plan.ours }}</code></div><span class="sub">It names another ACME account with the same CA, as an earlier install of this gateway leaves. If another service uses that account, it can no longer renew its certificates.</span></td></tr>{% endif %}

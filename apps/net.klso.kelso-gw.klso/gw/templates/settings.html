@@ -163,7 +163,7 @@
 {% if domains and not self_signed %}
 <p class="card-body muted">Add domain sets each domain's CAA record. With it, only this gateway's ACME account can get certificates for the domain, and the relay can carry its names. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
 <details class="card-body fold"><summary>Why, and what to change in Cloudflare</summary>
-<p class="muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. Turn Universal SSL off for this domain in Cloudflare (SSL/TLS, Edge Certificates): while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and no name passes. That also means one domain cannot use both a relay and names Cloudflare proxies, a Cloudflare Tunnel's included.</p>
+<p class="muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. While Universal SSL is on, Cloudflare adds CAA records that let other CAs issue. Check Universal SSL when turning on the relay or in Rewrite DNS records. Turning it off affects the whole zone.</p>
 </details>
 {% endif %}
 {% endcall %}
@@ -226,7 +226,7 @@
       <select id="domain-provider" name="provider"><option value="cloudflare">Cloudflare</option></select></div>
     <div class="field-row-stacked"><label for="domain-token">Cloudflare API token</label>
       <input id="domain-token" name="token" type="password" autocomplete="off" required autofocus>
-      <span class="sub">{{ out("https://dash.cloudflare.com/profile/api-tokens", "Create a token") }} for the domain's zone with the permissions Zone, Zone, Read and Zone, DNS, Edit. The gateway uses it to set the domain's CAA record and to prove it holds the domain when getting its certificate. It keeps it in its database. The next step lists the domains this token can set up.</span></div>
+      <span class="sub">{{ out("https://dash.cloudflare.com/profile/api-tokens", "Create a token") }} for the domain's zone with the permissions Zone, Zone, Read and Zone, DNS, Edit. We recommend adding Zone, SSL and Certificates, Edit so the gateway can turn off Universal SSL when you use the relay. The gateway uses it to set the domain's CAA record and to prove it holds the domain when getting its certificate. It keeps it in its database. The next step lists the domains this token can set up.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Continue</button></div>
   </form>

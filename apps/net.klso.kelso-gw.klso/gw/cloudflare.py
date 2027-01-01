@@ -19,7 +19,8 @@ PER_PAGE = 100
 ZONES_PER_PAGE = 50
 PERMISSIONS = (
   "The domain's token needs the permissions Zone, Zone, Read and Zone, DNS, Edit "
-  "for its zone. Add domain replaces the token."
+  "for its zone. To turn off Universal SSL, add Zone, SSL and Certificates, Edit. "
+  "Add domain replaces the token."
 )
 
 
@@ -124,6 +125,18 @@ class Cloudflare:
       name = name.partition(".")[2]
     raise Failed(
       f"This token reaches no active Cloudflare zone holding {domain}. {PERMISSIONS}"
+    )
+
+  async def universal_ssl(self, zone: Zone) -> bool | None:
+    try:
+      answer = await self._call("GET", f"/zones/{zone.id}/ssl/universal/settings")
+    except Failed:
+      return None
+    return answer["result"].get("enabled")
+
+  async def disable_universal_ssl(self, zone: Zone) -> None:
+    await self._call(
+      "PATCH", f"/zones/{zone.id}/ssl/universal/settings", {"enabled": False}
     )
 
   async def caa(self, zone: Zone, domain: str) -> list[Listed]:

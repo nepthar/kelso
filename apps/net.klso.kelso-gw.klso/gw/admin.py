@@ -1302,6 +1302,7 @@ def build_admin(gw) -> FastAPI:
       addresses=addresses,
       target=target,
       previous=previous,
+      universal_ssl=await client.universal_ssl(zone) if issuer or target else None,
     ), listed
 
   async def _new_domain_page(
@@ -1368,7 +1369,7 @@ def build_admin(gw) -> FastAPI:
       if confirmed is None:
         return page(web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       if confirmed != plan.digest:
-        why = "The records changed after they were shown to you, so nothing was done."
+        why = "The Cloudflare plan changed after you saw it, so nothing was done."
         return page(why, 409, web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       # Taken before anything is written, so that OK pressed twice writes once.
       if offers.pop(offer, None) is None:
@@ -1507,7 +1508,7 @@ def build_admin(gw) -> FastAPI:
       case caa_setup.Step.SHOW:
         return page(**shown)
       case caa_setup.Step.STALE:
-        why = "The records changed after they were shown to you, so nothing was done."
+        why = "The Cloudflare plan changed after you saw it, so nothing was done."
         return page(why, 409, **shown)
       case caa_setup.Step.APPLY:
         log.info(
@@ -1555,7 +1556,7 @@ def build_admin(gw) -> FastAPI:
           plans=[p for _, p in plans],
           fields=fields,
           digest=digest,
-          error="The records changed after they were shown to you, so nothing was done."
+          error="The Cloudflare plan changed after you saw it, so nothing was done."
           if confirmed
           else "",
         )

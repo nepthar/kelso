@@ -126,6 +126,7 @@ class FakeCloudflare:
     self.records: dict[str, tuple[str, lookups.Property]] = {}
     self.refuses: tuple[int, int, str] | None = None
     self.addresses: dict[str, dict] = {}
+    self.ssl = {z: True for z in zones}
     self.batches: list[dict] = []
     self._ids = itertools.count(1)
 
@@ -168,6 +169,14 @@ class FakeCloudflare:
           for i, z in enumerate(self.zones)
           if asked.get("name", z.lower()) == z.lower()
         ]
+      case "GET" | "PATCH", ["zones", zone, "ssl", "universal", "settings"]:
+        if token == "dns-only":
+          return 403, '{"success": false}'
+        name = zone.split("-", 1)[1]
+        if method == "PATCH":
+          assert body == {"enabled": False}
+          self.ssl[name] = False
+        result = {"enabled": self.ssl.get(name, True)}
       case "GET", ["zones", _, "dns_records"]:
         result = [
           {"id": record, "type": "CAA", "name": name, "data": says._asdict()}
