@@ -218,7 +218,7 @@ def set_up_domain(
     step.headers["location"],
     {"zone": zone, "prefix": prefix, "relay": str(relay)},
   )
-  shown = admin.get(page, params=chosen)
+  shown = admin.get(page, params=chosen | {"check": "true"})
   digest = re.search(r'name="plan" value="([0-9a-f]+)"', shown.text)
   if not digest:
     return shown

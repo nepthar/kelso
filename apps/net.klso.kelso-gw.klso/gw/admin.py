@@ -1362,9 +1362,11 @@ def build_admin(gw) -> FastAPI:
     prefix: str,
     relay: bool,
     confirmed: str | None = None,
+    *,
+    check: bool = True,
   ):
-    """Step two of Add domain: what setting up the chosen name would change,
-    done too if confirmed is the digest of it."""
+    """Add domain after the token: the form for a name, then with check what
+    setting it up would change, done too if confirmed is the digest of it."""
     ends, token, zones = offers.get(offer, (0, "", []))
     if ends < time.time():
       offers.pop(offer, None)
@@ -1395,6 +1397,8 @@ def build_admin(gw) -> FastAPI:
       )
 
     held = next((z for z in zones if z.name == zone), None)
+    if not check:
+      return page()
     if held is None:
       return page("Choose one of the token's zones." if zone else "")
     name = f"{prefix}.{zone}" if prefix else zone
@@ -1416,9 +1420,7 @@ def build_admin(gw) -> FastAPI:
       if confirmed is None:
         return page(web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       if confirmed != plan.digest:
-        why = (
-          "This is not what the preview showed, so nothing was done. Check it again."
-        )
+        why = "The Cloudflare plan changed after you saw it, so nothing was done."
         return page(why, 409, web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       # Taken before anything is written, so that OK pressed twice writes once.
       if offers.pop(offer, None) is None:
@@ -1441,9 +1443,14 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/domains/new/{offer}")
   async def new_domain(
-    request: Request, offer: str, zone: str = "", prefix: str = "", relay: bool = False
+    request: Request,
+    offer: str,
+    zone: str = "",
+    prefix: str = "",
+    relay: bool = False,
+    check: bool = False,
   ):
-    return await _new_domain_page(request, offer, zone, prefix, relay)
+    return await _new_domain_page(request, offer, zone, prefix, relay, check=check)
 
   @admin.post("/admin/domains/new/{offer}")
   @dns_change
