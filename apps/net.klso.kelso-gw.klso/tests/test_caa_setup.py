@@ -330,7 +330,7 @@ def test_add_domain_sets_the_record_then_waits_for_the_certificate(
   step = ready.post("/admin/domains/token", data={"token": "tok-2"})
   page = step.headers["location"]
   # Two zones, so one is chosen before anything is shown.
-  assert "Set up" not in check_page(ready, page).text
+  assert "press OK" not in check_page(ready, page).text
   shown = check_page(ready, f"{page}?zone=other.org")
   assert acts(shown) == ["Add"] and "tok-2" not in shown.text
   assert fake_cloudflare.batches == [] and not gateway.setting_up
@@ -345,14 +345,13 @@ def test_add_domain_sets_the_record_then_waits_for_the_certificate(
   )
   assert {"name": "other.org", "dns_token": "tok-2"} in fake_frontend.config["domains"]
   waiting = check_page(ready, "/admin/settings").text
-  assert "This should only take a few minutes" in waiting and "js/waiting.js" in waiting
+  assert "This should only take a few minutes" in waiting
   again = set_up_domain(ready, "other.org", token="tok-2")
   assert again.status_code == 400 and "being set up already" in again.text
 
   fake_frontend.certificates = [certificate("*.other.org")]
   asyncio.run(gateway.sync_frontend())
   assert store.domains["other.org"].token == "tok-2" and not gateway.setting_up
-  assert "js/waiting.js" not in ready.get("/admin/settings").text
   # Chosen again, a domain that is here only has its token replaced.
   assert set_up_domain(ready, "other.org", token="tok-3").status_code == 303
   assert store.domains["other.org"].token == "tok-3" and not gateway.setting_up
@@ -373,7 +372,7 @@ def test_a_domain_whose_certificate_is_refused_is_not_added(
   assert [d["name"] for d in fake_frontend.config["domains"]] == ["example.com"]
   # The record stays for the next try.
   assert fake_cloudflare.says() == [f'lab.example.com 0 issue "{GOOD_CAA}"']
-  # The page reloads itself while another waits, so the reason stays till then.
+  # The reason stays while another waits.
   assert set_up_domain(ready, "example.com", "dev").status_code == 303
   for _ in range(2):
     assert "lab.example.com was not added" in ready.get("/admin/settings").text
@@ -520,10 +519,10 @@ def test_switch_previews_wildcards_and_withdraws_only_our_addresses(
   [added] = batch["posts"]
   assert added["comment"] == cloudflare.MARK and added["proxied"] is False
   ready.post("/admin/domains/recheck")
-  assert "Does not match the relay" in ready.get("/admin/settings").text
+  assert "Not set up" in ready.get("/admin/settings").text
   fake_dns.web = {"home.example.com": list(IPS.values())}
   ready.post("/admin/domains/recheck")
-  assert "Does not match the relay" not in ready.get("/admin/settings").text
+  assert "Not set up" not in ready.get("/admin/settings").text
 
   async def partial(name, kind):
     if kind == "AAAA":
@@ -534,10 +533,10 @@ def test_switch_previews_wildcards_and_withdraws_only_our_addresses(
     broken.setattr(gateway.lookups, "_ask", partial)
     ready.post("/admin/domains/recheck")
     page = ready.get("/admin/settings")
-    assert "Lookup failed" in page.text and "Does not match the relay" not in page.text
+    assert "Lookup failed" in page.text and "Not set up" not in page.text
   fake_dns.web["home.example.com"].append("192.0.2.10")
   ready.post("/admin/domains/recheck")
-  assert "Does not match the relay" in ready.get("/admin/settings").text
+  assert "Not set up" in ready.get("/admin/settings").text
   assert len(cf.batches) == 1
   cf.addresses["edited"] = added | {"content": "2001:db8::2"}
   assert agree(ready, SWITCH, {"enabled": "false"}).is_redirect

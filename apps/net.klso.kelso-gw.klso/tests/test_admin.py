@@ -1292,13 +1292,12 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   )
   assert "wiki.example.com has no CAA record" in page
   value = html.escape(good)
-  assert f'CA domain name <code class="select-all">{value}</code>' in page
+  assert f'<code class="select-all">{value}</code>' in page
   assert f'select-all">example.com. CAA 0 issue &#34;{value}&#34;</code>' in page
-  assert "only this gateway's ACME account" in page
   assert '<span class="mark"></span>Waiting' in page
-  assert 'status danger"><span class="mark"></span>Not in place' in page
-  assert "add example.com. CAA 0 issue" in page and "1</span> name carried" in page
-  assert "home.example.com</b> — waiting for its certificate" in page
+  assert '<span class="mark"></span>Not in place' in page
+  assert "add example.com. CAA 0 issue" in page
+  assert "home.example.com — waiting for its certificate" in page
   assert "mealie.example.com</b>" not in page
 
   access_page = admin.get("/admin/apps/wiki.example.com").text
@@ -1324,12 +1323,14 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   assert 'status ok" title="Until 2027-03-01"><span class="mark"></span>Ready' in page
   assert 'status ok"><span class="mark"></span>Present' in page
   assert "203.0.113.7</span>" in page and "No address" in page
-  assert 'status ok"><span class="mark"></span>relay connected' in page
-  assert "mealie.example.com</b>" not in page
+  assert '<span class="mark"></span>Relay connected' in page
+  assert 'data-open="caa-example.com">View</button>' in page
+  assert '<dialog id="caa-example.com"' in page
+  assert "mealie.example.com — " not in page
   fake_frontend.relay |= {"connected": False, "error": ""}
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text
-  assert '<span class="mark"></span>connecting</span>' in page
+  assert '<span class="mark"></span>Relay connecting</span>' in page
   assert "not connected" not in page
 
   # No account yet: no record to show, and no name the relay may carry.
@@ -1339,7 +1340,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   assert fake_frontend.config["relay"]["names"] == []
   page = admin.get("/admin/settings").text
   assert "Waiting for the gateway's ACME account" in page
-  assert "mealie.example.com</b> — the gateway has no account with its CA yet" in page
+  assert "mealie.example.com — the gateway has no account with its CA yet" in page
   fake_frontend.acme_account = account
   fake_frontend.relay["names"] = [
     {"name": "mealie.example.com", "certificate": "ready", "relay": "pending"}
@@ -1364,7 +1365,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   look(gateway)
   page = admin.get("/admin/settings").text
   assert "Nothing is offered to the relay" in page
-  assert "not connected" in page and "No hostname has an Internet grant" in page
+  assert "not connected" in page
 
 
 @pytest.mark.parametrize(
@@ -1492,12 +1493,13 @@ def test_status_relay_summary_and_connection_ceiling(gateway, admin, fake_fronte
   }
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
-  assert "Connected to relay at" in page and "192.0.2.1:4443" in page
+  assert '<span class="mark"></span>online' in page and "192.0.2.1:4443" in page
   assert "203.0.113.80" in page and "3 of 8 connections open" in page
   fake_frontend.relay["connected"] = False
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/status/now").text
-  assert "Connecting to relay at" in page and "203.0.113.80" not in page
+  assert '<span class="mark"></span>connecting' in page
+  assert "203.0.113.80" not in page
   assert (
     "immediately disconnects"
     in admin.post(
@@ -2352,17 +2354,10 @@ def test_status_switches_and_settings_network_ranges(gateway, admin, fake_fronte
   assert (
     'aria-label="Local access"' in status and 'aria-label="Internet access"' in status
   )
-  assert "100.64.0.0/10" not in status
-  settings = check_page(admin, "/admin/settings").text
-  assert "Network Ranges" in settings
-  for network in (
-    "100.64.0.0/10",
-    "fd7a:115c:a1e0::/48",
-    "10.0.0.0/8",
-    "0.0.0.0/0",
-    "::/0",
-  ):
-    assert network in settings
+  assert "Local Network Ranges" in status
+  for network in ("100.64.0.0/10", "fd7a:115c:a1e0::/48", "10.0.0.0/8"):
+    assert network in status
+  assert "Network Ranges" not in check_page(admin, "/admin/settings").text
 
   # All toggle controls use switches, and Add grant defaults to Local.
   routes = check_page(admin, "/admin/apps").text

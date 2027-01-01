@@ -1,7 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import command_dialog, count %}
 {% from "shared.html" import card, empty, icon_button, notice, out, status %}
-{% block toolbar %}{{ command_dialog("Add domain", "domain-dialog", "plus-box-outline") }}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{{ command_dialog("New web gateway", "web-gateway-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
 {% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
 {% if new_key %}
@@ -24,19 +22,6 @@
 <div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}Change the sign-in host with <code>auth_subdomain</code> and <code>sign_in_domain</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
 {% endcall %}
 
-{% call card("Network Ranges", id="network-ranges") %}
-<div class="scroll"><table class="kv"><tbody>
-  <tr><td class="key">Local</td><td class="wrap">
-    <div class="net-ranges">{% for cidr in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] + (extra_lan_subnets | list) %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
-    <span class="sub">Add VPN or other local ranges with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span>
-  </td></tr>
-  <tr><td class="key">Internet</td><td class="wrap">
-    <div class="net-ranges"><span class="net-cidr">0.0.0.0/0</span><span class="net-cidr">::/0</span></div>
-    <span class="sub">Everything outside Local, plus all relay and web gateway traffic.</span>
-  </td></tr>
-</tbody></table></div>
-{% endcall %}
-
 {% call card("Domains", id="domains", note="Names under these reach this gateway's routes") %}
 {% if domains %}
 <div class="scroll"><table>
@@ -46,61 +31,68 @@
   <tr><td class="name">{{ d.name }}{% if d.name == sign_in_domain %}<span class="sub">Sign-in domain</span>{% endif %}</td>
     <td class="wrap">
       {% set c = d.certificate %}
+      {% set problems = c.problems | map("join", ": ") | join(". ") %}
       {% if c.state == "ready" %}{{ status("Ready", "ok", "Until " ~ c.until) }}
-      {% elif c.state == "failed" %}{{ status("Failed", "danger") }} {% if not d.setting_up %}<form class="inline" method="post" action="/admin/domains/{{ d.name }}/retry">{{ icon_button("Retry the certificate for " ~ d.name, "refresh", submit=true) }}</form><span class="sub">The gateway does not try again by itself. Fix the cause, then retry. It asks only when the CAA record is in place.</span>{% endif %}
+      {% elif c.state == "failed" %}{{ status("Failed", "danger", (problems ~ " " if problems) ~ "The gateway does not try again by itself. Fix the cause, then retry. It asks only when the CAA record is in place.") }} {% if not d.setting_up %}<form class="inline" method="post" action="/admin/domains/{{ d.name }}/retry">{{ icon_button("Retry the certificate for " ~ d.name, "refresh", submit=true) }}</form>{% endif %}
       {% else %}{{ status("Waiting", "attention", "Cert has been requested and is setting up. This should only take a few minutes") }}<span class="sub">For {{ c.waiting | join(", ") }}</span>{% endif %}
-      {% for name, problem in c.problems %}<span class="sub">{{ name }}: {{ problem }}</span>{% endfor %}
+      {% if c.state != "failed" %}{% for name, problem in c.problems %}<span class="sub">{{ name }}: {{ problem }}</span>{% endfor %}{% endif %}
     </td>
     <td class="wrap">
       {% if self_signed %}<span class="muted">Not needed</span>
       {% elif d.caa == "ok" %}{{ status("Present", "ok") }}
-      {% elif d.caa == "wrong" %}{{ status("Not in place", "danger") }}<span class="sub">{{ d.caa_problem }}</span>
-      {% elif d.caa == "unknown" %}{{ status("Could not check", "attention") }}<span class="sub">{{ d.caa_problem }}</span>
+      {% elif d.caa == "wrong" %}{{ status("Not in place", "danger", d.caa_problem) }}
+      {% elif d.caa == "unknown" %}{{ status("Could not check", "attention", d.caa_problem) }}
       {% else %}<span class="muted">Not checked yet</span>{% endif %}
     </td>
     {% for dns in (d.web_dns, d.lan_dns) %}
     <td class="wrap">
       {% if not dns or not dns.name %}<span class="muted">Not looked up yet</span>
       {% elif dns.addresses %}<span class="mono">{{ dns.addresses | join(", ") }}</span><span class="sub">{{ dns.name }}</span>
-      {% elif dns.error %}{{ status("Lookup failed", "attention") }}<span class="sub">{{ dns.name }}: {{ dns.error }}</span>
+      {% elif dns.error %}{{ status("Lookup failed", "attention", dns.name ~ ": " ~ dns.error) }}
       {% else %}<span class="muted">No address</span><span class="sub">{{ dns.name }}</span>{% endif %}
-      {% if loop.first and d.drift %}{{ status("Does not match the relay", "danger") }}<span class="sub">Check this name and use Rewrite DNS records to fix the wildcard.</span>{% endif %}
+      {% if loop.first and d.drift %}<div>{{ status("Not set up", "danger", "Public DNS does not answer with the relay's address for this name, so visitors from the internet do not reach the relay. Use Rewrite DNS records, in this row, to fix the wildcard.") }}</div>{% endif %}
     </td>
     {% endfor %}
     <td class="wrap">
       {% if not relay_set %}<span class="muted">No relay</span>
-      {% elif d.setting_up %}{{ "Yes" if d.enabled else "No" }}
       {% else %}
-      <form method="post" action="/admin/domains/{{ d.name }}/relay"><button name="enabled" value="{{ not d.enabled }}" title="Turn the relay {{ 'off' if d.enabled else 'on' }} for {{ d.name }}">{{ "Yes" if d.enabled else "No" }}</button></form>
-      {% if d.enabled %}
-      {% if d.carried %}<span class="sub">{{ count(d.carried, "name") }} carried</span>
-      {% elif d.offered %}<span class="sub">{{ count(d.offered, "name") }} waiting: see Relay</span>
-      {% else %}<span class="sub">No hostname has an Internet grant</span>{% endif %}
-      {% endif %}{% endif %}
+      {% set turn = "Turn the relay " ~ ("off" if d.enabled else "on") ~ " for " ~ d.name %}
+      <form method="post" action="/admin/domains/{{ d.name }}/relay"><button class="switch" role="switch" name="enabled" value="{{ not d.enabled }}" aria-checked="{{ 'true' if d.enabled else 'false' }}" aria-label="{{ turn }}" title="{{ turn }}"{{ " disabled" if d.setting_up }}></button></form>
+      {% endif %}
     </td>
     <td class="act">
-      {% if acme_account and not self_signed and not d.setting_up %}<form method="get" action="/admin/domains/{{ d.name }}/caa">{{ icon_button("Rewrite DNS records for " ~ d.name, "pencil-outline", submit=true) }}</form>{% endif %}
+      {% if acme_account and not self_signed and not d.setting_up %}<form method="get" action="/admin/domains/{{ d.name }}/caa">{{ icon_button("Rewrite DNS records for " ~ d.name, "web-refresh", submit=true) }}</form>{% endif %}
       <form method="post" action="/admin/domains/delete" {% if not d.enabled or self_signed %}data-confirm="Remove {{ d.name }}? The gateway stops serving names under it and renewing its certificate. {% if not self_signed %}Its CAA record stays in place.{% endif %}"{% endif %}><input type="hidden" name="name" value="{{ d.name }}">{{ icon_button("Remove " ~ d.name, "delete-outline", danger=true, submit=true, disabled=d.routes > 0) }}</form>
     </td></tr>
   {% endfor %}
   </tbody>
 </table></div>
-<div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button>Recheck DNS</button></form><span class="muted">Looks up every domain's DNS and CAA records now. It changes nothing: Rewrite DNS records, in a domain's row, puts its records right.</span></div>
-<p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. Both are looked up again each hour once they answer. A domain that still has routes cannot be removed.</p>
 {% else %}
 {{ empty("No domain yet, so nothing is served. Add domain starts with a Cloudflare API token for the domain." if not self_signed else "No domain yet, so nothing is served. Add domain starts with a name such as example.com.") }}
 {% endif %}
+<div class="card-buttons"><button type="button" data-open="domain-dialog">+ Add Domain</button>{% if domains %}<form method="post" action="/admin/domains/recheck"><button>Refresh</button></form>{% endif %}</div>
 {% endcall %}
 
 {% call card("Relay", id="relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
+{% if relay_status %}
+{% set notes = ([] if relay_status.names else ["Nothing is offered to the relay. Enable it for a domain and give a route an Internet grant."]) + (relay_problems | map("join", " — ") | list) %}
+<div class="card-body">
+  {% if relay_status.connected %}{{ status("Relay connected", "ok", (["Connected to " ~ relay_status.address ~ " since " ~ (relay_since | when)] + notes) | join("\n")) }}
+  {% elif relay_status.error %}{{ status("Relay not connected", "danger", ([relay_status.error] + notes) | join("\n")) }}
+  {% else %}{{ status("Relay connecting", "attention", notes | join("\n")) }}{% endif %}
+  {% if frontend.unreachable %}<span class="muted">· As of its last answer: {{ frontend.unreachable }}</span>{% endif %}
+</div>
+{% elif relay_set %}
+<p class="card-body muted">{{ frontend.unreachable or "The frontend has not said how the relay is doing yet." }}</p>
+{% endif %}
 <form method="post" action="/admin/settings/relay">
 <div class="scroll"><table class="kv"><tbody>
   <tr><td class="field"><input name="address" aria-label="Relay IPv4 address" value="{{ relay_address }}" spellcheck="false" required></td>
-    <td class="muted wrap">IPv4 address, optionally followed by a UDP port, such as <code>203.0.113.7:43010</code>. The default port is 43010.</td></tr>
+    <td class="muted wrap">IPv4 Address (with optional <code>:port</code>)</td></tr>
   <tr><td class="field"><input name="ipv6" aria-label="Relay IPv6 address" value="{{ relay_ipv6 }}" spellcheck="false"></td>
-    <td class="muted wrap">Optional IPv6 address. The gateway tries it on the same port if IPv4 fails.</td></tr>
+    <td class="muted wrap">IPv6 address (optional)</td></tr>
   <tr><td class="field"><input name="limit" type="number" min="1" max="{{ relay_slots }}" value="{{ relay_limit }}" placeholder="{{ relay_slots }}" aria-label="Connections at once"></td>
-    <td class="muted wrap">The most connections from the internet open at once, up to {{ relay_slots }}. Leave empty for all of them. <a href="/admin/manual#limit">How the limit works</a></td></tr>
+    <td class="muted wrap">Maximum concurrent relay connections. <a href="/admin/manual#limit">How the limit works</a></td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
@@ -127,49 +119,38 @@
 {% if relay_build %}<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
 </details>
-{% endif %}<p>Save the relay's address above. Under <a href="#domains">Domains</a>, click No in the Relay enabled? column {% if self_signed %}to publish without changing DNS{% else %}to preview the wildcard DNS changes{% endif %}. Your own network’s DNS can still point them here.</p>
+{% endif %}<p>Save the relay's address above. Under <a href="#domains">Domains</a>, turn on the switch in the Relay enabled? column {% if self_signed %}to publish without changing DNS{% else %}to preview the wildcard DNS changes{% endif %}. Your own network’s DNS can still point them here.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>
-{% if relay_status %}
-<div class="card-body">
-  {% if relay_status.connected %}<span title="Connected to {{ relay_status.address }} since {{ relay_since | when }}">{{ status("relay connected", "ok") }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}
-  {% if not relay_status.names %}· <span class="muted">Nothing is offered to the relay. Enable it for a domain and give a route an Internet grant.</span>{% endif %}
-  {% if relay_status.error %}<div class="sub">{{ relay_status.error }}</div>{% endif %}
-  {% for name, problem in relay_problems %}<div class="sub"><b>{{ name }}</b> — {{ problem }}</div>{% endfor %}
-</div>
-{% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
-{% elif relay_set %}
-{{ empty(frontend.unreachable or "The frontend has not said how the relay is doing yet.") }}
-{% endif %}
 {% endcall %}
 
-{% if acme_account or acme_problem or (domains and not self_signed) %}
-{% call card("Certificates", note="Who may get a certificate for this gateway's domains") %}
+{% if acme_account or acme_problem or certificates %}
+{% call card("Certificates", id="certificates") %}
+{% if acme_account or acme_problem %}
 <div class="scroll"><table class="kv"><tbody>
   {% if acme_account %}<tr><td class="key">ACME account</td><td class="mono wrap select-all">{{ acme_account }}</td></tr>
-  {% elif acme_problem %}<tr><td class="key">ACME account</td><td class="wrap">None yet. The gateway asks its CA for one each minute, and no domain can be added before.<span class="sub">{{ acme_problem }}</span></td></tr>{% endif %}
-  {% if not self_signed %}{% for d in domains if not d.setting_up %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
-    <div><a href="/admin/domains/{{ d.name }}/caa">Rewrite DNS records</a> <span class="muted">does this in Cloudflare for you, after showing what it would change. By hand:</span></div>
-    <div>Type <code>CAA</code></div>
-    <div>Name <code class="select-all">@</code> <span class="muted">or <code class="select-all">{{ d.name }}</code> if its zone in Cloudflare is a name above it</span></div>
-    <div>Flags <code>0</code></div>
-    <div>Tag <b>Only allow specific hostnames</b> <span class="muted">(<code>issue</code>)</span></div>
-    <div>CA domain name <code class="select-all">{{ d.caa_value }}</code></div>
-    <div>TTL <b>Auto</b></div>
-    <details><summary>As one DNS record, for other tools</summary><code class="select-all">{{ d.caa_record }}</code></details>
-    {% else %}<span class="muted">Waiting for the gateway's ACME account and CA before the CAA record can be shown.</span>{% endif %}</td></tr>{% endfor %}{% endif %}
+  {% else %}<tr><td class="key">ACME account</td><td class="wrap">{{ status("None yet", "attention", "The gateway asks its CA for one each minute, and no domain can be added before. " ~ acme_problem) }}</td></tr>{% endif %}
 </tbody></table></div>
-{% if domains and not self_signed %}
-<p class="card-body muted">Add domain sets each domain's CAA record. With it, only this gateway's ACME account can get certificates for the domain, and the relay can carry its names. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
-<details class="card-body fold"><summary>Why, and what to change in Cloudflare</summary>
-<p class="muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. While Universal SSL is on, Cloudflare adds CAA records that let other CAs issue. Check Universal SSL when turning on the relay or in Rewrite DNS records. Turning it off affects the whole zone.</p>
-</details>
+{% endif %}
+{% if certificates %}
+<div class="scroll"><table>
+  <thead><tr><th>Certificate</th><th>Fetched</th><th>Expires</th>{% if not self_signed %}<th>CAA Record</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for c in certificates %}
+  <tr><td class="name">{{ c.name }}</td>
+    {% if c.ready %}<td class="mono">{{ c.get("not_before", "")[:10] or "—" }}</td><td class="mono">{{ c.get("not_after", "")[:10] or "—" }}{% if c.error %} {{ status("Renewal failed", "danger", c.error) }}{% endif %}</td>
+    {% else %}<td colspan="2">{% if c.error %}{{ status("Failed", "danger", c.error) }}{% else %}{{ status("Waiting", "attention") }}{% endif %}</td>{% endif %}
+    {% if not self_signed %}<td>{% if c.domain and not c.domain.setting_up %}<button type="button" data-open="caa-{{ c.domain.name }}">View</button>{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
 {% endif %}
 {% endcall %}
 {% endif %}
 
-{% call card("Web gateways", note="Connecting one publishes nothing: Internet grants do") %}
+{% call card("Web gateways") %}
 {% if connectors %}
 <div class="scroll"><table>
   <thead><tr><th>Name</th><th>Cloudflare Tunnel settings</th><th>Added</th><th class="act"></th></tr></thead>
@@ -182,10 +163,10 @@
   {% endfor %}
   </tbody>
 </table></div>
-<p class="card-body muted">Give the tunnel a public hostname for each app with an Internet grant, and for {{ auth_host }}, or one for each domain's wildcard, such as *.{{ sign_in_domain }}. Under its TLS settings, set Origin Server Name: that name is how this gateway knows the tunnel. If cloudflared runs on another machine or in a container, change Service to the address it reaches this host by.</p>
 {% else %}
-{{ empty("None yet. New web gateway connects a Cloudflare Tunnel.") }}
+{{ empty("None yet. Add Web Gateway connects a Cloudflare Tunnel.") }}
 {% endif %}
+<div class="card-buttons"><button type="button" data-open="web-gateway-dialog">+ Add Web Gateway</button></div>
 {% endcall %}
 
 
@@ -202,14 +183,13 @@
   {% endfor %}
   </tbody>
 </table></div>
+<div class="card-buttons"><button type="button" data-open="token-dialog">+ Add Token</button></div>
 {% endcall %}
 {% endblock %}
 
-{% block scripts %}{% if domains | selectattr("setting_up") | list %}<script type="module" src="{{ asset('js/waiting.js') }}"></script>{% endif %}{% endblock %}
-
 {% block dialogs %}
 <dialog id="domain-dialog" class="modal" aria-labelledby="domain-title">
-  <header class="card-head"><h2 id="domain-title">Add a new domain</h2></header>
+  <header class="card-head"><h2 id="domain-title">Add a new domain</h2>{% if not self_signed %}<span class="card-note">Step 1 of 2</span>{% endif %}</header>
   {% if self_signed %}
   <form method="post" action="/admin/domains" autocomplete="off">
   <div class="modal-body fields">
@@ -225,15 +205,35 @@
     <div class="field-row-stacked"><label for="domain-provider">Domain DNS provider</label>
       <select id="domain-provider" name="provider"><option value="cloudflare">Cloudflare</option></select></div>
     <div class="field-row-stacked"><label for="domain-token">Cloudflare API token</label>
-      <input id="domain-token" name="token" type="password" autocomplete="off" required autofocus>
+      <input id="domain-token" name="token" autocomplete="off" spellcheck="false" required autofocus>
       <span class="sub">{{ out("https://dash.cloudflare.com/profile/api-tokens", "Create a token") }} for the domain's zone with the permissions Zone, Zone, Read and Zone, DNS, Edit. We recommend adding Zone, SSL and Certificates, Edit so the gateway can turn off Universal SSL when you use the relay. The gateway uses it to set the domain's CAA record and to prove it holds the domain when getting its certificate. It keeps it in its database. The next step lists the domains this token can set up.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Continue</button></div>
   </form>
   {% endif %}
 </dialog>
+{% if not self_signed %}{% for d in domains if not d.setting_up %}
+<dialog id="caa-{{ d.name }}" class="modal" aria-labelledby="caa-title-{{ loop.index }}">
+  <header class="card-head"><h2 id="caa-title-{{ loop.index }}">CAA DNS Record for {{ d.name }}</h2></header>
+  <div class="modal-body">
+  {% if d.caa_record %}
+  <table class="kv"><tbody>
+    <tr><td class="key">Type</td><td><code>CAA</code></td></tr>
+    <tr><td class="key">Name</td><td class="wrap"><code class="select-all">@</code> or <code class="select-all">{{ d.name }}</code></td></tr>
+    <tr><td class="key">Flags</td><td><code>0</code></td></tr>
+    <tr><td class="key">Tag</td><td><code>issue</code> (only allow specific hostnames)</td></tr>
+    <tr><td class="key">TTL</td><td>Auto</td></tr>
+    <tr><td class="key">CA Domain Name</td><td class="wrap"><code class="select-all">{{ d.caa_value }}</code></td></tr>
+  </tbody></table>
+  <p>As a single DNS record:</p>
+  <p><code class="select-all">{{ d.caa_record }}</code></p>
+  {% else %}<p class="muted">Waiting for the gateway's ACME account and CA before the CAA record can be shown.</p>{% endif %}
+  </div>
+  <div class="modal-foot"><button type="button" data-close autofocus>OK</button>{% if acme_account %}<a class="btn" href="/admin/domains/{{ d.name }}/caa">Rewrite DNS Records</a>{% endif %}</div>
+</dialog>
+{% endfor %}{% endif %}
 <dialog id="web-gateway-dialog" class="modal" aria-labelledby="web-gateway-title">
-  <header class="card-head"><h2 id="web-gateway-title">New web gateway</h2></header>
+  <header class="card-head"><h2 id="web-gateway-title">Add a web gateway</h2></header>
   <form method="post" action="/admin/web-gateways">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="web-gateway-name">Name</label>
@@ -244,7 +244,7 @@
   </form>
 </dialog>
 <dialog id="token-dialog" class="modal" aria-labelledby="token-title">
-  <header class="card-head"><h2 id="token-title">New token</h2></header>
+  <header class="card-head"><h2 id="token-title">Add a token</h2></header>
   <form method="post" action="/admin/tokens">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="token-name">Name</label>

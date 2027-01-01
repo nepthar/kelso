@@ -413,6 +413,7 @@ def build_admin(gw) -> FastAPI:
       ),
       frontend=gw.frontend,
       internet=_internet(gw.known(), store.settings),
+      extra_lan_subnets=cfg.extra_lan_subnets,
       internet_off=bool(store.settings.get("internet_off")),
       lockdowns={
         key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
@@ -1081,7 +1082,15 @@ def build_admin(gw) -> FastAPI:
       }
     )
 
-  def _settings_page(request, error="", status=200, new_key="", relay_form=None):
+  def _settings_page(
+    request,
+    error="",
+    status=200,
+    new_key="",
+    relay_form=None,
+    template="settings.html",
+    **more,
+  ):
     known = gw.known()
     self_signed = bool(known.get("self_signed"))
     relay_build = _relay_build(cfg.kelso_source, cfg.kelso_commit)
@@ -1096,7 +1105,6 @@ def build_admin(gw) -> FastAPI:
       else None
     )
     names = (relay_status or {}).get("names") or []
-    accepted = [n["name"] for n in names if n["relay"] == "accepted"]
     looked_up = {d["name"]: d for d in known.get("domains") or []}
     routed = collections.Counter(store.domain_of(row["host"]) for row in store.routes())
     domains = []
@@ -1106,7 +1114,6 @@ def build_admin(gw) -> FastAPI:
       found = looked_up.get(name, {})
       web_dns = found.get("web_dns") or {}
       enabled = configured[name].relay
-      offered = [n for n in names if store.domain_of(n["name"]) == name]
       domains.append(
         {
           "name": name,
@@ -1125,25 +1132,38 @@ def build_admin(gw) -> FastAPI:
           "caa_record": found.get("caa_record", ""),
           "web_dns": found.get("web_dns"),
           "lan_dns": found.get("lan_dns"),
-          "offered": len(offered),
-          "carried": sum(n["name"] in accepted for n in offered),
           "routes": routed[name],
         }
       )
+    rows = {d["name"]: d for d in domains}
+    certificates = [
+      c | {"domain": rows.get(store.domain_of(c["name"].removeprefix("*."), rows))}
+      for c in known.get("certificates") or []
+    ]
+    # A domain the frontend reports no certificate for still shows its CAA record.
+    held = {c["domain"]["name"] for c in certificates if c["domain"]}
+    certificates += [
+      {"name": f"*.{name}", "ready": False, "error": "", "domain": d}
+      for name, d in rows.items()
+      if name not in held and not d["setting_up"]
+    ]
+    covered = template != "settings.html"
     return _admin_page(
       request,
-      "settings.html",
+      template,
       status,
       title="Settings",
+      certificates=certificates,
       here="/admin/settings",
-      error=error or gw.frontend.error,
+      error=error if covered else error or gw.frontend.error,
       sign_in_problem=gw.sign_in_problem,
       settings=store.settings,
       auth_host=gw.auth_host,
       domains=domains,
-      # Shown until no domain is waiting: the page reloads itself till then.
+      # Shown until no domain is waiting, so a Refresh meanwhile keeps it.
+      # Behind a step of Add domain it is covered, so it is kept for Settings.
       setup_failed=[
-        (name, why if gw.setting_up else gw.setup_failed.pop(name))
+        (name, why if gw.setting_up or covered else gw.setup_failed.pop(name))
         for name, why in sorted(gw.setup_failed.items())
       ],
       acme_problem=known.get("acme_problem", ""),
@@ -1153,7 +1173,6 @@ def build_admin(gw) -> FastAPI:
       # The frontend ends TLS on the admin listener and passes plain HTTP on.
       admin_url=f"https://{request.url.netloc}",
       acme_account=known.get("acme_account", ""),
-      extra_lan_subnets=cfg.extra_lan_subnets,
       relay_set=bool(saved_relay),
       relay_slots=_relay_slots(),
       relay_address=relay_form.get("address", saved_relay),
@@ -1172,6 +1191,7 @@ def build_admin(gw) -> FastAPI:
       connectors=store.connectors(),
       origin_service=f"https://{_url_host(request.url.hostname)}:443",
       frontend=gw.frontend,
+      **more,
     )
 
   @admin.get("/admin/manual")
@@ -1329,7 +1349,6 @@ def build_admin(gw) -> FastAPI:
     zone = zone or (zones[0].name if len(zones) == 1 else "")
     prefix = prefix.strip().lower().strip(".")
     shown = {
-      "relay_set": bool(_relay_ips()),
       "relay": relay,
       "offer": offer,
       "zones": zones,
@@ -1338,14 +1357,11 @@ def build_admin(gw) -> FastAPI:
     }
 
     def page(error="", status=200, **context):
-      return _admin_page(
+      return _settings_page(
         request,
-        "domain_new.html",
+        error,
         status,
-        title="Add domain",
-        here="/admin/settings",
-        back="/admin/settings#domains",
-        error=error,
+        template="domain_new.html",
         **{"plan": None, "web": None, "adding": ""} | shown | context,
       )
 

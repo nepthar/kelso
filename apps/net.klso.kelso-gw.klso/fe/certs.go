@@ -127,11 +127,12 @@ func (d *dnsByDomain) DeleteRecords(ctx context.Context, zone string, recs []lib
 }
 
 type certStatus struct {
-	Name     string `json:"name"`
-	Ready    bool   `json:"ready"`
-	Issuer   string `json:"issuer"`
-	NotAfter string `json:"not_after"`
-	Error    string `json:"error"`
+	Name      string `json:"name"`
+	Ready     bool   `json:"ready"`
+	Issuer    string `json:"issuer"`
+	NotBefore string `json:"not_before"`
+	NotAfter  string `json:"not_after"`
+	Error     string `json:"error"`
 }
 
 func newCerts(dir string) (*certs, error) {
@@ -513,6 +514,7 @@ func (c *certs) status() (account, accountProblem string, list []certStatus) {
 		s := certStatus{Name: name, Error: errs[name]}
 		if cert, ok := current(cache.AllMatchingCertificates(name), name); ok {
 			s.Ready, s.Issuer = true, cert.Leaf.Issuer.CommonName
+			s.NotBefore = cert.Leaf.NotBefore.UTC().Format(time.RFC3339)
 			s.NotAfter = cert.Leaf.NotAfter.UTC().Format(time.RFC3339)
 		}
 		out = append(out, s)

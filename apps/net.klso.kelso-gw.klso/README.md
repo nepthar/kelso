@@ -219,12 +219,12 @@ before raising the limit.
    changes a record left by an earlier install, removes those that let another
    CA issue, and leaves the rest. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
-   account can. To add it by hand, Settings shows it under Certificates field by
-   field as Cloudflare's DNS form asks for it, and as one record for other
-   tools. Edit an earlier install's record instead of adding a second. The
+   account can. To add it by hand, **View** under Certificates on Settings shows it
+   field by field as Cloudflare's DNS form asks for it, and as one record for
+   other tools. Edit an earlier install's record instead of adding a second. The
    gateway offers the relay no name until the record is in public DNS. Until
    then it checks every minute, and afterwards every hour.
-4. Under **Domains**, click **No** in **Relay enabled?** for each domain
+4. Under **Domains**, turn on the **Relay enabled?** switch for each domain
    to publish. Check the proposed replacements before confirming. The
    gateway points `*.<domain>` at the relay with DNS-only A and optional AAAA
    records. It leaves the domain's own address alone. Keep [your network's
@@ -236,12 +236,12 @@ before raising the limit.
    another certificate at Cloudflare. A domain cannot use both the relay and
    a Cloudflare Tunnel. The gateway never turns Universal SSL back on.
    If the setting is unknown, turn it off under SSL/TLS, Edge Certificates in
-   Cloudflare and use **Recheck DNS**. **Rewrite DNS records** can also turn
+   Cloudflare and use **Refresh**. **Rewrite DNS records** can also turn
    it off for a relay domain and reports extra CAA records in public DNS.
 6. In Apps, open each hostname to publish and give access over the Internet. Nothing is offered
    to the relay before that.
 
-Click **Yes** to stop offering a domain's names to the relay, even with
+Turn the switch off to stop offering a domain's names to the relay, even with
 Internet grants. Turning it off or removing the domain removes only DNS-only
 wildcard addresses marked by Kelso that still point at the saved IPs.
 Matching records you already had stay, as does the CAA record.
@@ -262,11 +262,11 @@ before it sends names to the relay.
 The Domains card on Settings has a row for each domain: whether its
 certificate is ready, whether its CAA record is in public DNS, where public
 DNS and this gateway's own resolver point one of its names, and whether the
-relay carries any of them. The resolver the gateway asks may not be the one
+relay is enabled for it. The resolver the gateway asks may not be the one
 your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
-record needs changing, and each hour after. **Recheck DNS** looks at once and
-changes nothing. Under Relay,
+record needs changing, and each hour after. **Refresh** looks at once and
+changes nothing. Under Relay, hover over the status:
 only names that need attention appear, each with a reason. Removing a route's
 Internet grants (or turning Internet off on Status)
 withdraws its name and ends the connections it has open from the internet.
@@ -281,7 +281,7 @@ does not trust a relay's word for it.
 
 ### Through a Cloudflare Tunnel
 
-New web gateway, on Settings, makes a name that identifies your tunnel, and
+Add Web Gateway, on Settings, makes a name that identifies your tunnel, and
 shows what to type into Cloudflare: the service, and an **Origin Server Name**
 under the tunnel's TLS settings, a name under the sign-in domain. Give the tunnel a public hostname for each route
 with an Internet grant, and one for the sign-in host. Connecting it
@@ -354,8 +354,8 @@ Settings and Manual under **Advanced**.
   local routes and shows the connected relay, the address it sees and open
   connections against the limit. Direct and web gateway connections do not
   count toward this limit. Traffic, visitor sessions and recent sign-in
-  results refresh every five seconds. See **Settings → Network Ranges** for
-  the local and internet address ranges, including any `extra_lan_subnets`.
+  results refresh every five seconds. The Local access card lists the
+  local address ranges, including any `extra_lan_subnets`.
 - **All Grants** lists each saved grant separately, including overlapping grants,
   deactivated accounts and hostnames the original app no longer has. Search by
   person, hostname or linked account and filter by network or status. Open a
