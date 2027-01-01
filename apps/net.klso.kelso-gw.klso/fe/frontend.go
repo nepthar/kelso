@@ -242,17 +242,17 @@ func (l *relayListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 // visit is what the frontend decides about a request before routing it.
 type visit struct {
-	via    string
-	origin string
-	peer   netip.Addr // the client: the TCP peer, or who the relay or web gateway reports
-	host   string
-	sni    string
-	strip  map[string]bool // front-proxy headers, by headerID
-	known          bool            // peer is one client on the internet, which a rule may name
-	untrustedProxy bool            // direct request carrying forwarding IP headers without a matching web gateway
-	req    *request        // what rules match; nil when no rule may apply
-	entry  *entry
-	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
+	via           string
+	origin        string
+	peer, visitor netip.Addr
+	host, sni     string
+	source        *connector
+	strip         map[string]bool
+	known         bool
+	refusal       string
+	req           *request // what rules match; nil when no rule may apply
+	entry         *entry
+	to            *route // the route it was passed to its app by; nil until then. Guarded by openMu
 }
 
 func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
@@ -260,8 +260,8 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 	v := f.newVisit(r, rt)
 	// First, and not recorded: it costs little, and does not push the requests
 	// that led to it out of the ring.
-	if now := time.Now(); v.known && sheddable(v.via, v.peer) {
-		if until := f.denials.shedUntil(v.peer, now); !until.IsZero() {
+	if now := time.Now(); v.known && sheddable(v.via, v.visitor) {
+		if until := f.denials.shedUntil(v.visitor, now); !until.IsZero() {
 			retryAt(w, until, now)
 			refuse(w, r, limitedPage, http.StatusTooManyRequests)
 			return
@@ -273,7 +273,7 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 	if cur := f.routing.Load(); cur != rt {
 		rt, v = cur, f.newVisit(r, cur)
 	}
-	v.record(r, rt)
+	v.record(r)
 	f.open[v] = cancel
 	f.openMu.Unlock()
 	defer func() {
@@ -281,6 +281,10 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 		delete(f.open, v)
 		f.openMu.Unlock()
 	}()
+	if v.refusal == "missing-visitor" || v.refusal == "invalid-visitor" {
+		f.recent.add(v.entry)
+		panic(http.ErrAbortHandler) // Close HTTP/1 or reset just this HTTP/2 stream.
+	}
 	t := &tracker{ResponseWriter: w, f: f, e: v.entry}
 	if rt != nil {
 		t.sent = rt.sent[v.host]
@@ -330,12 +334,12 @@ func (f *Frontend) swap(rt *routing) {
 }
 
 func (rt *routing) admits(v *visit) bool {
-	if v.origin != "lan" && rt.internetOff {
+	if v.refusal != "" || v.origin != "lan" && rt.internetOff {
 		return false
 	}
 	switch v.via {
 	case "direct":
-		if v.untrustedProxy {
+		if rt.sourcePeers[v.peer] {
 			return false
 		}
 		if v.origin == "lan" {
@@ -343,7 +347,8 @@ func (rt *routing) admits(v *visit) bool {
 		}
 		return len(rt.offered) > 0
 	case "web":
-		return rt.connectors[v.sni] != nil && rt.offered[v.host]
+		c := rt.connectors[v.sni]
+		return c != nil && *c == *v.source && rt.offered[v.host]
 	}
 	// Offered is not enough: the relay carries only the names it was given.
 	_, carried := slices.BinarySearch(rt.relayNames, v.host)
@@ -378,52 +383,83 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 
 // newVisit is who r came from and by which way in; record adds the rest.
 func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
-	v := &visit{via: "direct", origin: "internet", peer: peerAddr(r.RemoteAddr), host: normalizeHost(r.Host), strip: frontProxyHeaders}
+	peer := peerAddr(r.RemoteAddr)
+	v := &visit{via: "direct", origin: "internet", peer: peer, host: normalizeHost(r.Host)}
 	if r.TLS != nil {
-		v.sni = normalizeHost(r.TLS.ServerName)
+		v.sni = strings.TrimSuffix(strings.ToLower(r.TLS.ServerName), ".")
 	}
-	var c *connector
-	if rt != nil {
-		c = rt.connectors[v.sni]
+	if rt == nil {
+		return v
 	}
+	v.strip = rt.sourceHeaders
 	switch {
 	case r.Context().Value(relayedKey{}) != nil:
-		v.via = "relay"
-	case c != nil:
-		v.via, v.strip = "web", c.strip
-		if vs := r.Header[c.addressHeader]; len(vs) == 1 {
-			if a, err := netip.ParseAddr(strings.TrimSpace(vs[0])); err == nil && a.Zone() == "" {
-				v.peer = a.Unmap()
-			}
+		v.via, v.visitor = "relay", peer
+	case rt.connectors[v.sni] != nil:
+		v.via, v.source = "web", rt.connectors[v.sni]
+		if peer != v.source.peer {
+			v.refusal = "wrong-peer"
+		} else {
+			v.visitor, v.refusal = v.source.address(r.Header)
 		}
+	case sourceName.MatchString(v.sni) || rt.sourcePeers[peer]:
+		v.refusal = "wrong-server-name"
 	default:
-		v.origin = f.origin(v.peer, r.Header, rt)
+		v.visitor = peer
 		for k := range r.Header {
-			if untrustedProxyHeaders[headerID(k)] {
-				v.untrustedProxy = true
+			if id := headerID(k); untrustedProxyHeaders[id] || v.strip[id] {
+				v.refusal = "untrusted-proxy"
 				break
 			}
 		}
+		if v.refusal == "" {
+			v.origin = f.origin(peer, r.Header, rt)
+		}
 	}
-	v.known = v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer))
+	v.known = v.visitor.IsValid() && v.origin == "internet" && (v.via != "direct" || f.attributable(peer))
 	return v
 }
 
-func (v *visit) record(r *http.Request, rt *routing) {
+func (c *connector) address(h http.Header) (netip.Addr, string) {
+	values := h.Values(c.addressHeader)
+	if len(values) == 0 {
+		return netip.Addr{}, "missing-visitor"
+	}
+	last := values[len(values)-1]
+	if c.addressHeader == "X-Forwarded-For" {
+		// Only the last item of the last field is vouched for by this source.
+		last = last[strings.LastIndexByte(last, ',')+1:]
+	} else if len(values) != 1 {
+		return netip.Addr{}, "invalid-visitor"
+	}
+	ip, err := netip.ParseAddr(strings.Trim(last, " \t"))
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, "invalid-visitor"
+	}
+	return ip.Unmap(), ""
+}
+
+func (v *visit) record(r *http.Request) {
 	recorded := v.host
-	if rt != nil && rt.connectors[v.host] != nil {
+	if sourceName.MatchString(v.host) {
 		recorded = "" // a server name is never shown
 	}
 	path, query, _ := strings.Cut(requestTarget(r), "?")
 	if v.known {
-		v.req = newRequest(v.peer, v.host, r.Method, path, r.UserAgent())
+		v.req = newRequest(v.visitor, v.host, r.Method, path, r.UserAgent())
 	}
 	if strings.HasPrefix(path, "/.kelso/") {
 		path = "/.kelso/"
 	}
+	client := ""
+	if v.visitor.IsValid() {
+		client = v.visitor.String()
+	}
 	v.entry = &entry{
+		Peer:       v.peer.String(),
+		Refusal:    v.refusal,
 		Time:       time.Now().UTC(),
-		Client:     v.peer.String(),
+		Client:     client,
 		Origin:     v.origin,
 		Via:        v.via,
 		Host:       clip(recorded, 253),
@@ -434,10 +470,13 @@ func (v *visit) record(r *http.Request, rt *routing) {
 		Blockable:  v.req != nil,
 		req:        v.req,
 	}
+	if v.source != nil {
+		v.entry.Source = v.source.name
+	}
 }
 
-// unknownClient is what apps and the controller are told when a relay or web
-// gateway reports an address of a private network: an app may trust those as
+// unknownClient is what apps see when a relay or source
+// reports an address of a private network: an app may trust those as
 // its own LAN. RFC 7600's dummy address is never a real host's.
 var unknownClient = netip.AddrFrom4([4]byte{192, 0, 0, 8})
 
@@ -446,10 +485,10 @@ var sharedAddresses = netip.MustParsePrefix("100.64.0.0/10")
 // client is the address to pass on for v. The request log keeps the one
 // reported.
 func (v *visit) client() netip.Addr {
-	if v.via != "direct" && (!v.peer.IsGlobalUnicast() || v.peer.IsPrivate() || sharedAddresses.Contains(v.peer)) {
+	if v.via != "direct" && (!v.visitor.IsGlobalUnicast() || v.visitor.IsPrivate() || sharedAddresses.Contains(v.visitor)) {
 		return unknownClient
 	}
-	return v.peer
+	return v.visitor
 }
 
 func peerAddr(remote string) netip.Addr {
@@ -520,6 +559,9 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		return
 	}
 	switch {
+	case v.refusal != "":
+		http.Error(w, forbiddenPage, http.StatusForbidden)
+		return
 	case v.via == "relay" && v.host != v.sni:
 		http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
 		return
@@ -527,9 +569,6 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		refuse(w, r, notFoundPage, http.StatusNotFound)
 		return
 	case !rt.admits(v):
-		if v.untrustedProxy {
-			v.entry.Refusal = "untrusted-proxy"
-		}
 		http.Error(w, forbiddenPage, http.StatusForbidden)
 		return
 	}
@@ -676,7 +715,7 @@ func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
 	h := pr.In.Context().Value(hopKey{}).(*hop)
 	out := pr.Out
 	retarget(pr, h.target)
-	stripVisitor(out.Header, h.take, h.v.strip)
+	stripVisitor(out.Header, h.take, frontProxyHeaders, h.v.strip)
 	f.setForwarded(out.Header, h.v.client(), pr.In.Host)
 	out.Header.Set("X-Kelso-Gw-Public", "1")
 	if h.controller {
@@ -763,6 +802,10 @@ func (f *Frontend) setForwarded(h http.Header, peer netip.Addr, host string) {
 func setOrigin(h http.Header, v *visit) {
 	h.Set("X-Kelso-Gw-Origin", v.origin)
 	h.Set("X-Kelso-Gw-Via", v.via)
+	if v.source != nil {
+		h.Set("X-Kelso-Gw-Source", v.source.name)
+		h.Set("X-Kelso-Gw-Visitor", v.visitor.String())
+	}
 }
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
@@ -792,7 +835,7 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	}
 	h := r.Header.Clone()
 	removeHopByHop(h)
-	stripVisitor(h, rte.take, v.strip)
+	stripVisitor(h, rte.take, frontProxyHeaders, v.strip)
 	h.Del("Content-Length")
 	h.Del("Expect")
 	f.setForwarded(h, v.client(), r.Host)

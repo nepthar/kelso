@@ -55,15 +55,15 @@ http.server.ThreadingHTTPServer(("", 8080), App).serve_forever()
 """
 VISIT = """
 import http.client, json, socket, ssl, sys
-to, port, host, path = sys.argv[1:]
+to, port, host, path, sni, headers = sys.argv[1:]
 try:
   sock = socket.create_connection((to, int(port)), 5)
   if port != "80":
     tls = ssl._create_unverified_context()
-    sock = tls.wrap_socket(sock, server_hostname=host)
+    sock = tls.wrap_socket(sock, server_hostname=sni or host)
   conn = http.client.HTTPConnection(host)
   conn.sock = sock
-  conn.request("GET", path)
+  conn.request("GET", path, headers=json.loads(headers))
   r = conn.getresponse()
   print(json.dumps([r.status, dict(r.getheaders()), r.read().decode()]))
 except OSError:
@@ -202,11 +202,21 @@ class World:
   def settings(self) -> str:
     return self.admin.get(f"{self.admin_url}/admin/settings").text
 
-  def visit(self, who, host, path="/", port=443):
+  def visit(self, who, host, path="/", port=443, sni="", headers=None):
     to = self.relay
     if who == "laptop":
       to, port = "proxy", 4443
-    args = ("python", "-c", VISIT, to, str(port), host, path)
+    args = (
+      "python",
+      "-c",
+      VISIT,
+      to,
+      str(port),
+      host,
+      path,
+      sni,
+      json.dumps(headers or {}),
+    )
     return json.loads(self.compose("exec", "-T", who, *args))
 
   def status(self, *args, **kwargs) -> int:
@@ -289,6 +299,41 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   assert w.status("laptop", "gated.example.com", "/x%2Fy") == 400
   assert w.status("laptop", "lan.example.com", "/x%2Fy") == 400
   assert w.status("laptop", "gated.example.com") == 403
+
+  # Use the laptop as an HTTPS source on the Docker bridge.
+  assert (
+    w.status("laptop", "lan.example.com", headers={"X-Forwarded-For": "192.0.2.1"})
+    == 403
+  )
+  [probe] = w.kelso.recent_requests(limit=1)["requests"]
+  peer = probe["peer"]
+  assert probe["refusal"] == "untrusted-proxy"
+  w.post("/admin/sources", name="edge", peer=peer, address_header="X-Visitor-IP")
+  sni = re.search(r"k[0-9a-f]{32}\.example\.com", w.settings())[0]
+  source = dict(sni=sni, headers={"X-Visitor-IP": "203.0.113.7"})
+  assert w.status("laptop", "lan.example.com") == 403
+  assert w.status("laptop", "lan.example.com", **source) == 404
+  assert w.status("laptop", "open.example.com", sni=sni) == 0
+  w.post("/admin/status/network", network="internet", off=1)
+  assert w.status("laptop", "open.example.com", **source) == 404
+  w.post("/admin/status/network", network="internet", off=0)
+  for restart in (False, True):
+    if restart:
+      w.compose("restart", "laptop")
+    code, _, body = w.visit("laptop", "open.example.com", **source)
+    assert code == 200
+    headers = json.loads(body)["headers"]
+    assert headers["X-Forwarded-For"] == "203.0.113.7"
+    assert "X-Visitor-Ip" not in headers
+    [entry] = w.kelso.recent_requests(limit=1)["requests"]
+    assert (entry["peer"], entry["client"], entry["source"]) == (
+      peer,
+      "203.0.113.7",
+      "edge",
+    )
+  w.post("/admin/sources/delete", name="edge")
+  assert w.status("laptop", "lan.example.com", **source) == 403
+  assert w.status("laptop", "lan.example.com") == 200
 
   first = w.run_relay()
   w.post("/admin/domains/example.com/relay", enabled="true")

@@ -30,7 +30,8 @@ import (
 )
 
 const (
-	serverName  = "k3xq7mzv2dwp8tq4nb6yhc5rja.example.com"
+	sourcePeer  = "10.0.0.5"
+	serverName  = "k0123456789abcdef0123456789abcdef.example.com"
 	testIssuer  = "test-ca.example"
 	testAccount = "https://ca.example/acme/acct/7"
 	relayKey    = "test-relay-key-0123456789abcdef0123"
@@ -551,9 +552,90 @@ func TestRelayGoneAndBack(t *testing.T) {
 // name sni, as cloudflared does with an origin server name.
 func (h *harness) fromConnector(sni, raw string) *http.Response {
 	h.t.Helper()
-	resp, _, _, br := h.exchange("visitors", &sni, raw)
+	resp, _, _, br := h.exchange("source", &sni, raw)
 	io.ReadAll(io.LimitReader(br, resp.ContentLength))
 	return resp
+}
+
+func (h *harness) dropped(raw, path, reason string) {
+	h.t.Helper()
+	sni := serverName
+	h.exchange("drop", &sni, raw)
+	e := h.recentFor(path)
+	if e["client"] != "" || e["peer"] != sourcePeer || e["refusal"] != reason || e["blockable"] != false {
+		h.t.Fatalf("dropped request: %v", e)
+	}
+}
+
+func TestSourceTrust(t *testing.T) {
+	h := newHarness(t)
+	doc := h.baseline()
+	doc.Hosts[1].Internet = true
+	doc.Connectors = []connectorDoc{{Name: "edge", Peer: sourcePeer, ServerName: serverName, AddressHeader: "x-forwarded-for"}}
+	h.mustPush(doc)
+	const start = "GET /source HTTP/1.1\r\nHost: open.example.com\r\n"
+	const end = "Connection: close\r\n\r\n"
+	const chain = "X-Forwarded-For: 10.0.0.1, 203.0.113.1\r\nx-forwarded-for: bogus, "
+	for _, bad := range []string{"", "junk", "1.2.3.4:99", "[::1]", "203.0.113.1, "} {
+		h.dropped(start+chain+bad+"\r\n"+end, "/source", "invalid-visitor")
+	}
+	if r := h.fromConnector(serverName, start+chain+"2001:db8::1\r\n"+end); r.StatusCode != 200 || h.recentFor("/source")["client"] != "2001:db8::1" {
+		t.Fatal("did not select last address")
+	}
+	h.main.take()
+	h.echo.take()
+	c := &doc.Connectors[0]
+	c.AddressHeader = "X-Visitor-IP"
+	c.Peer = "192.0.2.3"
+	h.mustPush(doc)
+	const custom = "X-Visitor-IP: 203.0.113.9\r\nX_Visitor_IP: 10.0.0.1\r\n"
+	if r := h.fromConnector(serverName, start+custom+end); r.StatusCode != 403 || h.recentFor("/source")["refusal"] != "wrong-peer" {
+		t.Fatal("wrong peer")
+	}
+	if r, _ := h.get("https://lanonly.example.com/", "X_Visitor_IP", "10.0.0.1"); r.StatusCode != 403 {
+		t.Fatal("custom header from LAN accepted")
+	}
+	c.Peer = sourcePeer
+	h.mustPush(doc)
+	if r := h.fromConnector(serverName, start+custom+end); r.StatusCode != 200 {
+		t.Fatal(r.Status)
+	}
+	for _, r := range []rec{one(t, h.main), one(t, h.echo)} {
+		if headerOf(r, "X-Visitor-IP") != nil || headerOf(r, "X_Visitor_IP") != nil || headerValue(r.Headers, "X-Forwarded-For") != "203.0.113.9" {
+			t.Error(r.Headers)
+		}
+	}
+	doc.Connectors = nil
+	h.mustPush(doc)
+	if r := h.fromConnector(serverName, start+end); r.StatusCode != 403 {
+		t.Fatal("deleted source became LAN")
+	}
+}
+
+func TestSourceHTTP2(t *testing.T) {
+	h := newHarness(t)
+	doc := h.baseline()
+	doc.Hosts[1].Internet = true
+	doc.Connectors = []connectorDoc{{Name: "edge", Peer: "127.0.0.1", ServerName: serverName, AddressHeader: "X-Forwarded-For"}}
+	h.mustPush(doc)
+	c := h.client(true)
+	defer c.CloseIdleConnections()
+	c.Transport.(*http.Transport).TLSClientConfig.ServerName = serverName
+	const target = "https://open.example.com/"
+	if _, err := c.Get(target); err == nil || h.recentFor("/")["refusal"] != "missing-visitor" {
+		t.Fatalf("missing visitor: %v", err)
+	}
+	req, _ := http.NewRequest("GET", target, nil)
+	req.Header.Add("X-Forwarded-For", "192.0.2.7")
+	req.Header.Add("X-Forwarded-For", "203.0.113.8")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.ProtoMajor != 2 || resp.StatusCode != 200 || h.recentFor("/")["client"] != "203.0.113.8" {
+		t.Fatal(resp)
+	}
 }
 
 func TestWebConnector(t *testing.T) {
@@ -571,7 +653,7 @@ func TestWebConnector(t *testing.T) {
 	for i := range doc.Hosts {
 		doc.Hosts[i].Internet = doc.Hosts[i].Host != "gated.example.com"
 	}
-	doc.Connectors = []connectorDoc{{Name: "cloudflare", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+	doc.Connectors = []connectorDoc{{Name: "cloudflare", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 	h.mustPush(doc)
 
 	sent := "CF-Ray: 8f00-AMS\r\nCDN-Loop: cloudflare\r\nVia: 1.1 cf\r\nX-Forwarded-For: 10.9.9.9\r\nTrue-Client-IP: 10.9.9.8\r\nCf_Connecting_Ip: 10.9.9.7\r\n"
@@ -579,15 +661,21 @@ func TestWebConnector(t *testing.T) {
 		{"CF-Connecting-IP: 203.0.113.7\r\n", "203.0.113.7"},
 		{"cf-connecting-ip:  2001:db8::9 \r\n", "2001:db8::9"},
 		{"CF-Connecting-IP: ::ffff:198.51.100.4\r\n", "198.51.100.4"},
-		{"", "127.0.0.1"},
-		{"CF-Connecting-IP: 203.0.113.7\r\nCF-Connecting-IP: 203.0.113.8\r\n", "127.0.0.1"},
-		{"CF-Connecting-IP: 203.0.113.7, 203.0.113.8\r\n", "127.0.0.1"},
-		{"CF-Connecting-IP: fe80::1%eth0\r\n", "127.0.0.1"},
-		{"CF-Connecting-IP: junk\r\n", "127.0.0.1"},
+		{"CF-Connecting-IP: 127.0.0.1\r\n", "127.0.0.1"},
+		{"", "missing-visitor"},
+		{"CF-Connecting-IP: 203.0.113.7\r\nCF-Connecting-IP: 203.0.113.8\r\n", "invalid-visitor"},
+		{"CF-Connecting-IP: 203.0.113.7, 203.0.113.8\r\n", "invalid-visitor"},
+		{"CF-Connecting-IP: fe80::1%eth0\r\n", "invalid-visitor"},
+		{"CF-Connecting-IP: junk\r\n", "invalid-visitor"},
 	} {
 		for _, host := range []string{"open.example.com", "lanonly.example.com"} {
 			path := "/web/" + strconv.Itoa(len(c.header))
-			resp := h.fromConnector(serverName, "GET "+path+" HTTP/1.1\r\nHost: "+host+"\r\n"+c.header+sent+"Connection: close\r\n\r\n")
+			raw := "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + c.header + sent + "Connection: close\r\n\r\n"
+			if strings.HasSuffix(c.want, "-visitor") {
+				h.dropped(raw, path, c.want)
+				continue
+			}
+			resp := h.fromConnector(serverName, raw)
 			if resp.StatusCode != 200 {
 				t.Fatalf("%s with %q: %d", host, c.header, resp.StatusCode)
 			}
@@ -613,7 +701,7 @@ func TestWebConnector(t *testing.T) {
 					t.Errorf("/forward-auth got %v", r.Headers)
 				}
 			}
-			if e := h.recentFor(path); e["via"] != "web" || e["origin"] != "internet" || e["client"] != c.want || e["host"] != host {
+			if e := h.recentFor(path); e["source"] != "cloudflare" || e["peer"] != sourcePeer || e["via"] != "web" || e["origin"] != "internet" || e["client"] != c.want || e["host"] != host {
 				t.Errorf("recorded as %v", e)
 			}
 		}
@@ -639,7 +727,7 @@ func TestWebConnector(t *testing.T) {
 	for _, host := range []string{"gated.example.com", "nope.example.com"} {
 		for _, c := range []struct{ accept, want string }{{"", ""}, {"text/html", "404 page not found\n"}} {
 			sni := serverName
-			resp, _, _, _ := h.exchange("visitors", &sni, "GET /refused HTTP/1.1\r\nHost: "+host+"\r\nAccept: "+c.accept+"\r\nCF-Connecting-IP: 203.0.113.7\r\nConnection: close\r\n\r\n")
+			resp, _, _, _ := h.exchange("source", &sni, "GET /refused HTTP/1.1\r\nHost: "+host+"\r\nAccept: "+c.accept+"\r\nCF-Connecting-IP: 203.0.113.7\r\nConnection: close\r\n\r\n")
 			body, _ := io.ReadAll(resp.Body)
 			if resp.StatusCode != 404 || string(body) != c.want {
 				t.Errorf("web %s accepting %q: %d %q", host, c.accept, resp.StatusCode, body)
@@ -670,14 +758,16 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	h := newHarness(t)
 	doc := h.baseline()
 	doc.Hosts[1].Internet = true
-	doc.Connectors = []connectorDoc{{Name: "cloudflare", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+	doc.Connectors = []connectorDoc{{Name: "cloudflare", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 	h.mustPush(doc)
 	// websocket opens one through sni; through the web gateway, from client.
 	websocket := func(sni, client string) *bufio.ReadWriter {
+		listener := "visitors"
 		if client != "" {
+			listener = "source"
 			client = "CF-Connecting-IP: " + client + "\r\n"
 		}
-		resp, _, c, br := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\n"+client+"Upgrade: websocket\r\nConnection: Upgrade\r\n"+
+		resp, _, c, br := h.exchange(listener, &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\n"+client+"Upgrade: websocket\r\nConnection: Upgrade\r\n"+
 			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
 		if resp.StatusCode != 101 {
 			t.Fatalf("websocket through %s: %d", sni, resp.StatusCode)
@@ -749,6 +839,11 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 	// Internet traffic and the admin listener stay unaffected when Local is off.
 	alive("a web socket after turning Local off", web)
+	doc.Connectors = nil
+	h.mustPush(doc)
+	if _, err := web.ReadByte(); err != io.EOF {
+		t.Errorf("source websocket after removal: %v", err)
+	}
 	doc.LocalOff = false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
@@ -893,7 +988,7 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
 	w := newWays(t)
 	other := startRaw(t, "other", nil)
-	connectors := []connectorDoc{{Name: "cloudflare", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+	connectors := []connectorDoc{{Name: "cloudflare", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 	docs := []configDoc{w.doc("open.example.com"), w.doc("open.example.com", "tlsapp.example.com")}
 	for i := range docs {
 		rev := int64(i)
@@ -905,6 +1000,9 @@ func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
 
 	web := w.client(false)
 	web.Transport.(*http.Transport).TLSClientConfig.ServerName = serverName
+	web.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", w.proxy)
+	}
 	clients := map[string]*http.Client{"direct": w.client(false), "relay": w.throughRelay(false, ""), "relay offering h2": w.throughRelay(true, ""), "web": web}
 	var failures sync.Map
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

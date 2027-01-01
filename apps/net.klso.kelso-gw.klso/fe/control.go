@@ -18,6 +18,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,9 +67,8 @@ type relayConfig struct {
 	Names []string `json:"names"`
 }
 
-// connectorDoc is a web gateway, such as a Cloudflare Tunnel, known by the
-// TLS server name it is told to send.
 type connectorDoc struct {
+	Peer          string `json:"peer"`
 	Name          string `json:"name"`
 	ServerName    string `json:"server_name"`
 	AddressHeader string `json:"address_header"`
@@ -97,22 +97,24 @@ type routing struct {
 	sent         map[string]*atomic.Int64 // response bytes, including open streams
 	certNames    []string
 	// offered holds the names served to the internet through the relay or a
-	// web gateway: hosts whose app has Internet on, and the sign-in host when
+	// source: hosts whose app has Internet on, and the sign-in host when
 	// one of them uses it.
-	offered    map[string]bool
-	relayNames []string
-	relay      *relayDoc
-	relayLimit int
-	connectors map[string]*connector // by server name
-	rules      []*rule
-	retired    []*rule // left the config lately, still counting
-	relayRules []*rule
+	offered       map[string]bool
+	relayNames    []string
+	relay         *relayDoc
+	relayLimit    int
+	connectors    map[string]*connector // by server name
+	sourcePeers   map[netip.Addr]bool
+	sourceHeaders map[string]bool
+	rules         []*rule
+	retired       []*rule // left the config lately, still counting
+	relayRules    []*rule
 }
 
 type connector struct {
 	name          string
 	addressHeader string // canonical
-	strip         map[string]bool
+	peer          netip.Addr
 }
 
 type route struct {
@@ -147,7 +149,8 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 		return nil, errors.New("the config needs a revision of 0 or more")
 	}
 	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, localOff: c.LocalOff, internetOff: c.InternetOff, hosts: map[string]*route{},
-		offered: map[string]bool{}, connectors: map[string]*connector{}}
+		offered: map[string]bool{}, connectors: map[string]*connector{},
+		sourcePeers: map[netip.Addr]bool{}, sourceHeaders: map[string]bool{}}
 	for _, s := range c.LocalSubnets {
 		p, err := parseRuleAddress(s)
 		if err != nil {
@@ -279,8 +282,9 @@ func (rt *routing) isAuthHost(host string) bool {
 	return rt.authHost != "" && host == rt.authHost
 }
 
-// minServerLabel is 128 random bits in base32.
-const minServerLabel = 26
+// Reserve generated names even after deletion, including a change of sign-in domain.
+var sourceName = regexp.MustCompile(`^k[0-9a-f]{32}\.`)
+var sourceID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,40}$`)
 
 func (rt *routing) addConnector(cd connectorDoc) error {
 	for _, c := range rt.connectors {
@@ -288,12 +292,12 @@ func (rt *routing) addConnector(cd connectorDoc) error {
 			return fmt.Errorf("connector %q appears more than once", cd.Name)
 		}
 	}
-	if cd.Name == "" {
-		return errors.New("a connector has no name")
+	if !sourceID.MatchString(cd.Name) {
+		return errors.New("invalid source name")
 	}
-	label, domain, _ := strings.Cut(cd.ServerName, ".")
-	if !slices.Contains(rt.domains, domain) || len(label) < minServerLabel || rt.checkHost(cd.ServerName) != nil {
-		return fmt.Errorf("connector %q: its server name must be one random label of at least %d characters under one of the gateway's domains", cd.Name, minServerLabel)
+	_, domain, _ := strings.Cut(cd.ServerName, ".")
+	if !slices.Contains(rt.domains, domain) || !sourceName.MatchString(cd.ServerName) || rt.checkHost(cd.ServerName) != nil {
+		return fmt.Errorf("connector %q: its server name must be one random label under one of the gateway's domains", cd.Name)
 	}
 	if rt.hosts[cd.ServerName] != nil || cd.ServerName == rt.authHost || rt.connectors[cd.ServerName] != nil {
 		return fmt.Errorf("connector %q: its server name is used by a route or another connector", cd.Name)
@@ -301,9 +305,17 @@ func (rt *routing) addConnector(cd connectorDoc) error {
 	if !validHeaderName(cd.AddressHeader) {
 		return fmt.Errorf("connector %q: address_header %q is not a header name", cd.Name, cd.AddressHeader)
 	}
-	strip := maps.Clone(frontProxyHeaders)
-	strip[headerID(cd.AddressHeader)] = true
-	rt.connectors[cd.ServerName] = &connector{name: cd.Name, addressHeader: textproto.CanonicalMIMEHeaderKey(cd.AddressHeader), strip: strip}
+	id := headerID(cd.AddressHeader)
+	if id != "x-forwarded-for" && id != "x-real-ip" && (checkTake(id) != nil || id == "authorization" || id == "content-length" || id == "user-agent") {
+		return fmt.Errorf("source %q: choose a dedicated visitor IP header", cd.Name)
+	}
+	peer, err := netip.ParseAddr(cd.Peer)
+	if err != nil || peer.Zone() != "" || peer.Unmap().IsUnspecified() || peer.Unmap().IsMulticast() {
+		return fmt.Errorf("source %q: expected one peer IP", cd.Name)
+	}
+	rt.sourcePeers[peer.Unmap()] = true
+	rt.sourceHeaders[id] = true
+	rt.connectors[cd.ServerName] = &connector{name: cd.Name, addressHeader: textproto.CanonicalMIMEHeaderKey(cd.AddressHeader), peer: peer.Unmap()}
 	return nil
 }
 
@@ -458,29 +470,30 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 // entry is one visitor request in the ring. Status and the fields above it
 // are fixed before it is added; micros and bytes grow while it streams.
 type entry struct {
-	Time       time.Time
-	Client     string
-	Origin     string
-	Via        string
-	Host       string
-	App        string
-	Method     string
-	Path       string
-	QueryNames []string
-	UserAgent  string
-	Status     int
-	Refusal    string
-	Rule       string // the id of the rule that blocked it
-	Blockable  bool   // whether a rule may apply to it
-	req        *request
-	routed     bool
-	bucket     string // whose lockdown it can count toward: an app's, or signInBucket's
-	login      bool   // the controller identified a declared app login path
-	toApp      bool   // the app was asked, so a refusal is the app's own
-	guess      bool   // the controller says it counts, whatever the answer
-	locked     bool   // refused for a lockdown, so it counts nowhere
-	micros     atomic.Int64
-	bytes      atomic.Int64
+	Time         time.Time
+	Client       string
+	Peer, Source string
+	Origin       string
+	Via          string
+	Host         string
+	App          string
+	Method       string
+	Path         string
+	QueryNames   []string
+	UserAgent    string
+	Status       int
+	Refusal      string
+	Rule         string // the id of the rule that blocked it
+	Blockable    bool   // whether a rule may apply to it
+	req          *request
+	routed       bool
+	bucket       string // whose lockdown it can count toward: an app's, or signInBucket's
+	login        bool   // the controller identified a declared app login path
+	toApp        bool   // the app was asked, so a refusal is the app's own
+	guess        bool   // the controller says it counts, whatever the answer
+	locked       bool   // refused for a lockdown, so it counts nowhere
+	micros       atomic.Int64
+	bytes        atomic.Int64
 }
 
 func (e *entry) MarshalJSON() ([]byte, error) { return json.Marshal(e.fields()) }
@@ -488,7 +501,7 @@ func (e *entry) MarshalJSON() ([]byte, error) { return json.Marshal(e.fields()) 
 func (e *entry) fields() map[string]any {
 	return map[string]any{
 		"time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
-		"via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
+		"peer": e.Peer, "source": e.Source, "via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
 		"query_names": e.QueryNames, "status": e.Status, "ms": float64(e.micros.Load()) / 1000,
 		"refusal": e.Refusal, "bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
 	}
@@ -762,6 +775,7 @@ type appLogin struct {
 	Host   string `json:"host"`
 	Status int    `json:"status"`
 	ToApp  bool   `json:"to_app"`
+	Source string `json:"source,omitempty"`
 }
 
 // totals counts requests until the controller acknowledges storing them.
@@ -818,7 +832,7 @@ func (t *totals) add(e *entry) {
 	// Fetching a sign-in form is not a successful login. Keep GET failures
 	// visible without changing throttling or lockdown accounting.
 	if e.login && (e.Method != "GET" || e.Status >= 400) {
-		t.logins = append(t.logins, appLogin{e.Time.Unix(), e.Client, e.App, e.Host, e.Status, e.toApp})
+		t.logins = append(t.logins, appLogin{e.Time.Unix(), e.Client, e.App, e.Host, e.Status, e.toApp, e.Source})
 		// Bound memory even when the controller stops draining.
 		if len(t.logins) > ringSize {
 			clear(t.logins[:1])

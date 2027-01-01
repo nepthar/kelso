@@ -142,6 +142,7 @@ class Metrics:
       kind="app",
       outcome=outcome,
       address=login["client"],
+      source=login.get("source"),
       app=login["app"],
       host=login.get("host"),
       name=None,
@@ -154,13 +155,14 @@ class Metrics:
   def app_logins(self, logins):
     self._record([self._app_login(login) for login in logins])
 
-  def attempt(self, kind, outcome, address, app=None, name=None) -> None:
+  def attempt(self, kind, outcome, address, app=None, name=None, source=None) -> None:
     self._record(
       [
         dict(
           t=int(time.time()),
           kind=kind,
           address=address,
+          source=source,
           app=app,
           name=name,
           outcome=outcome,
@@ -174,7 +176,9 @@ class Metrics:
 
   # One row for each person, host and app account, the last time it happened: a
   # page that keeps asking would otherwise fill the log.
-  def app_refusal(self, problem, address, app, host, name, app_account) -> None:
+  def app_refusal(
+    self, problem, address, app, host, name, app_account, source=None
+  ) -> None:
     match problem:
       case apps.Refused():
         outcome, reason = "denied", None
@@ -183,6 +187,7 @@ class Metrics:
     row = dict(
       t=int(time.time()),
       kind="app_account",
+      source=source,
       address=address,
       app=app,
       name=name,

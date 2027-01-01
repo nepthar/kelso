@@ -23,8 +23,8 @@ ORIGIN_HEADER = "X-Kelso-Gw-Origin"
 # refuses. "0": a lockdown refused it, so it counts nowhere.
 LOGIN_HEADER = "X-Kelso-Gw-Login"
 COUNT_HEADER = "X-Kelso-Gw-Count"
-# Where Cloudflare Tunnel puts the visitor's address.
-CONNECTOR_ADDRESS = "CF-Connecting-IP"
+SOURCE_HEADER = "X-Kelso-Gw-Source"
+VISITOR_HEADER = "X-Kelso-Gw-Visitor"
 
 
 class Unreachable(RuntimeError): ...
@@ -40,7 +40,7 @@ def config_document(
   sign_in_domain: str,
   auth_host: str,
   settings: dict,
-  connectors,
+  sources,
   rules: list[dict],
   lockdowns: dict[str, str],
   carried=lambda name: False,
@@ -82,9 +82,10 @@ def config_document(
       {
         "name": c["name"],
         "server_name": f"{c['label']}.{sign_in_domain}",
-        "address_header": CONNECTOR_ADDRESS,
+        "peer": c["peer"],
+        "address_header": c["address_header"],
       }
-      for c in connectors
+      for c in sources
       if sign_in_domain
     ],
     "rules": rules,

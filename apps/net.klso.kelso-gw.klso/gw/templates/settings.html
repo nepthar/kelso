@@ -150,23 +150,32 @@
 {% endcall %}
 {% endif %}
 
-{% call card("Web gateways") %}
-{% if connectors %}
+{% call card("Sources", id="sources", note="HTTPS proxies you trust to report visitor addresses") %}
+<div class="card-body">
+<p>Every source uses Internet grants across all domains. Adding one does not publish any hostnames. To change a source, stop the proxy, remove the source and add it again.</p>
+{% if sources %}
+<ol>
+  <li>In your proxy, point the sign-in host <code>{{ auth_host }}</code> and each app hostname you want to publish at the HTTPS service below. Use the gateway’s private address if the proxy cannot reach that URL directly.</li>
+  <li>Set TLS SNI to the <b>Origin Server Name</b> and verify its certificate. Preserve the visitor’s HTTP Host. In Cloudflare Tunnel leave HTTP Host Header blank and No TLS Verify off. Update SNI if the sign-in domain changes.</li>
+  <li>Overwrite the visitor header with one verified IP. For <code>X-Forwarded-For</code> the last item of the last field wins. If that would be another proxy, verify the chain yourself and send a single visitor IP in a dedicated header.</li>
+  <li>Visit an app from outside. Check the source and visitor IP in <a href="/admin/live">Live</a>. A missing or invalid IP drops the request without a response.</li>
+</ol>
+{% endif %}
+</div>
+{% if sources %}
 <div class="scroll"><table>
-  <thead><tr><th>Name</th><th>Cloudflare Tunnel settings</th><th>Added</th><th class="act"></th></tr></thead>
+  <thead><tr><th>Source</th><th>Proxy settings</th><th>Added</th><th class="act"></th></tr></thead>
   <tbody>
-  {% for c in connectors %}
-  <tr><td class="name">{{ c.name }}</td>
-    <td><div>Service <code class="select-all">{{ origin_service }}</code></div><div>Origin Server Name {% if sign_in_domain %}<code class="select-all">{{ c.label }}.{{ sign_in_domain }}</code>{% else %}<span class="muted">none until a domain is added</span>{% endif %}</div></td>
+  {% for c in sources %}
+  <tr><td class="name">{{ c.name }}<div class="sub">Peer {{ c.peer }}</div></td>
+    <td><div>Service <code class="select-all">{{ origin_service }}</code></div><div>Origin Server Name {% if sign_in_domain %}<code class="select-all">{{ c.label }}.{{ sign_in_domain }}</code>{% else %}unavailable until the sign-in domain is set{% endif %}</div><div>Visitor IP header <code>{{ c.address_header }}</code></div></td>
     <td class="mono muted" title="{{ c.created | when }}">{{ c.created | ago }}</td>
-    <td class="act"><form method="post" action="/admin/web-gateways/delete" data-confirm="Remove the web gateway {{ c.name }}? Visitors through it are then refused with 403."><input type="hidden" name="name" value="{{ c.name }}">{{ icon_button("Remove web gateway", "delete-outline", danger=true, submit=true) }}</form></td></tr>
+    <td class="act"><form method="post" action="/admin/sources/delete" data-confirm="Stop {{ c.name }} first. Removing it releases its peer address for direct traffic. Remove this source?"><input type="hidden" name="name" value="{{ c.name }}">{{ icon_button("Remove source", "delete-outline", danger=true, submit=true) }}</form></td></tr>
   {% endfor %}
   </tbody>
 </table></div>
-{% else %}
-{{ empty("None yet. Add Web Gateway connects a Cloudflare Tunnel.") }}
 {% endif %}
-<div class="card-buttons"><button type="button" data-open="web-gateway-dialog">+ Add Web Gateway</button></div>
+<div class="card-buttons"><button type="button" data-open="source-proxy">+ Add HTTPS proxy</button><button type="button" data-open="source-cloudflare">+ Add Cloudflare Tunnel</button></div>
 {% endcall %}
 
 
@@ -232,17 +241,25 @@
   <div class="modal-foot"><button type="button" data-close autofocus>OK</button>{% if acme_account %}<a class="btn" href="/admin/domains/{{ d.name }}/caa">Rewrite DNS Records</a>{% endif %}</div>
 </dialog>
 {% endfor %}{% endif %}
-<dialog id="web-gateway-dialog" class="modal" aria-labelledby="web-gateway-title">
-  <header class="card-head"><h2 id="web-gateway-title">Add a web gateway</h2></header>
-  <form method="post" action="/admin/web-gateways">
+{% for kind, title in [("proxy", "HTTPS proxy"), ("cloudflare", "Cloudflare Tunnel")] %}
+<dialog id="source-{{ kind }}" class="modal" aria-labelledby="source-title-{{ kind }}">
+  <header class="card-head"><h2 id="source-title-{{ kind }}">Add source · {{ title }}</h2></header>
+  <form method="post" action="/admin/sources">
   <div class="modal-body fields">
-    <div class="field-row-stacked"><label for="web-gateway-name">Name</label>
-      <input id="web-gateway-name" name="name" placeholder="cloudflare" required autofocus>
-      <span class="sub">A Cloudflare Tunnel you run with cloudflared. Settings then shows what to type into it.</span></div>
+    <div class="field-row-stacked"><label for="source-name-{{ kind }}">Name</label>
+      <input id="source-name-{{ kind }}" name="name" maxlength="40" required autofocus></div>
+    <div class="field-row-stacked"><label for="peer-{{ kind }}">Expected peer IP</label>
+      <input id="peer-{{ kind }}" name="peer" placeholder="192.168.1.20" required>
+      <span class="sub">From the proxy, send a test request with X-Forwarded-For to <code>{{ origin_service }}</code> before adding it. Check the refused peer in Live. Docker may show a bridge address. Use a stable, dedicated IP. Direct visits from it will be refused.</span></div>
+    <div class="field-row-stacked"><label for="header-{{ kind }}">Visitor IP header</label>
+      <input id="header-{{ kind }}" name="address_header" {% if kind == "cloudflare" %}value="CF-Connecting-IP" readonly{% else %}placeholder="X-Forwarded-For" required{% endif %}>
+      <span class="sub">Use a header the proxy controls. Supply one verified IP, or put it last for X-Forwarded-For. Direct requests carrying this header are refused.</span></div>
+    <p>Use a trusted network. TLS can expose the generated server name and a shared IP cannot distinguish proxies.</p>
   </div>
-  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add</button></div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add source</button></div>
   </form>
 </dialog>
+{% endfor %}
 <dialog id="token-dialog" class="modal" aria-labelledby="token-title">
   <header class="card-head"><h2 id="token-title">Add a token</h2></header>
   <form method="post" action="/admin/tokens">

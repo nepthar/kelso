@@ -139,6 +139,7 @@ class _FakeKelsoGw:
 
 
 REQUEST = {
+  "source": "edge",
   "time": "2026-12-15T10:00:00.123Z",
   "client": "203.0.113.7",
   "host": "photos.home.example",
@@ -454,7 +455,7 @@ def test_gateway_tables_escape_what_a_visitor_sent(host, monkeypatch):
 
   out = _ok(host, "gateway", "requests")
 
-  assert "unknown-name" in out
+  assert "unknown-name" in out and "edge" in out
   assert "/wp-login.php\\u009b2J\\u202e" in out
   assert "\u009b" not in out and "\u202e" not in out
 

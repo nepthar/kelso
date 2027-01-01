@@ -118,7 +118,7 @@
       {% else %}{{ app }} failed signing in {{ a.name }} as user <code>{{ a.app_account }}</code>: {{ a.reason }}{% endif %}
       {% else %}{{ "App login" if a.kind == "app" else a.name or a.kind | replace("_", " ") }}{% endif %}</td>
     <td class="mono" data-address>{{ a.address }}</td>
-    <td>{{ app_name(a.app) if a.app else "—" }}{% if a.host %}<div class="sub">{{ a.host }}</div>{% endif %}</td>
+    <td>{{ app_name(a.app) if a.app else "—" }}{% if a.source %}<div class="sub">via {{ a.source }}</div>{% endif %}{% if a.host %}<div class="sub">{{ a.host }}</div>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

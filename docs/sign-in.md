@@ -275,8 +275,7 @@ as a successful sign-in. Over 20 a minute, it answers `429` with a `Retry-After`
 so in a browser. The app never sees the request. An IPv6 address counts by its `/64`, which one visitor
 usually holds whole. Visitors behind one address share it: a household behind
 one router, or everyone who comes through a front proxy or unconfigured tunnel
-that arrives from one address. A Cloudflare Tunnel configured under Web
-gateways passes each visitor's own address in `CF-Connecting-IP`.
+that arrives from one address. A configured source supplies each visitor's verified address.
 
 A login path request from the internet also counts
 toward the app's lockdown, right or wrong, with tokens the app refuses and its
@@ -369,13 +368,17 @@ link-local, IPv4 or IPv4-mapped IPv6, and nothing shows it came through a
 front proxy: no `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop` or `True-Client-IP` header, in any
 case and with `_` for `-`. Anything else is the internet. A visitor through a
-Bouncer relay or a configured Cloudflare Tunnel (matched by its secret Origin
-Server Name) is always from the internet, and carries the visitor's own address
-rather than the host's. Any direct connection carrying forwarding IP headers
-(`CF-Connecting-IP`, `CF-Ray`, `True-Client-IP`, `X-Forwarded-For`,
-`X-Real-IP`, `Forwarded`) without matching a web gateway's Origin Server Name
-is refused with `403` (`Untrusted proxy` in Live), so an unconfigured or
-removed proxy fails closed rather than losing per-visitor addresses. Tailscale's `100.64/10` addresses
+Bouncer relay or a [source](../apps/net.klso.kelso-gw.klso/README.md#sources)
+is always from the internet. Sources must match both a peer IP and a generated
+TLS server name. The frontend refuses a wrong peer, direct use of a configured
+peer, a retired server name, or direct traffic carrying a configured visitor
+header or any of the forwarding IP headers above (all except `Via` and
+`CDN-Loop`). It drops a source request without a valid visitor address.
+It strips incoming proxy headers, including configured custom headers,
+before forwarding. Apps see `192.0.0.8` for a private address reported by a
+source. Rules, logs and limits use the reported address.
+
+Tailscale's `100.64/10` addresses
 are not private, so a visitor over Tailscale is from the internet unless you
 add `100.64.0.0/10` (or its IPv6 prefix) to `extra_lan_subnets` in
 `kelso config kelso-gw --edit`.

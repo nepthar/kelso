@@ -91,7 +91,7 @@ destination's certificate is not checked. A name may be nested, such as
 Register routes on the sign-in domain: the first one you added, or the one
 `sign_in_domain` names in `kelso config kelso-gw --edit`. Visitors sign in at
 `home.<that domain>`. Changing it takes a restart of kelso-gw, signs visitors
-out, stops serving routes under the old domain and changes each web gateway's
+out, stops serving routes under the old domain and changes each source's
 Origin Server Name.
 
 Other domains cannot serve routes yet.
@@ -179,7 +179,7 @@ protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
 **Internet access** starts off on a new gateway. Turn it on under **Status**
 when you want to serve visitors outside your network (through direct
-connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
+connections, a Bouncer relay, or an HTTPS source). Even with Internet on,
 direct connections to ports 80 and 443 are refused until at least one route has
 an Internet grant, so the sign-in host is not left open on an idle gateway. On
 Docker Desktop every visitor arrives from Docker's gateway address and counts as
@@ -279,21 +279,45 @@ relay reports. An address of a private network is passed to apps as
 `192.0.0.8`, which belongs to no one, so an app that trusts its own network
 does not trust a relay's word for it.
 
-### Through a Cloudflare Tunnel
+### Sources
 
-Add Web Gateway, on Settings, makes a name that identifies your tunnel, and
-shows what to type into Cloudflare: the service, and an **Origin Server Name**
-under the tunnel's TLS settings, a name under the sign-in domain. Give the tunnel a public hostname for each route
-with an Internet grant, and one for the sign-in host. Connecting it
-publishes nothing by itself. Treat the Origin Server Name as a secret: a
-visitor who knows it can claim any address from the internet, never the LAN.
-After connecting it, open an app through Cloudflare and check **Live** on the
-admin page: the request should show `internet, web gateway` with the visitor's
-own address. Any direct connection carrying forwarding IP headers
-(`CF-Connecting-IP`, `CF-Ray`, `True-Client-IP`, `X-Forwarded-For`,
-`X-Real-IP`, `Forwarded`) without matching a configured web gateway's Origin
-Server Name is refused with `403` (`Untrusted proxy` in Live), so a
-misconfigured or removed proxy fails closed rather than losing visitor addresses.
+A source is an HTTPS proxy you trust to identify visitors. It can see their
+traffic and claim any visitor IP. Every request through it counts as Internet,
+even from a private address. A source applies to all domains. The usual
+[domain restrictions](#several-domains), Internet switch, grants and rules
+still apply. Adding a source publishes nothing.
+
+1. From the proxy's network namespace, send a request with
+   `X-Forwarded-For: 192.0.2.1` to the gateway over HTTPS. Find the
+   **Untrusted proxy** refusal in **Live**. Use the peer IP shown there.
+   Docker can translate it to a bridge address. Check it again after a
+   restart. Use a dedicated, stable address. All direct visits from that
+   address will be refused, which can include every visitor on Docker Desktop.
+2. In **Settings → Sources**, add an HTTPS proxy. Enter a name, that one
+   peer IP and a dedicated visitor IP header. **Add Cloudflare Tunnel**
+   selects `CF-Connecting-IP`. Keep the generated Origin Server Name
+   private. TLS can expose SNI on the wire, and a shared IP cannot tell
+   processes apart. Use a trusted network between the proxy and gateway.
+3. In the proxy, configure the sign-in host and each app hostname separately.
+   Point them at the HTTPS service shown in Settings, using a private address
+   reachable from the proxy. Send the **Origin Server Name** as TLS SNI and
+   verify the certificate against it. Preserve the visitor's HTTP Host.
+   In Cloudflare Tunnel leave HTTP Host Header blank and No TLS Verify off.
+4. Have the proxy overwrite the header with one verified IPv4 or IPv6
+   address. For `X-Forwarded-For`, the last comma-separated item of the
+   last field must be the verified visitor. If another proxy would come
+   last, vet the chain upstream and write a single dedicated header instead.
+   A missing or malformed visitor address drops the request without a
+   response. Check **Live** for the source name, visitor IP or refusal.
+5. To change or remove a source, stop the proxy first. Removal releases
+   its peer and custom header for direct traffic. Its old TLS name stays
+   refused. A proxy using an ordinary TLS name without any recognized
+   proxy headers can look like a direct LAN visitor. Add a new source
+   to get a new Origin Server Name. If the frontend is unreachable,
+   keep the proxy stopped until it has accepted the change.
+
+**Updating from Web Gateways** — stop the tunnel, add it again as a
+Cloudflare Tunnel source and replace its Origin Server Name before restarting.
 
 Cloudflare ends HTTPS on this path, so it can read what passes through. Its
 proxied names need certificates from Cloudflare's own CAs, which the relay's
@@ -352,7 +376,7 @@ Settings and Manual under **Advanced**.
 - **Status** has the **Local** and **Internet** switches. Turning one off
   closes access from that network and keeps permissions. Status counts active
   local routes and shows the connected relay, the address it sees and open
-  connections against the limit. Direct and web gateway connections do not
+  connections against the limit. Direct connections and sources do not
   count toward this limit. Traffic, visitor sessions and recent sign-in
   results refresh every five seconds. The Local access card lists the
   local address ranges, including any `extra_lan_subnets`.
@@ -426,7 +450,7 @@ Settings and Manual under **Advanced**.
   signs the account out everywhere and its old password stops working at once.
   A link does not work while its account is deactivated, and never activates it.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
-  long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
+  long a lockdown lasts, tokens, the relay and its CAA record, sources, and the ACME account the
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The

@@ -215,11 +215,11 @@ func (s *rawServer) record(r rec) {
 }
 
 type harness struct {
-	t                                  *testing.T
-	f                                  *Frontend
-	visitors, redirect, admin, control string
-	echo, echoTLS, main, adminSrv      *rawServer
-	stop                               func(context.Context)
+	t                                         *testing.T
+	f                                         *Frontend
+	visitors, redirect, admin, control, proxy string
+	echo, echoTLS, main, adminSrv             *rawServer
+	stop                                      func(context.Context)
 }
 
 // newHarness runs a frontend on loopback, with no config yet. Visitors from
@@ -255,6 +255,13 @@ func newHarness(t *testing.T, change ...func(*Frontend)) *harness {
 	}
 	h.redirect, h.visitors, h.admin, h.control = ls.redirect.Addr().String(), ls.visitors.Addr().String(), ls.admin.Addr().String(), ls.control.Addr().String()
 	h.stop = h.f.serve(ls)
+	// Give the proxy its own peer, distinct from the LAN visitor on loopback.
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = sourcePeer + ":1234"
+		h.f.serveVisitor(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	h.proxy = proxy.Listener.Addr().String()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -355,11 +362,14 @@ func (h *harness) get(url string, header ...string) (*http.Response, string) {
 	return resp, string(body)
 }
 
-// exchange sends raw bytes to a listener ("visitors", "admin" or "redirect")
+// exchange sends raw bytes to a listener
 // and reads one response's head.
 func (h *harness) exchange(listener string, sni *string, raw string) (*http.Response, tls.ConnectionState, net.Conn, *bufio.Reader) {
 	h.t.Helper()
 	addr := map[string]string{"visitors": h.visitors, "admin": h.admin, "redirect": h.redirect}[listener]
+	if listener == "drop" || listener == "source" {
+		addr = h.proxy
+	}
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
 		h.t.Fatal(err)
@@ -383,6 +393,12 @@ func (h *harness) exchange(listener string, sni *string, raw string) (*http.Resp
 	}
 	br := bufio.NewReader(c)
 	resp, err := http.ReadResponse(br, nil)
+	if listener == "drop" {
+		if err != io.ErrUnexpectedEOF && err != io.EOF {
+			h.t.Fatalf("expected a dropped connection, got %v, %v", resp, err)
+		}
+		return nil, state, c, br
+	}
 	if err != nil {
 		h.t.Fatalf("reading the response to %q: %v", raw, err)
 	}
@@ -973,16 +989,19 @@ func TestConfigValidation(t *testing.T) {
 		}), "one random label"},
 		{edit(func(c *configDoc) {
 			c.Hosts[1].Host = serverName
-			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 		}), "used by a route"},
 		{edit(func(c *configDoc) {
-			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
 		}), "more than once"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: "10.0.0.0/8", AddressHeader: "X-Visitor"}}
+		}), "one peer IP"},
 		{edit(func(c *configDoc) {
 			c.LocalSubnets = []string{"not-a-cidr"}
 		}), "local_subnets"},
 		{edit(func(c *configDoc) {
-			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF Connecting IP"}}
 		}), "not a header name"},
 		{edit(func(c *configDoc) {
 			c.Rules = []ruleDoc{{ID: "lockdown-0", When: whenDoc{Hosts: []string{"open.example.com"}}}}
@@ -1020,7 +1039,7 @@ func TestConfigValidation(t *testing.T) {
 		c.LocalSubnets = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 		c.Hosts[3].Upstream = ""
 		c.Relay = &relayConfig{relayDoc: relayDoc{Address: "192.0.2.1:4443", Key: relayKey}}
-		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 		c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.7", "2001:db8::/32"}}, ExpiresAt: new(time.Now().Add(-time.Hour))}}
 	})); code != 200 || body["revision"] != 2.0 {
 		t.Errorf("a paused host without an upstream, a relay, a connector and an expired rule: %d %v", code, body)
@@ -1180,7 +1199,7 @@ func TestLoginDrain(t *testing.T) {
 	e.login = true
 	tot.add(&e)
 	batch, _, attempts := tot.drain("", "i")
-	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", "admin.example.com", 401, false}) {
+	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", "admin.example.com", 401, false, ""}) {
 		t.Fatalf("blocked login: %v", attempts)
 	}
 	e.toApp, e.Status = true, 200

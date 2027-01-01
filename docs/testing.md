@@ -111,8 +111,9 @@ recommended systemd service, follow the [VPS checks](../apps/net.klso.kelso-gw.k
 separately. One visitor is at home
 and one on a separate "internet" network. It covers the build unit, users and
 read-only mounts, both commands' flags, kelso's own gateway client, the Internet
-switch, rules at home and at the relay, replacing the key and a restart. The
-gateway has `GW_SELF_SIGNED=1`, which makes its own certificates and needs no
+switch, rules at home and at the relay, replacing the key and a restart. It also checks
+an HTTPS source on the Docker bridge before and after restarting its container,
+and verifies that removing it refuses the old TLS name. The gateway has `GW_SELF_SIGNED=1`, which makes its own certificates and needs no
 domain or CA; the manifest leaves it out on purpose.
 
 To try something by hand, run the same thing with curl commands to visit it:

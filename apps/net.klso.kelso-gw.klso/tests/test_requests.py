@@ -128,7 +128,19 @@ def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
     ("internet", "direct", "internet, direct", {}),
     ("internet", "direct", "LAN or internet, direct", {"blockable": False}),
     ("internet", "relay", "internet, relay", {}),
-    ("internet", "web", "internet, web gateway", {}),
+    ("internet", "web", "internet, source edge", {"source": "edge"}),
+    (
+      "internet",
+      "web",
+      "peer for edge",
+      {
+        "source": "edge",
+        "peer": "10.0.0.5",
+        "client": "",
+        "blockable": False,
+        "refusal": "invalid-visitor",
+      },
+    ),
   ],
 )
 def test_a_request_says_where_it_came_from(
@@ -136,4 +148,9 @@ def test_a_request_says_where_it_came_from(
 ):
   fake_frontend.requests = [recent("/", origin, via, **more)]
   [row] = admin.get("/admin/live/requests").json()["rows"]
-  assert (row["from"], row["blockable"]) == (shown, origin == "internet" and not more)
+  if more.get("refusal"):
+    assert row["address"] == "10.0.0.5" and row["status"] == "Invalid visitor IP"
+  assert (row["from"], row["blockable"]) == (
+    shown,
+    origin == "internet" and more.get("blockable", True),
+  )

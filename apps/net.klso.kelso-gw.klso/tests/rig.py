@@ -90,7 +90,7 @@ gw.policy.create(
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
 gw.store.set_setting("relay_key", rig["RIG_RELAY_KEY"])
 gw.store.q(
-  "INSERT INTO connectors (name, label, created) VALUES ('rig', ?, ?)",
+  "INSERT INTO sources VALUES ('rig', ?, '10.0.0.5', 'CF-Connecting-IP', ?)",
   rig["RIG_WEB_LABEL"],
   time.time(),
 )

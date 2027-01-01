@@ -224,6 +224,7 @@ def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
   fake_frontend.logins = [
     dict(
       time=now - 5 + i,
+      source="edge",
       client="192.0.2.9",
       app="net.klso.jellyfin@dev1",
       host="admin-jellyfin.example.com",
@@ -247,6 +248,7 @@ def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
   assert log[0]["kind"] == "admin"
   page = admin.get("/admin/status/now").text
   assert page.count("App login") == 5
+  assert page.count("via edge") == 5
   assert page.count("admin-jellyfin.example.com") == 5
   assert "Gateway blocked" in page and "Accepted" in page and "Failed" in page
   assert "192.0.2.9" in page and "jellyfin@dev1" in page and ">502<" in page

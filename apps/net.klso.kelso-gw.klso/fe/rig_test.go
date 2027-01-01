@@ -159,10 +159,10 @@ func TestRig(t *testing.T) {
 lan()   { curl -sk --connect-to ::%[1]s "$@"; }
 relay() { curl -sk --connect-to ::%[2]s "$@"; }
 web()   { web_ip=$1 web_host=$2 web_path=$3; shift 3
-          curl -sk --connect-to ::%[1]s -H "CF-Connecting-IP: $web_ip" -H "Host: $web_host" "https://%[6]s$web_path" "$@"; }
+          curl -sk --connect-to ::%[7]s -H "CF-Connecting-IP: $web_ip" -H "Host: $web_host" "https://%[6]s$web_path" "$@"; }
 admin() { admin_path=$1; shift; curl -sk -H 'Origin: https://%[3]s' -H 'Cookie: %[4]s' "https://%[3]s$admin_path" "$@"; }
 api()   { api_path=$1; shift; curl -sk -H 'Authorization: Bearer %[5]s' -H 'Content-Type: application/json' "https://%[3]s$api_path" "$@"; }
-`, r.visitors, r.relay.TLSAddr(), r.admin, r.cookie, rigToken, serverName)
+`, r.visitors, r.relay.TLSAddr(), r.admin, r.cookie, rigToken, serverName, r.proxy)
 	if err := os.WriteFile(file, []byte(commands), 0o600); err != nil {
 		t.Fatal(err)
 	}
