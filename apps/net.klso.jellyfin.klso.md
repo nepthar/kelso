@@ -77,6 +77,7 @@ volumes     = { sign_in = "/sign_in.py", config = "/config" }
 healthcheck = "test -f /tmp/ready"
 
 [run.sign-in.env]
+JELLYFIN_PublishedServerUrl = "${routes.main}"
 JELLYFIN_API_KEY           = "${api_key}"
 JELLYFIN_ADMIN_USER        = "${admin_user}"
 JELLYFIN_ADMIN_PASS        = "${admin_pass}"
@@ -129,10 +130,10 @@ query   = ["api_key", "ApiKey"]
 ## sign_in.py
 
 Runs inside the `sign-in` sidecar (Jellyfin's image has no Python or JSON
-tool). On startup (`--serve`), it waits for Jellyfin, completes the first-time
-wizard if needed, and registers Kelso's generated `api_key` in Jellyfin's
-database. On demand, it handles gateway browser sign-in/sign-out (JSON on
-stdin) and lists enabled Jellyfin users (`--list`).
+tool). On startup (`--serve`), it waits for Jellyfin, registers Kelso's generated
+`api_key` in Jellyfin's database, and completes the first-time wizard if needed.
+On demand, it handles gateway browser sign-in/sign-out (JSON on stdin) and
+lists enabled Jellyfin users (`--list`).
 
 ```python klso_path="sign_in.py"
 from datetime import datetime, timezone
@@ -226,11 +227,10 @@ def start(asked):
 
 
 def wait_for_jellyfin():
-  # Poll /System/Ping, not /System/Info/Public: Jellyfin's startup SetupServer
-  # answers /System/Info/Public with StartupWizardCompleted=false during migrations.
+  # Both /System/Ping and /System/Info/Public can answer before the API is ready.
   while True:
     try:
-      with urllib.request.urlopen(JELLYFIN + "/System/Ping", timeout=5) as response:
+      with urllib.request.urlopen(JELLYFIN + "/Branding/Configuration", timeout=5) as response:
         if response.status == 200:
           return
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
@@ -257,7 +257,17 @@ def ensure_setup():
   # GET /Startup/User triggers UserManager.InitializeAsync so POST /Startup/User finds the first user.
   call("GET", "/Startup/User", auth=False)
   call("POST", "/Startup/User", body={"Name": ADMIN_USER, "Password": ADMIN_PASS}, auth=False)
-  call("POST", "/Startup/RemoteAccess", body={"EnableRemoteAccess": True}, auth=False)
+  url = os.environ["JELLYFIN_PublishedServerUrl"]
+  route = urllib.parse.urlsplit(url)
+  network = call("GET", "/System/Configuration/Network")
+  network["EnableRemoteAccess"] = True
+  network["EnablePublishedServerUriByRequest"] = False
+  network["PublishedServerUriBySubnet"] = [f"all={url}"]
+  if route.scheme == "https":
+    network["PublicHttpsPort"] = route.port or 443
+  else:
+    network["PublicHttpPort"] = route.port or 80
+  call("POST", "/System/Configuration/Network", body=network)
   call("POST", "/Startup/Complete", auth=False)
   print(f"Completed Jellyfin first-time setup for {ADMIN_USER}", file=sys.stderr, flush=True)
 
@@ -286,8 +296,8 @@ def serve():
   for sig in (signal.SIGTERM, signal.SIGINT):
     signal.signal(sig, lambda *_: sys.exit(0))
   wait_for_jellyfin()
-  ensure_setup()
   ensure_api_key()
+  ensure_setup()
   READY_PATH.write_text("ok\n")
   signal.pause()
 
@@ -341,6 +351,13 @@ kelso start jellyfin
 On first start, the `sign-in` sidecar runs Jellyfin's setup wizard with
 `admin_user` and `admin_pass` (and the locale defaults in `[adv_config]`) and
 registers Kelso's generated `api_key`.
+
+The wizard enables remote access and sets the same published server URI for
+internal and external clients to the full `main` route URL. It sets the matching
+public port and leaves Jellyfin listening on HTTP port 8096. The gateway handles
+TLS. For an existing server or after a route change, update the saved URI and
+public port under **Dashboard → Networking**. The sidecar leaves completed
+setups alone. Jellyfin's environment override tracks the route on reload.
 
 ## Signing in through the gateway
 
