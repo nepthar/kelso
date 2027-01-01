@@ -842,7 +842,7 @@ def test_config_lists_app_options_in_their_own_section(kelso_env):
 
 
 def test_a_host_secret_is_encrypted_listed_revealed_and_unset(kelso_env):
-  route_key = "gateway_provider.nginx_proxy_manager.password"
+  route_key = "gateway_provider.cf.api_token"
   other_key = "backup.api_key"
   route_password = "correct horse battery staple"
 
@@ -878,28 +878,28 @@ def _secret_rows(stdout: str) -> dict[str, str]:
   return {line.split()[0]: line.split()[1] for line in body}
 
 
-def _with_npm_provider(kelso_env) -> str:
+def _with_cf_provider(kelso_env) -> str:
   kelso_env.set_route_address("10.0.0.5")
   _append_config(
     kelso_env,
     "\n[gateway_provider.lan]\n"
-    'kind = "nginx_proxy_manager"\n'
+    'kind = "cloudflare_tunnel"\n'
     'domain = "home.lan"\n'
     "[gateway_provider.lan.args]\n"
-    'endpoint = "http://npm:81"\n'
-    'email = "admin@home.lan"\n'
-    'password_secret = "gateway_provider.lan.password"\n',
+    'account_id = "account"\n'
+    'tunnel_id = "tunnel"\n'
+    'api_token_secret = "gateway_provider.lan.api_token"\n',
   )
-  return "gateway_provider.lan.password"
+  return "gateway_provider.lan.api_token"
 
 
 def test_a_secret_config_names_is_listed_as_missing_until_set(kelso_env):
-  name = _with_npm_provider(kelso_env)
+  name = _with_cf_provider(kelso_env)
 
   listed = kelso_env.run("secret")
   assert listed.returncode == 0, listed.stderr
   assert _secret_rows(listed.stdout) == {name: "missing"}
-  assert "gateway_provider.lan.args.password_secret" in listed.stdout
+  assert "gateway_provider.lan.args.api_token_secret" in listed.stdout
   assert "`kelso secret set <name>`" in listed.stdout
 
   # The name alone reads the value from stdin when it is not a terminal.
@@ -917,7 +917,7 @@ def test_a_secret_config_names_is_listed_as_missing_until_set(kelso_env):
 
 
 def test_doctor_names_a_secret_config_needs_but_kelso_lacks(kelso_env):
-  name = _with_npm_provider(kelso_env)
+  name = _with_cf_provider(kelso_env)
   ctx = kelso_env.ctx()
   found = [
     p for p in _diagnose(kelso_env).problems if p.subject == "gateway_provider.lan"

@@ -664,10 +664,10 @@ BACKUPS = {
 
 GATEWAY_PROVIDERS = {
   "gateway_providers": [
-    {"tag": "web", "kind": "nginx_proxy_manager", "domain": "example.test"},
-    {"tag": "odd name", "kind": "pangolin", "domain": EVIL},
+    {"tag": "web", "kind": "cloudflare_tunnel", "domain": "example.test"},
+    {"tag": "odd name", "kind": "kelso_gw_remote", "domain": EVIL},
   ],
-  "kinds": ["cloudflare_tunnel", "nginx_proxy_manager", "pangolin"],
+  "kinds": ["cloudflare_tunnel", "kelso_gw_remote"],
 }
 
 PUBLISHED_ROUTES = {
@@ -688,17 +688,17 @@ PUBLISHED_ROUTES = {
 }
 
 PROVIDER_CONFIG = {
-  "title": "gateway provider web (nginx_proxy_manager)",
+  "title": "gateway provider web (cloudflare_tunnel)",
   "note": f"Check it with `kelso route check web` {EVIL}",
-  "missing": ["password"],
+  "missing": ["api_token"],
   "fields": [
     _field("domain", value="example.test", required=True),
-    _field("password", secret=True, required=True),
+    _field("api_token", secret=True, required=True),
   ],
 }
 
 NEW_PROVIDER_CONFIG = {
-  "title": "gateway provider fresh (pangolin)",
+  "title": "gateway provider fresh (kelso_gw_remote)",
   "note": None,
   "missing": [],
   "fields": [],
@@ -1022,7 +1022,7 @@ GET = {
   "/gateway-providers": GATEWAY_PROVIDERS,
   "/gateway-providers/web/config-request": PROVIDER_CONFIG,
   "/gateway-providers/web/routes": PUBLISHED_ROUTES,
-  "/gateway-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
+  "/gateway-providers/fresh/config-request?kind=kelso_gw_remote": NEW_PROVIDER_CONFIG,
   "/activity?limit=2000": {
     "activity": sorted(
       LANE["activity"] + ACTIVITY["activity"], key=lambda run: run["ts"], reverse=True

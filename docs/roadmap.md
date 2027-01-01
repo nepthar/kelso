@@ -89,8 +89,8 @@ the gateway treats forwarded traffic.
   keys and a client outside the LAN. Show where to end an app-owned
   session from the gateway's Status page.
 - **Routes guide.** Walk from LAN HTTPS through sign-in and passing a
-  username to an app. Cover route assignment, `route_address` and other
-  proxies including Nginx Proxy Manager and Pangolin.
+  username to an app. Cover route assignment, `route_address` and publishing
+  through a Cloudflare Tunnel.
 - **Operations.** Show missed backups, unusual traffic on routes without
   sign-in and repeated out-of-memory kills. Count refused DNS questions
   separately from connections. Let operators run an individual cron job

@@ -470,11 +470,11 @@ expects `:8096`, an app that advertises its own port); otherwise let kelso
 allocate and avoid collisions.
 
 The operator, not the manifest, picks which gateway providers publish a route.
-A route can go through several at once, e.g. Pangolin for the internet and
-Nginx Proxy Manager for the LAN:
+A route can go through several at once, e.g. a Cloudflare Tunnel for the
+internet and kelso-gw for the LAN, tagged `cf` and `lan` respectively.
 
 ```sh
-kelso config immich route.main=pangolin,npm
+kelso config immich route.main=cf,lan
 ```
 
 The first listed is the primary: `${routes.<name>}` and `${klso.domain}`

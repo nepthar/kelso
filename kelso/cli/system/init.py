@@ -78,23 +78,6 @@ schedule = "0 3 * * *"
 # Gateway providers publish app routes. Store a secret with
 # `kelso secret set <name>`, then check with `kelso route check <tag>`
 #
-# [gateway_provider.web]
-# kind   = "nginx_proxy_manager"
-# domain = "example.com"
-# [gateway_provider.web.args]
-# endpoint        = "http://npm-host:81"
-# email           = "admin@example.com"
-# password_secret = "gateway_provider.web.password"
-#
-# [gateway_provider.tunnel]
-# kind   = "pangolin"
-# domain = "example.com"
-# [gateway_provider.tunnel.args]
-# endpoint       = "https://pangolin-host:3003"
-# org_id         = "my-org"
-# site           = "substantial-atractaspis-branchi"
-# api_key_secret = "gateway_provider.tunnel.api_key"
-#
 # [gateway_provider.cf]
 # kind   = "cloudflare_tunnel"
 # domain = "example.com"

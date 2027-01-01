@@ -180,11 +180,6 @@ Docker only partly restarted.
 **A multi-container app.** `net.klso.unifi-network-application.klso`: two
 units, a generated secret shared between them, a real health dependency.
 
-**Nginx Proxy Manager gateway provider.** `test_cli.py` stubs the provider and
-pins only *when* kelso calls it. Against a real NPM: token fetch, cache and
-expiry, the wildcard certificate lookup, refusing a route another app owns,
-`kelso stop` taking the route down, teardown on reload and `kelso unload`.
-
 **`logs -f`.** Streaming and TTY behavior; Ctrl-C exits 130 without a
 traceback.
 

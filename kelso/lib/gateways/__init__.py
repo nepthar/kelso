@@ -15,8 +15,6 @@ from .base import (
 )
 from .cloudflare import CloudflareTunnelGatewayProvider
 from .kelso_gateway import KelsoGatewayProvider, KelsoGatewayRemoteProvider
-from .npm import NginxProxyManagerGatewayProvider
-from .pangolin import PangolinGatewayProvider
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -25,9 +23,7 @@ __all__ = [
   "CloudflareTunnelGatewayProvider",
   "GatewayProvider",
   "KelsoGatewayProvider",
-  "NginxProxyManagerGatewayProvider",
   "NoopGatewayProvider",
-  "PangolinGatewayProvider",
   "GatewayProviderError",
   "GatewayProviderUnreachable",
   "RouteSpec",
@@ -39,9 +35,7 @@ __all__ = [
 PROVIDERS: dict[str, type[GatewayProvider]] = {
   cls.KIND: cls
   for cls in (
-    NginxProxyManagerGatewayProvider,
     CloudflareTunnelGatewayProvider,
-    PangolinGatewayProvider,
     KelsoGatewayProvider,
     KelsoGatewayRemoteProvider,
     NoopGatewayProvider,

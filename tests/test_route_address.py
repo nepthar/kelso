@@ -216,20 +216,20 @@ def test_providers_point_at_the_first_adapters_address(kelso_env, adapters):
   kelso_env.config.write_text(
     kelso_env.config.read_text()
     + """
-[gateway_provider.npm]
-kind = "nginx_proxy_manager"
+[gateway_provider.cf]
+kind = "cloudflare_tunnel"
 domain = "home.example"
-[gateway_provider.npm.args]
-endpoint = "http://npm:81"
-email = "a@b.c"
-password_secret = "gateway_provider.npm.password"
+[gateway_provider.cf.args]
+account_id = "account"
+tunnel_id = "tunnel"
+api_token_secret = "gateway_provider.cf.api_token"
 """
   )
   ctx = kelso_env.ctx()
   with ctx.kelso_lock("test") as db:
-    db.set_secret("gateway_provider.npm.password", "pw")
+    db.set_secret("gateway_provider.cf.api_token", "pw")
 
-  assert get_gateway_provider(ctx, "npm").route_address == "192.168.1.20"
+  assert get_gateway_provider(ctx, "cf").route_address == "192.168.1.20"
 
 
 def _bound(kelso_env, app: str) -> list[str]:
