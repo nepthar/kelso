@@ -42,7 +42,7 @@
 <p>A visitor from the internet reaches a hostname only when Internet is on, a grant covers them there, and a way in is set up:</p>
 <ul>
   <li><b>A relay</b>: a small machine you rent with a public address. It passes connections here still encrypted.</li>
-  <li><b>A web gateway</b>: a Cloudflare Tunnel.</li>
+  <li><b>A source</b> such as a Cloudflare Tunnel. Add the HTTPS proxy in <a href="/admin/settings#sources">Settings</a> and follow the instructions there.</li>
   <li><b>Direct connections</b>: a port forwarded on your router, or a host on a public address. Works whenever Internet is on and at least one route has an Internet grant.</li>
 </ul>
 </div>
@@ -52,7 +52,7 @@
 <div class="card-body">
 <p>Status shows how many connections from the internet are open through the relay, and the most you allow at once. Set that number in <a href="/admin/settings#relay">Settings</a>, under Relay. One person usually holds several: a browser opens a few, and a video player a few more. A household sharing photos and video rarely needs more than a few dozen.</p>
 <p>At the limit, the relay refuses new connections until one closes. The Relay graph on <a href="/admin/live">Live</a> shows the rate of connections turned away for all reasons. If people have trouble connecting, check how many connections are open on Status before raising the limit.</p>
-<p>Lowering the limit does not cut anyone off: open connections finish first. The limit counts connections, not speed, so it does not cap how much of your upload a visitor can use. Web gateways and direct connections are not counted.</p>
+<p>Lowering the limit does not cut anyone off: open connections finish first. The limit counts connections, not speed, so it does not cap how much of your upload a visitor can use. Sources and direct connections are not counted.</p>
 </div>
 {% endcall %}
 
@@ -87,7 +87,7 @@
 <ul>
   <li>Turning a network off, or removing a grant, does not sign anyone out. Sign-ins resume when you open things again; end sessions on Status to remove them.</li>
   <li>They do not revoke an app's own tokens on a phone or TV.</li>
-  <li>The limit acts on the relay only. A web gateway or direct connections are not counted or limited: turning the internet off closes every way in.</li>
+  <li>The limit acts on the relay only. Sources and direct connections are not counted or limited: turning the internet off closes every way in.</li>
   <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host in Apps keeps them.</li>
 </ul>
 </div>

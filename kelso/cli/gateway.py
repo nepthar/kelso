@@ -168,7 +168,8 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
   rows = [
     (
       _time(e["time"]),
-      e["client"],
+      e["client"] or (f"peer {e['peer']}" if e.get("peer") else "-"),
+      _plain(e.get("source") or e.get("via") or "-"),
       _plain(e["host"]),
       _plain(e["method"]),
       _plain(e["path"]),
@@ -177,7 +178,7 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
     )
     for e in entries
   ]
-  headers = ["TIME (UTC)", "CLIENT", "HOST", "METHOD", "PATH", "STATUS", "RULE"]
+  headers = ["TIME (UTC)", "CLIENT", "VIA", "HOST", "METHOD", "PATH", "STATUS", "RULE"]
   return tabulate(rows, headers=headers, tablefmt="simple")
 
 

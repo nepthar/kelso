@@ -270,7 +270,7 @@ def test_cookies_sent_on_several_lines_are_all_read(gateway, visitor):
     headers=[
       ("x-forwarded-host", MEALIE_HOST),
       ("x-forwarded-uri", "/"),
-      ("x-kelso-gw-origin", "lan"),
+      ("kelso-gw-origin", "lan"),
       ("cookie", "app=1"),
       ("cookie", f"__Host-kelso_gw_host={token}"),
     ],
@@ -643,11 +643,11 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
     assert answer.status_code == 200 and not answer.headers.get("cookie")
     # The frontend counts it toward a lockdown whatever the app answers.
-    assert answer.headers["x-kelso-gw-count"] == "1"
+    assert answer.headers["kelso-gw-count"] == "1"
   refused = ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET)
-  assert refused.status_code == 429 and "x-kelso-gw-count" not in refused.headers
+  assert refused.status_code == 429 and "kelso-gw-count" not in refused.headers
   assert ask_for(visitor, "/photos", host=WIKI_HOST).status_code == 200
-  assert "x-kelso-gw-count" not in ask_for(visitor, "/photos", host=WIKI_HOST).headers
+  assert "kelso-gw-count" not in ask_for(visitor, "/photos", host=WIKI_HOST).headers
 
 
 @pytest.mark.parametrize(
@@ -746,9 +746,9 @@ def _request(headers):
 @pytest.mark.parametrize(
   "headers, lan",
   [
-    ([("x-kelso-gw-origin", "lan")], True),
-    ([("x-kelso-gw-origin", "internet")], False),
-    ([("x-kelso-gw-origin", "LAN")], False),
+    ([("kelso-gw-origin", "lan")], True),
+    ([("kelso-gw-origin", "internet")], False),
+    ([("kelso-gw-origin", "LAN")], False),
     ([("x-forwarded-for", LAN)], False),
     ([], False),
   ],
@@ -813,7 +813,7 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
     )
   discovery = ask_for(visitor, "/api/x", **INTERNET)
   assert discovery.status_code == open_path
-  assert "x-kelso-gw-login" not in discovery.headers
+  assert "kelso-gw-login" not in discovery.headers
   login = ask_for(visitor, "/auth/login", **INTERNET)
   assert login.status_code == login_path
   assert forward_auth(visitor, MEALIE_HOST).status_code == 302
@@ -998,8 +998,8 @@ def test_only_a_refused_token_counts_toward_the_limit(gateway, visitor):
 
 def test_a_login_path_is_marked_for_the_frontend(gateway, visitor):
   setup_open_mealie(gateway)
-  assert ask_for(visitor, "/auth/login").headers["x-kelso-gw-login"] == "1"
-  assert "x-kelso-gw-login" not in ask_for(visitor, "/api/x").headers
+  assert ask_for(visitor, "/auth/login").headers["kelso-gw-login"] == "1"
+  assert "kelso-gw-login" not in ask_for(visitor, "/api/x").headers
 
 
 def test_checks_at_once_share_one_question_and_few_run_together(gateway):
@@ -1275,7 +1275,7 @@ def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
     ({"x-token": "good"}, 200, None),
   ):
     answer = ask_for(visitor, "/items", **sent, **INTERNET)
-    assert (answer.status_code, answer.headers.get("x-kelso-gw-count")) == (
+    assert (answer.status_code, answer.headers.get("kelso-gw-count")) == (
       status,
       counts,
     )
@@ -1293,7 +1293,7 @@ def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
   for n in range(limits.LIMITS[limits.Kind.LOGIN] + 5):
     sent = {"x-token": "down" if n % 2 else "broken"}
     answer = ask_for(visitor, "/items", **sent, **INTERNET)
-    assert answer.status_code == 502 and "x-kelso-gw-count" not in answer.headers
+    assert answer.status_code == 502 and "kelso-gw-count" not in answer.headers
 
 
 def test_a_locked_down_app_refuses_forwarded_requests(gateway, visitor):
@@ -1301,7 +1301,7 @@ def test_a_locked_down_app_refuses_forwarded_requests(gateway, visitor):
   gateway.lockdowns.count("net.klso.mealie", limits.LOCKDOWN_AT)
   refused = ask_for(visitor, "/", **INTERNET)
   assert refused.status_code == 429 and refused.content == b""
-  assert refused.headers["x-kelso-gw-count"] == "0"
+  assert refused.headers["kelso-gw-count"] == "0"
   assert int(refused.headers["retry-after"]) == 300
 
 
@@ -1357,7 +1357,7 @@ def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
     headers={
       "x-forwarded-host": f"{MEALIE_HOST}.",
       "x-forwarded-uri": "/",
-      "x-kelso-gw-origin": "lan",
+      "kelso-gw-origin": "lan",
       "cookie": f"{cookie}; __Host-kelso_gw_admin=topsecret; app=1",
     },
   )
@@ -1474,7 +1474,7 @@ def test_grant_revoked_during_token_check_applies_to_next_request(gateway, visit
 
   gateway.checks.ask = revoke
   result = ask_for(visitor, "/items", **{"x-token": "good"})
-  assert result.status_code == 200 and "x-kelso-gw-count" not in result.headers
+  assert result.status_code == 200 and "kelso-gw-count" not in result.headers
   assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 401
 
 

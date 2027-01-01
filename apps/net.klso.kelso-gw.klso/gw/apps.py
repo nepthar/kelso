@@ -201,7 +201,7 @@ def take_problem(name: str) -> str:
   low = name.lower()
   if HEADER_NAME.fullmatch(name) is None:
     return f"{name!r} is not a header name"
-  if low in FRONTEND_SETS or low.startswith("x-kelso-gw-"):
+  if low in FRONTEND_SETS or low.startswith("kelso-gw-"):
     return f"{name!r} is a header the gateway sets itself"
   return ""
 

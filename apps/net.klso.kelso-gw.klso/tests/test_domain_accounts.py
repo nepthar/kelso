@@ -478,15 +478,15 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
 
   for address in ("203.0.113.1", "203.0.113.2"):
     wrong = sign_in_from(address, "wrong")
-    assert wrong.status_code == 401 and wrong.headers["x-kelso-gw-count"] == "1"
+    assert wrong.status_code == 401 and wrong.headers["kelso-gw-count"] == "1"
   elsewhere = {"origin": "https://evil.example"} | sent_from("203.0.113.2")
   form = visitor.post(f"{AUTH}/domain-sign-in", data={}, headers=elsewhere)
-  assert form.status_code == 403 and "x-kelso-gw-count" not in form.headers
+  assert form.status_code == 403 and "kelso-gw-count" not in form.headers
   fake_frontend.denied = {"sign-in": LOCKDOWN_AT}
   asyncio.run(gateway.sync_frontend())
   locked = sign_in_from("203.0.113.3")
   assert locked.status_code == 429 and "Try again in" in locked.text
-  assert locked.headers["x-kelso-gw-count"] == "0"
+  assert locked.headers["kelso-gw-count"] == "0"
   metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()
   assert 'gw_throttled_total{app="domain sign-in"} 1' in metrics
   assert sign_in_from("10.0.0.10").status_code == 303

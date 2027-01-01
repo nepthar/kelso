@@ -300,7 +300,15 @@ def build_visitor(gw) -> FastAPI:
     # Deleted, perhaps, while the app answered.
     if person := store.domain_account(account):
       address, name = web.client_address(request), person["username"]
-      gw.metrics.app_refusal(problem, address, app.id, host, name, app_account)
+      gw.metrics.app_refusal(
+        problem,
+        address,
+        app.id,
+        host,
+        name,
+        app_account,
+        request.headers.get(frontend.SOURCE_HEADER),
+      )
 
   async def _sign_in(request, hp, account: int, allow: Allow) -> Allow | Deny:
     """Add the headers that sign the visitor in to the app."""
@@ -651,7 +659,8 @@ def build_visitor(gw) -> FastAPI:
 
     address = web.client_address(request)
     name = username.strip().lower().removesuffix("@" + store.sign_in_domain)
-    attempt = "domain sign-in %s address=%s domain_account=%s"
+    source = request.headers.get(frontend.SOURCE_HEADER)
+    attempt = "domain sign-in %s address=%s domain_account=%s source=%s"
     started = time.monotonic()
     try:
       wait, domain_account = await throttle.check(
@@ -663,18 +672,22 @@ def build_visitor(gw) -> FastAPI:
     except LockedDown as e:
       return _locked_down(request, e.name, e.left)
     if wait:
-      log.info(attempt, "refused", address, "-")
-      gw.metrics.attempt("domain_account", "refused", address, app or None)
+      log.info(attempt, "refused", address, "-", source or "-")
+      gw.metrics.attempt(
+        "domain_account", "refused", address, app or None, source=source
+      )
       _throttled(DOMAIN_SIGN_IN)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
     await web.steady(started)
     # The account can be reset or deactivated during that wait too.
     if not domain_account or not store.unchanged_domain_account(domain_account):
-      log.info(attempt, "wrong", address, "-")
-      gw.metrics.attempt("domain_account", "wrong", address, app or None)
+      log.info(attempt, "wrong", address, "-", source or "-")
+      gw.metrics.attempt("domain_account", "wrong", address, app or None, source=source)
       return _guess(again("Wrong username or password.", 401))
-    log.info(attempt, "ok", address, name)
-    gw.metrics.attempt("domain_account", "ok", address, app or None, name)
+    log.info(attempt, "ok", address, name, source or "-")
+    gw.metrics.attempt(
+      "domain_account", "ok", address, app or None, name, source=source
+    )
     if old := _visitor_session(request):
       store.end_visitor_session(old["id"])
     agent = request.headers.get("user-agent", "")
@@ -740,7 +753,10 @@ def build_visitor(gw) -> FastAPI:
     if not await store.set_password(aid, password, keep=session):
       return _sign_out(None)
     log.info(
-      "domain account password changed domain_account=%s address=%s", name, address
+      "domain account password changed domain_account=%s address=%s source=%s",
+      name,
+      address,
+      request.headers.get(frontend.SOURCE_HEADER, "-"),
     )
     return RedirectResponse("/settings?saved=password", status_code=303)
 
@@ -800,9 +816,10 @@ def build_visitor(gw) -> FastAPI:
     if not await store.set_password(account["id"], password, link=token):
       return app_web.message(request, DEAD_LINK, 400)
     log.info(
-      "domain account password set through a link domain_account=%s address=%s",
+      "domain account password set through a link domain_account=%s address=%s source=%s",
       account["username"],
       web.client_address(request),
+      request.headers.get(frontend.SOURCE_HEADER, "-"),
     )
     # This browser may be signed in as someone else.
     return _sign_out(_visitor_session(request), "/?saved=new-password")

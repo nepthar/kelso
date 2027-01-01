@@ -196,9 +196,8 @@ class Gateway:
       return ""
     if host == self.auth_host:
       return "the sign-in host"
-    label, _, domain = host.partition(".")
-    if domain == self.store.sign_in_domain and self.store.is_connector(label):
-      return "a web gateway"
+    if re.match(r"k[0-9a-f]{32}\.", host):
+      return "a source"
     return ""
 
   async def icon_response(self, app_id: str) -> Response:
@@ -223,7 +222,7 @@ class Gateway:
       self.store.sign_in_domain,
       self.auth_host,
       self.store.settings,
-      self.store.connectors(),
+      self.store.sources(),
       rules.active(self.store),
       self.lockdowns.app_deadlines(),
       carried=lambda name: (

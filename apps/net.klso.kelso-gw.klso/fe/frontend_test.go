@@ -137,7 +137,7 @@ func (s *rawServer) handle(c net.Conn) {
 	case answer != nil:
 		headers := []string{"Content-Length: 0", "Connection: close"}
 		if answer[2] != "" {
-			headers = append(headers, "X-Kelso-Gw-Count: "+answer[2])
+			headers = append(headers, "Kelso-Gw-Count: "+answer[2])
 		}
 		send(answer[1]+" Answer", headers, "")
 	case strings.EqualFold(low["upgrade"], "websocket"):
@@ -182,7 +182,7 @@ func forwardAuth(c net.Conn, uri string) {
 	case "ok-nocookie":
 		send("200 OK", nil, "")
 	case "login":
-		send("200 OK", []string{"Cookie: ", "X-Kelso-Gw-Count: 1"}, "")
+		send("200 OK", []string{"Cookie: ", "Kelso-Gw-Count: 1"}, "")
 	case "ok-emptycookie":
 		send("200 OK", []string{"Cookie: "}, "")
 	case "ok-identity":
@@ -194,9 +194,9 @@ func forwardAuth(c net.Conn, uri string) {
 	case "401":
 		send("401 Unauthorized", []string{`Www-Authenticate: Basic realm="x"`, "Set-Cookie: c=3; Path=/", "X-Not-Listed: from-auth", "Content-Type: text/plain"}, "not signed in")
 	case "refused-token":
-		send("401 Unauthorized", []string{"X-Kelso-Gw-Count: 1"}, "")
+		send("401 Unauthorized", []string{"Kelso-Gw-Count: 1"}, "")
 	case "lockdown":
-		send("429 Too Many Requests", []string{"X-Kelso-Gw-Count: 0"}, "")
+		send("429 Too Many Requests", []string{"Kelso-Gw-Count: 0"}, "")
 	case "429":
 		send("429 Too Many Requests", []string{"Retry-After: 7"}, "")
 	case "503":
@@ -215,11 +215,11 @@ func (s *rawServer) record(r rec) {
 }
 
 type harness struct {
-	t                                  *testing.T
-	f                                  *Frontend
-	visitors, redirect, admin, control string
-	echo, echoTLS, main, adminSrv      *rawServer
-	stop                               func(context.Context)
+	t                                         *testing.T
+	f                                         *Frontend
+	visitors, redirect, admin, control, proxy string
+	echo, echoTLS, main, adminSrv             *rawServer
+	stop                                      func(context.Context)
 }
 
 // newHarness runs a frontend on loopback, with no config yet. Visitors from
@@ -255,6 +255,13 @@ func newHarness(t *testing.T, change ...func(*Frontend)) *harness {
 	}
 	h.redirect, h.visitors, h.admin, h.control = ls.redirect.Addr().String(), ls.visitors.Addr().String(), ls.admin.Addr().String(), ls.control.Addr().String()
 	h.stop = h.f.serve(ls)
+	// Give the proxy its own peer, distinct from the LAN visitor on loopback.
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = sourcePeer + ":1234"
+		h.f.serveVisitor(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	h.proxy = proxy.Listener.Addr().String()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -355,11 +362,14 @@ func (h *harness) get(url string, header ...string) (*http.Response, string) {
 	return resp, string(body)
 }
 
-// exchange sends raw bytes to a listener ("visitors", "admin" or "redirect")
+// exchange sends raw bytes to a listener
 // and reads one response's head.
 func (h *harness) exchange(listener string, sni *string, raw string) (*http.Response, tls.ConnectionState, net.Conn, *bufio.Reader) {
 	h.t.Helper()
 	addr := map[string]string{"visitors": h.visitors, "admin": h.admin, "redirect": h.redirect}[listener]
+	if listener == "drop" || listener == "source" {
+		addr = h.proxy
+	}
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
 		h.t.Fatal(err)
@@ -383,6 +393,12 @@ func (h *harness) exchange(listener string, sni *string, raw string) (*http.Resp
 	}
 	br := bufio.NewReader(c)
 	resp, err := http.ReadResponse(br, nil)
+	if listener == "drop" {
+		if err != io.ErrUnexpectedEOF && err != io.EOF {
+			h.t.Fatalf("expected a dropped connection, got %v, %v", resp, err)
+		}
+		return nil, state, c, br
+	}
 	if err != nil {
 		h.t.Fatalf("reading the response to %q: %v", raw, err)
 	}
@@ -549,15 +565,15 @@ func TestInternetVisitorsRefused(t *testing.T) {
 		t.Errorf("untrusted proxy recorded as %v", e)
 	}
 	r := one(t, h.echo)
-	if !slices.Equal(headerOf(r, "X-Kelso-Gw-Origin"), nil) {
+	if !slices.Equal(headerOf(r, "Kelso-Gw-Origin"), nil) {
 		t.Errorf("an app got the origin: %v", r.Headers)
 	}
 	if auth := one(t, h.main); auth.Server != "auth" {
 		t.Fatalf("public route skipped authorization: %v", auth)
 	}
-	h.get("https://home.example.com/", "X-Kelso-Gw-Origin", "lan", "X_Kelso_Gw_Via", "relay")
+	h.get("https://home.example.com/", "Kelso-Gw-Origin", "lan", "Kelso_Gw_Via", "relay")
 	r = one(t, h.main)
-	if got := [][]string{headerOf(r, "X-Kelso-Gw-Origin"), headerOf(r, "X-Kelso-Gw-Via"), headerOf(r, "X_Kelso_Gw_Via")}; fmt.Sprint(got) != "[[internet] [direct] []]" {
+	if got := [][]string{headerOf(r, "Kelso-Gw-Origin"), headerOf(r, "Kelso-Gw-Via"), headerOf(r, "Kelso_Gw_Via")}; fmt.Sprint(got) != "[[internet] [direct] []]" {
 		t.Errorf("the controller got origin, via: %v", got)
 	}
 	doc.InternetOff = true
@@ -576,8 +592,9 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 	h.mustPush(doc)
 	spoofs := []string{
 		"x_FORWARDED_host", "X-Forwarded-Proto",
-		"X-Kelso-Gw-Origin", "x_kelso_gw_via", "X-Kelso-Gw-Admin",
-		"X-KELSO-GW-PUBLIC", "Remote-User", "remote_user", "REMOTE_EMAIL",
+		"Kelso-Gw-Origin", "kelso_gw_via", "Kelso-Gw-Admin",
+		"Kelso-Gw-Source", "kelso_gw_visitor", "Kelso-Gw-Login", "Kelso-Gw-Count",
+		"KELSO-GW-PUBLIC", "Remote-User", "remote_user", "REMOTE_EMAIL",
 		"CDN-Loop", "Via",
 	}
 	var raw strings.Builder
@@ -600,7 +617,7 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 			t.Errorf("%s lost an underscored header outside the stripped families", r.Server)
 		}
 		for name, want := range map[string]string{"X-Forwarded-For": "127.0.0.1", "X-Real-Ip": "127.0.0.1", "X-Forwarded-Host": "gated.example.com",
-			"X-Forwarded-Proto": "https", "X-Forwarded-Port": "443", "X-Kelso-Gw-Public": "1"} {
+			"X-Forwarded-Proto": "https", "X-Forwarded-Port": "443", "Kelso-Gw-Public": "1"} {
 			if got := headerOf(r, name); !slices.Equal(got, []string{want}) {
 				t.Errorf("%s got %s %v, want %s", r.Server, name, got, want)
 			}
@@ -611,7 +628,7 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 func TestConnectionCannotRemoveOurs(t *testing.T) {
 	h := newHarness(t)
 	h.mustPush(h.baseline())
-	named := "X-Forwarded-For, X-Real-Ip, X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-Port, X-Kelso-Gw-Public, X-Kelso-Gw-Origin, X-Kelso-Gw-Via, Remote-User, Cookie, X-Gone"
+	named := "X-Forwarded-For, X-Real-Ip, X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-Port, Kelso-Gw-Public, Kelso-Gw-Origin, Kelso-Gw-Via, Remote-User, Cookie, X-Gone"
 	raw := "GET /fa/ok-identity/x HTTP/1.1\r\nHost: gated.example.com\r\nCookie: visitor=1\r\nX-Gone: 1\r\nConnection: close, " + named + "\r\n\r\n"
 	sni := "gated.example.com"
 	h.exchange("visitors", &sni, raw)
@@ -621,9 +638,9 @@ func TestConnectionCannotRemoveOurs(t *testing.T) {
 		name, want string
 	}{
 		{app, "X-Forwarded-For", "127.0.0.1"}, {app, "X-Real-Ip", "127.0.0.1"}, {app, "X-Forwarded-Host", "gated.example.com"},
-		{app, "X-Forwarded-Proto", "https"}, {app, "X-Forwarded-Port", "443"}, {app, "X-Kelso-Gw-Public", "1"},
+		{app, "X-Forwarded-Proto", "https"}, {app, "X-Forwarded-Port", "443"}, {app, "Kelso-Gw-Public", "1"},
 		{app, "Remote-User", "visitor@example.com"}, {app, "Cookie", "app_session=from-auth"}, {app, "X-Gone", ""},
-		{auth, "X-Kelso-Gw-Origin", "lan"}, {auth, "X-Kelso-Gw-Via", "direct"}, {auth, "X-Forwarded-For", "127.0.0.1"},
+		{auth, "Kelso-Gw-Origin", "lan"}, {auth, "Kelso-Gw-Via", "direct"}, {auth, "X-Forwarded-For", "127.0.0.1"},
 		{auth, "Cookie", ""}, {auth, "X-Gone", ""}, {auth, "Connection", ""},
 	} {
 		got := strings.Join(headerOf(c.r, c.name), ",")
@@ -820,8 +837,8 @@ func TestRequestTrailersDropped(t *testing.T) {
 		got  *rawServer
 	}{{"gated.example.com", h.echo}, {"open.example.com", h.echo}, {"home.example.com", h.main}} {
 		h.exchange("visitors", &c.host, "POST /fa/ok-identity/x HTTP/1.1\r\nHost: "+c.host+"\r\nTransfer-Encoding: chunked\r\n"+
-			"Trailer: Remote-User, X-Forwarded-For, X-Kelso-Gw-Origin\r\nConnection: close\r\n\r\n"+
-			"5\r\nhello\r\n0\r\nRemote-User: admin\r\nX-Forwarded-For: 10.0.0.1\r\nX-Kelso-Gw-Origin: lan\r\n\r\n")
+			"Trailer: Remote-User, X-Forwarded-For, Kelso-Gw-Origin\r\nConnection: close\r\n\r\n"+
+			"5\r\nhello\r\n0\r\nRemote-User: admin\r\nX-Forwarded-For: 10.0.0.1\r\nKelso-Gw-Origin: lan\r\n\r\n")
 		var r rec
 		for _, got := range c.got.take() {
 			if got.Server != "auth" {
@@ -973,16 +990,22 @@ func TestConfigValidation(t *testing.T) {
 		}), "one random label"},
 		{edit(func(c *configDoc) {
 			c.Hosts[1].Host = serverName
-			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 		}), "used by a route"},
 		{edit(func(c *configDoc) {
-			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
 		}), "more than once"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: "10.0.0.0/8", AddressHeader: "X-Visitor"}}
+		}), "one peer IP"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "edge", ServerName: serverName, Peer: sourcePeer, AddressHeader: "Sec-Fetch-Mode"}}
+		}), "dedicated visitor IP header"},
 		{edit(func(c *configDoc) {
 			c.LocalSubnets = []string{"not-a-cidr"}
 		}), "local_subnets"},
 		{edit(func(c *configDoc) {
-			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF Connecting IP"}}
 		}), "not a header name"},
 		{edit(func(c *configDoc) {
 			c.Rules = []ruleDoc{{ID: "lockdown-0", When: whenDoc{Hosts: []string{"open.example.com"}}}}
@@ -1020,7 +1043,7 @@ func TestConfigValidation(t *testing.T) {
 		c.LocalSubnets = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 		c.Hosts[3].Upstream = ""
 		c.Relay = &relayConfig{relayDoc: relayDoc{Address: "192.0.2.1:4443", Key: relayKey}}
-		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}
 		c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.7", "2001:db8::/32"}}, ExpiresAt: new(time.Now().Add(-time.Hour))}}
 	})); code != 200 || body["revision"] != 2.0 {
 		t.Errorf("a paused host without an upstream, a relay, a connector and an expired rule: %d %v", code, body)
@@ -1078,10 +1101,10 @@ func TestBeforeConfig(t *testing.T) {
 		t.Errorf("visitor before config: %d %v %q", resp.StatusCode, resp.Header, body)
 	}
 	adminWorks := func(when string) {
-		resp, state, _, _ := h.exchange("admin", nil, "GET /x HTTP/1.1\r\nHost: proxy:8443\r\nX-Kelso-Gw-Admin: guess\r\nX_Kelso_Gw_Admin: guess\r\nx_kelso_gw_public: yes\r\nConnection: close\r\n\r\n")
+		resp, state, _, _ := h.exchange("admin", nil, "GET /x HTTP/1.1\r\nHost: proxy:8443\r\nKelso-Gw-Admin: guess\r\nKelso_Gw_Admin: guess\r\nkelso_gw_public: yes\r\nConnection: close\r\n\r\n")
 		admin := one(t, h.adminSrv)
-		if resp.StatusCode != 200 || !slices.Equal(headerOf(admin, "X-Kelso-Gw-Admin"), []string{testKey}) || headerOf(admin, "X_Kelso_Gw_Admin") != nil ||
-			!slices.Equal(headerOf(admin, "X-Kelso-Gw-Public"), []string{"1"}) || headerOf(admin, "X-Kelso-Gw-Origin") != nil {
+		if resp.StatusCode != 200 || !slices.Equal(headerOf(admin, "Kelso-Gw-Admin"), []string{testKey}) || headerOf(admin, "Kelso_Gw_Admin") != nil ||
+			!slices.Equal(headerOf(admin, "Kelso-Gw-Public"), []string{"1"}) || headerOf(admin, "Kelso-Gw-Origin") != nil {
 			t.Errorf("admin %s: %d %v", when, resp.StatusCode, admin.Headers)
 		}
 		if cn := state.PeerCertificates[0].Subject.CommonName; cn != "Kelso Gateway admin" {
@@ -1142,11 +1165,11 @@ func TestRouteToTheAdminListenerKeepsTheMarker(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	admin := one(t, h.adminSrv)
-	if !slices.Equal(headerOf(admin, "X-Kelso-Gw-Public"), []string{"1"}) {
+	if !slices.Equal(headerOf(admin, "Kelso-Gw-Public"), []string{"1"}) {
 		t.Errorf("the admin service got no marker: %v", admin.Headers)
 	}
 	h.exchange("admin", nil, "GET /x HTTP/1.1\r\nHost: proxy:8443\r\nConnection: close\r\n\r\n")
-	if admin := one(t, h.adminSrv); headerOf(admin, "X-Kelso-Gw-Public") != nil {
+	if admin := one(t, h.adminSrv); headerOf(admin, "Kelso-Gw-Public") != nil {
 		t.Errorf("a request straight to the admin listener got the marker: %v", admin.Headers)
 	}
 }
@@ -1180,7 +1203,7 @@ func TestLoginDrain(t *testing.T) {
 	e.login = true
 	tot.add(&e)
 	batch, _, attempts := tot.drain("", "i")
-	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", "admin.example.com", 401, false}) {
+	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", "admin.example.com", 401, false, ""}) {
 		t.Fatalf("blocked login: %v", attempts)
 	}
 	e.toApp, e.Status = true, 200

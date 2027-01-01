@@ -43,11 +43,28 @@ BOUNCER = "apps/net.klso.kelso-gw.klso/fe/bouncer"
 # These go into shell commands an operator pastes on another machine.
 KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
 KELSO_COMMIT = re.compile(r"[0-9a-f]{40}")
-VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
 # How long a token entered in Add domain is held for its second step.
 OFFER_SECONDS = 600
 LISTS = ("addresses", "hosts", "methods")
+# See visitorHeader in fe/control.go.
+REQUEST_HEADERS = {
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "authorization",
+  "cache-control",
+  "content-length",
+  "content-type",
+  "expect",
+  "origin",
+  "pragma",
+  "range",
+  "referer",
+  "user-agent",
+  "x-forwarded-method",
+  "x-forwarded-uri",
+}
 SCOPES = {
   "routes": "add and remove routes",
   "look": "see live requests and rules",
@@ -165,23 +182,34 @@ REFUSAL_STATUS = {
   "unknown-name": "Unknown host",
   "no-hostname": "No valid hostname",
   "untrusted-proxy": "Untrusted proxy",
+  "wrong-peer": "Unexpected peer IP",
+  "wrong-server-name": "Unknown Origin Server Name",
+  "missing-visitor": "Missing visitor IP",
+  "invalid-visitor": "Invalid visitor IP",
 }
+
+
+def _way_in(r):
+  if r["origin"] == "lan":
+    return "LAN"
+  if source := r.get("source"):
+    return f"internet, source {source}" if r["client"] else f"peer for {source}"
+  if not r["client"]:
+    return "proxy peer"
+  if r["via"] == "direct" and not r["blockable"]:
+    return "LAN or internet, direct"
+  return f"internet, {r['via']}"
 
 
 def _requests(found: list[dict]) -> list[dict]:
   return [
     {
       "time": r["time"],
-      "address": r["client"],
+      "address": r["client"] or r["peer"],
       # What a rule on this visitor should name.
       "block": throttle.address_key(r["client"]),
       "blockable": r["blockable"],
-      "from": "LAN"
-      if r["origin"] == "lan"
-      # Docker's port mapping: the household and the internet share its address.
-      else "LAN or internet, direct"
-      if r["via"] == "direct" and not r["blockable"]
-      else f"internet, {VIA.get(r['via'], r['via'])}",
+      "from": _way_in(r),
       "host": r["host"],
       "method": r["method"],
       "path": r["path"],
@@ -622,7 +650,7 @@ def build_admin(gw) -> FastAPI:
       if problem == "pending" and relay_err:
         problem = f"not connected: {relay_err}"
       offered[n["name"]] = problem
-    gateways = [f"web gateway {c['name']}" for c in store.connectors()]
+    gateways = [f"source {c['name']}" for c in store.sources()]
     reached = ["direct connections"]
     problems = []
     if store.settings.get("relay_address") and store.relays(host):
@@ -796,7 +824,7 @@ def build_admin(gw) -> FastAPI:
             "This immediately disconnects everyone using apps on your local network."
             if net is Network.LAN
             else "This immediately disconnects everyone using apps over the internet, "
-            "including direct connections, web gateways and the relay."
+            "including direct connections, sources and the relay."
           )
           + " This admin page stays reachable. Saved access is kept."
         )
@@ -1188,7 +1216,7 @@ def build_admin(gw) -> FastAPI:
         (n["name"], problem) for n in names if (problem := _relay_problem(n))
       ],
       relay_since=_timestamp((relay_status or {}).get("since")),
-      connectors=store.connectors(),
+      sources=store.sources(),
       origin_service=f"https://{_url_host(request.url.hostname)}:443",
       frontend=gw.frontend,
       **more,
@@ -1640,13 +1668,13 @@ def build_admin(gw) -> FastAPI:
           f"{name} still has routes: {', '.join(hosts)}. Remove them first, on "
           "Apps or with `kelso unload` for an app kelso runs."
         )
-      if name == store.sign_in_domain and (others or store.connectors()):
+      if name == store.sign_in_domain and (others or store.sources()):
         raise ValueError(
           f"{name} is the sign-in domain. "
           + (
             "Set sign_in_domain in `kelso config` to another one first."
             if others
-            else "Remove the web gateways first: their server names are under it."
+            else "Remove the sources first: their server names are under it."
           )
         )
     except ValueError as e:
@@ -1726,30 +1754,60 @@ def build_admin(gw) -> FastAPI:
     log.info("relay key replaced")
     return await _pushed(request, "/admin/settings", _settings_page)
 
-  @admin.post("/admin/web-gateways")
-  async def add_web_gateway(request: Request, name: str = Form("")):
-    name = name.strip()
+  @admin.post("/admin/sources")
+  async def add_source(
+    request: Request,
+    name: str = Form(""),
+    peer: str = Form(""),
+    address_header: str = Form(""),
+  ):
+    name, peer, header = name.strip(), peer.strip(), address_header.strip()
     try:
       if not TOKEN_NAME.fullmatch(name):
         raise ValueError(
-          "A web gateway's name is up to 40 letters, digits, dots, dashes or _."
+          "Use 1 to 40 letters, digits, dots, dashes or _ for the source name."
         )
       if not store.sign_in_domain:
         raise ValueError(
-          "Add a domain first: a web gateway's Origin Server Name is under the "
-          "sign-in domain."
+          "Add a domain first. The Origin Server Name goes under the sign-in domain."
         )
-      store.add_connector(name)
+      try:
+        ip = ipaddress.ip_address(peer)
+      except ValueError:
+        raise ValueError(
+          "Enter one IPv4 or IPv6 address for the expected peer."
+        ) from None
+      if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+      if (
+        "%" in peer
+        or ip.is_unspecified
+        or ip.is_multicast
+        or str(ip) == "255.255.255.255"
+      ):
+        raise ValueError("Enter one peer address without a zone or subnet.")
+      low = header.lower()
+      if low not in ("x-forwarded-for", "x-real-ip") and (
+        apps.take_problem(header) or low.startswith("sec-") or low in REQUEST_HEADERS
+      ):
+        raise ValueError(
+          "Use a dedicated visitor IP header such as X-Visitor-IP or X-Forwarded-For."
+        )
+      store.add_source(name, str(ip), header)
     except ValueError as e:
-      return _settings_page(request, str(e), 400)
-    log.info("web gateway added name=%s", name)
-    return await _pushed(request, "/admin/settings", _settings_page)
+      return _settings_page(
+        request,
+        status=400,
+        source_form=dict(name=name, peer=peer, header=header, error=str(e)),
+      )
+    log.info("source added name=%s peer=%s", name, ip)
+    return await _pushed(request, "/admin/settings#sources", _settings_page)
 
-  @admin.post("/admin/web-gateways/delete")
-  async def delete_web_gateway(request: Request, name: str = Form()):
-    store.delete_connector(name)
-    log.info("web gateway removed name=%s", name)
-    return await _pushed(request, "/admin/settings", _settings_page)
+  @admin.post("/admin/sources/delete")
+  async def delete_source(request: Request, name: str = Form()):
+    store.delete_source(name)
+    log.info("source removed name=%s", name)
+    return await _pushed(request, "/admin/settings#sources", _settings_page)
 
   @admin.post("/admin/settings")
   async def set_settings(request: Request):

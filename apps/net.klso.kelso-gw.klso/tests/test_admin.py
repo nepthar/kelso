@@ -174,9 +174,9 @@ def test_a_request_that_came_through_443_never_reaches_the_admin_page(
 ):
   straight = TestClient(gateway.admin, base_url="https://gw.test")
   assert straight.get("/admin/sign-in").status_code == 404
-  wrong = {"x-kelso-gw-admin": "guess"}
+  wrong = {"kelso-gw-admin": "guess"}
   assert straight.get("/api/routes", headers=wrong).status_code == 404
-  marked = {"x-kelso-gw-public": "1"}
+  marked = {"kelso-gw-public": "1"}
   assert admin.get("/admin/status").status_code == 200
   assert admin.get("/admin/status", headers=marked).status_code == 404
   assert admin.get("/admin/sign-in", headers=marked).status_code == 404
@@ -335,7 +335,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
   )
   for name, problem in (
     ("X-Forwarded-Host", "'X-Forwarded-Host' is a header the gateway sets itself"),
-    ("x-kelso-gw-origin", "'x-kelso-gw-origin' is a header the gateway sets itself"),
+    ("kelso-gw-origin", "'kelso-gw-origin' is a header the gateway sets itself"),
     ("Cookie", "'Cookie' is a header the gateway sets itself"),
     ("Remote User", "'Remote User' is not a header name"),
   ):
@@ -1188,16 +1188,55 @@ def test_the_relay_command_holds_a_key_that_can_be_replaced(
   )
 
 
-def test_a_web_gateway_gets_a_server_name_no_route_can_take(
+SOURCE = {
+  "name": "cloudflare",
+  "peer": "10.0.0.5",
+  "address_header": "CF-Connecting-IP",
+}
+
+
+@pytest.mark.parametrize(
+  "change",
+  [
+    {"peer": peer}
+    for peer in ("", "bad", "10.0.0.0/8", "fe80::1%eth0", "::", "224.0.0.1")
+  ]
+  + [
+    {"address_header": h}
+    for h in (
+      "",
+      "Bad Header",
+      "X_IP",
+      "Accept",
+      "Origin",
+      "Content-Type",
+      "Sec-WebSocket-Key",
+      "X-Forwarded-Uri",
+      "Kelso-Gw-Origin",
+      "Host",
+      "Authorization",
+      "Cookie",
+      "Forwarded",
+      "Connection",
+    )
+  ],
+)
+def test_invalid_source(admin, gateway, change):
+  assert admin.post("/admin/sources", data=SOURCE | change).status_code == 400
+  assert not gateway.store.sources()
+
+
+def test_a_source_gets_a_server_name_no_route_can_take(
   gateway, admin, api, fake_frontend, caplog
 ):
   for name in ("a b", "", "x" * 41):
-    assert admin.post("/admin/web-gateways", data={"name": name}).status_code == 400
+    assert admin.post("/admin/sources", data=SOURCE | {"name": name}).status_code == 400
   with caplog.at_level("INFO"):
-    assert admin.post("/admin/web-gateways", data={"name": "cloudflare"}).is_redirect
-  again = admin.post("/admin/web-gateways", data={"name": "cloudflare"})
-  assert again.status_code == 400 and "already a web gateway" in again.text
-  [row] = gateway.store.connectors()
+    assert admin.post("/admin/sources", data=SOURCE).is_redirect
+  again = admin.post("/admin/sources", data=SOURCE)
+  assert again.status_code == 400 and "already a source" in again.text
+  assert "data-open-now" in again.text and 'value="10.0.0.5"' in again.text
+  [row] = gateway.store.sources()
   label = row["label"]
   assert re.fullmatch(r"k[0-9a-f]{32}", label)
   assert label not in caplog.text and "name=cloudflare" in caplog.text
@@ -1205,6 +1244,7 @@ def test_a_web_gateway_gets_a_server_name_no_route_can_take(
     {
       "name": "cloudflare",
       "server_name": f"{label}.example.com",
+      "peer": SOURCE["peer"],
       "address_header": "CF-Connecting-IP",
     }
   ]
@@ -1219,16 +1259,21 @@ def test_a_web_gateway_gets_a_server_name_no_route_can_take(
     "port": "80",
   }
   refused = admin.post("/admin/routes", data=form)
-  assert refused.status_code == 400 and "web gateway" in refused.text
+  assert refused.status_code == 400 and "source" in refused.text
   payload = {"app": "net.klso.x", "domain": "example.com", "address": "x", "port": 1}
   taken = api.put(f"/api/routes/{label.upper()}.example.com", json=payload)
   assert taken.status_code == 409 and taken.json()["owner"] == "net.klso.kelso-gw"
   assert gateway.store.routes() == []
 
-  removed = admin.post("/admin/web-gateways/delete", data={"name": "cloudflare"})
+  removed = admin.post("/admin/sources/delete", data=SOURCE)
   assert removed.is_redirect and fake_frontend.config["connectors"] == []
   assert label not in admin.get("/admin/settings").text
-  assert admin.post("/admin/routes", data=form).is_redirect
+  assert admin.post("/admin/routes", data=form).status_code == 400
+  custom = dict(name="edge", peer="2001:db8::1", address_header="X-Visitor-IP")
+  assert admin.post("/admin/sources", data=custom).is_redirect
+  [source] = fake_frontend.config["connectors"]
+  assert source == custom | {"server_name": source["server_name"]}
+  assert label not in source["server_name"]
 
 
 def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake_dns):
@@ -1261,7 +1306,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   assert "acct/&lt;7&gt;; " not in admin.get("/admin/settings").text
   admin.post("/admin/settings/relay", data={"address": "192.0.2.1:4443"})
   gateway.store.put_domain("example.com", "t", relay=True)
-  admin.post("/admin/web-gateways", data={"name": "cloudflare"})
+  admin.post("/admin/sources", data=SOURCE)
   # Only the names the gateway lets the relay carry are the frontend's to
   # report on: wiki's CAA record keeps it back.
   fake_dns.caa = {"mealie.example.com": [good], "home.example.com": [good]}
@@ -1302,7 +1347,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
 
   access_page = admin.get("/admin/apps/wiki.example.com").text
   assert "the relay, for home.example.com" in access_page
-  assert "Open to direct connections, web gateway cloudflare." in access_page
+  assert "Open to direct connections, source cloudflare." in access_page
   assert "the relay, for wiki.example.com: wiki.example.com has no CAA" in access_page
   assert "the relay, for home.example.com: waiting for its certificate" in access_page
 
@@ -1671,7 +1716,7 @@ def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
     gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="internet", grant="pass"
   )
   add_domain(gateway, "other.org")
-  admin.post("/admin/web-gateways", data={"name": "cloudflare"})
+  admin.post("/admin/sources", data=SOURCE)
 
   choose(gateway, "other.org")
   assert gateway.auth_host == fake_frontend.config["auth_host"] == "home.other.org"
@@ -1896,9 +1941,9 @@ def test_pages_name_the_sign_in_domain_not_every_domain(gateway, admin, visitor)
   text = check_page(admin, "/admin/domain-accounts").text
   assert "@No domain yet" not in text and "nobody can sign in" in text
   assert "sign-in host" not in check_page(admin, "/admin/apps").text
-  refused = admin.post("/admin/web-gateways", data={"name": "cloudflare"})
+  refused = admin.post("/admin/sources", data=SOURCE)
   assert refused.status_code == 400 and "Add a domain first" in refused.text
-  assert not gateway.store.connectors()
+  assert not gateway.store.sources()
   # With no sign-in host, no host name is it: not even a missing one.
   assert visitor.get("/sign-in").status_code == 404
 
@@ -1937,7 +1982,7 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
     "example.com",
     "auth.home.example.com",
     {},
-    [{"name": "cloudflare", "label": "kabc"}],
+    [SOURCE | {"label": "kabc"}],
     [],
     {},
   )

@@ -73,6 +73,8 @@ def time_left(t: float) -> str:
 
 
 def client_address(request) -> str:
+  if visitor := request.headers.get(frontend.VISITOR_HEADER):
+    return visitor
   forwarded = request.headers.get("x-forwarded-for", "")
   return forwarded.split(",")[-1].strip() or request.client.host
 
@@ -81,7 +83,7 @@ def from_lan(request) -> bool:
   return request.headers.get(frontend.ORIGIN_HEADER) == "lan"
 
 
-# The internet's addresses are apart from the LAN's: a relay or web gateway
+# The internet's addresses are apart from the LAN's: a relay or source
 # reports any address it likes, the LAN's own included.
 def throttle_key(request) -> str:
   place = "lan" if from_lan(request) else "internet"

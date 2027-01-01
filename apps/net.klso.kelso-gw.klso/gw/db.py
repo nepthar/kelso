@@ -848,20 +848,24 @@ class Store:
   def token(self, key):
     return self.one("SELECT name, scope FROM tokens WHERE key_hash = ?", digest(key))
 
-  def connectors(self):
-    return self.q("SELECT * FROM connectors ORDER BY name")
+  def sources(self):
+    return self.q("SELECT * FROM sources ORDER BY name")
 
-  def is_connector(self, label) -> bool:
-    return bool(self.one("SELECT 1 FROM connectors WHERE label = ?", label))
-
-  def add_connector(self, name):
-    if self.one("SELECT 1 FROM connectors WHERE name = ?", name):
-      raise ValueError(f"There is already a web gateway named {name}.")
+  def add_source(self, name, peer, address_header):
+    if self.one("SELECT 1 FROM sources WHERE name = ?", name):
+      raise ValueError(f"There is already a source named {name}.")
     label = "k" + secrets.token_hex(16)
-    self.q("INSERT INTO connectors VALUES (?, ?, ?)", name, label, time.time())
+    self.q(
+      "INSERT INTO sources VALUES (?, ?, ?, ?, ?)",
+      name,
+      label,
+      peer,
+      address_header,
+      time.time(),
+    )
 
-  def delete_connector(self, name):
-    self.q("DELETE FROM connectors WHERE name = ?", name)
+  def delete_source(self, name):
+    self.q("DELETE FROM sources WHERE name = ?", name)
 
   def new_admin_session(self):
     session = secrets.token_urlsafe(32)
@@ -912,10 +916,11 @@ class Store:
     host=None,
     app_account=None,
     reason=None,
+    source=None,
   ):
     self.q(
       "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status,"
-      " host, app_account, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      " host, app_account, reason, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       t,
       kind,
       address,
@@ -926,6 +931,7 @@ class Store:
       host,
       app_account,
       reason,
+      source,
     )
 
   def delete_app_refusal(self, name, app, host, app_account):

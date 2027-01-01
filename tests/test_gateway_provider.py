@@ -120,7 +120,8 @@ class _FakeKelsoGw:
       if (params or {}).get("address") == "nope":
         return _resp(400, {"error": "nope is not an address or a range."})
       refused = dict(REQUEST, method="", path="", status=0, refusal="unknown-name")
-      return _resp(200, {"requests": [refused, REQUEST]})
+      probe = dict(REQUEST, client="", peer="10.0.0.5", refusal="wrong-peer")
+      return _resp(200, {"requests": [refused, probe, REQUEST]})
     if path == "/api/rules":
       if method == "GET":
         return _resp(200, {"rules": list(self.rules.values())})
@@ -139,6 +140,7 @@ class _FakeKelsoGw:
 
 
 REQUEST = {
+  "source": "edge",
   "time": "2026-12-15T10:00:00.123Z",
   "client": "203.0.113.7",
   "host": "photos.home.example",
@@ -454,7 +456,7 @@ def test_gateway_tables_escape_what_a_visitor_sent(host, monkeypatch):
 
   out = _ok(host, "gateway", "requests")
 
-  assert "unknown-name" in out
+  assert "unknown-name" in out and "edge" in out and "peer 10.0.0.5" in out
   assert "/wp-login.php\\u009b2J\\u202e" in out
   assert "\u009b" not in out and "\u202e" not in out
 

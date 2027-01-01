@@ -187,7 +187,7 @@ store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
 store.set_host_token("preview-token")
 store.set_setting("internet_off", "")
 store.set_setting("relay_address", "192.0.2.1:43010")
-store.add_connector("cloudflare")
+store.add_source("cloudflare", "10.0.0.5", "CF-Connecting-IP")
 
 johnny = add_account(store, "johnny", "Johnny Parker", "preview-password")
 maria = add_account(store, "maria", "", "preview-password")
@@ -474,6 +474,7 @@ def traffic():
         else ["2600:100e:b03f:4298::b599", "198.51.100.23"][n // 4 % 2],
         "origin": "lan" if n % 4 else "internet",
         "via": "direct" if n % 4 else ["relay", "web"][n // 4 % 2],
+        "source": "cloudflare" if n % 8 == 4 else "",
         "host": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
         "method": "GET",
         "path": paths[n % 5],

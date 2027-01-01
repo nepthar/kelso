@@ -159,10 +159,10 @@ func TestRig(t *testing.T) {
 lan()   { curl -sk --connect-to ::%[1]s "$@"; }
 relay() { curl -sk --connect-to ::%[2]s "$@"; }
 web()   { web_ip=$1 web_host=$2 web_path=$3; shift 3
-          curl -sk --connect-to ::%[1]s -H "CF-Connecting-IP: $web_ip" -H "Host: $web_host" "https://%[6]s$web_path" "$@"; }
+          curl -sk --connect-to ::%[7]s -H "CF-Connecting-IP: $web_ip" -H "Host: $web_host" "https://%[6]s$web_path" "$@"; }
 admin() { admin_path=$1; shift; curl -sk -H 'Origin: https://%[3]s' -H 'Cookie: %[4]s' "https://%[3]s$admin_path" "$@"; }
 api()   { api_path=$1; shift; curl -sk -H 'Authorization: Bearer %[5]s' -H 'Content-Type: application/json' "https://%[3]s$api_path" "$@"; }
-`, r.visitors, r.relay.TLSAddr(), r.admin, r.cookie, rigToken, serverName)
+`, r.visitors, r.relay.TLSAddr(), r.admin, r.cookie, rigToken, serverName, r.proxy)
 	if err := os.WriteFile(file, []byte(commands), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ Admin page: https://%[2]s/admin (password %[1]s)
 In another shell: . %[3]s
   lan https://open.example.com/               a visitor at home
   relay https://open.example.com/             a visitor through the relay, from 127.0.0.1
-  web 203.0.113.7 open.example.com /          a visitor from any address, through a web gateway
+  web 203.0.113.7 open.example.com /          a visitor from any address, through a source
   admin /admin/rules -d path=/x -d path_is=exact
   api /api/rules
 
@@ -300,7 +300,7 @@ func TestBothHalves(t *testing.T) {
 	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
 	expect("lockdown on another app", open+"/", 200)
 	if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
-		t.Errorf("web gateway during lockdown: %d", got)
+		t.Errorf("source during lockdown: %d", got)
 	}
 	if resp, _ := r.get(gated); resp.StatusCode != 401 {
 		t.Errorf("LAN during lockdown: %d", resp.StatusCode)
@@ -326,7 +326,7 @@ func TestBothHalves(t *testing.T) {
 
 	r.adminPost("/admin/rules", "addresses", "203.0.113.0/24")
 	if blocked, other := fromWeb("203.0.113.7"), fromWeb("198.51.100.1"); blocked != 403 || other != 200 {
-		t.Errorf("through a web gateway a blocked address got %d, want 403, and another %d, want 200", blocked, other)
+		t.Errorf("through a source a blocked address got %d, want 403, and another %d, want 200", blocked, other)
 	}
 	r.adminPost("/admin/rules", "addresses", "127.0.0.1")
 	testkit.Eventually(t, "the relay to drop a blocked address", func() bool { return relayed(open+"/") == 0 })
