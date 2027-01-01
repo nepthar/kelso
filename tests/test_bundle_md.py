@@ -253,6 +253,50 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   )
 
 
+@pytest.fixture
+def jellyfin_script(tmp_path):
+  bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
+  load_bundle(bundle).extract_to(tmp_path)
+  return runpy.run_path(str(tmp_path / "sign_in.py"))
+
+
+@pytest.mark.parametrize(
+  "url, field, port",
+  [
+    ("https://jelly.example.org", "PublicHttpsPort", 443),
+    ("http://192.168.1.10:8096", "PublicHttpPort", 8096),
+  ],
+)
+def test_jellyfin_publishes_the_main_route_once(
+  jellyfin_script, monkeypatch, url, field, port
+):
+  monkeypatch.setenv("JELLYFIN_PublishedServerUrl", url)
+  setup = jellyfin_script["ensure_setup"]
+  saved = []
+
+  def call(method, path, *, body=None, auth=True):
+    if path == "/System/Info/Public":
+      return {"StartupWizardCompleted": bool(saved)}
+    if path == "/System/Configuration/Network":
+      assert auth
+      if method == "GET":
+        return {"InternalHttpPort": 8096}
+      saved.append(body)
+
+  setup.__globals__.update(call=call, ADMIN_USER="admin", ADMIN_PASS="test")
+  setup()
+  setup()
+  assert saved == [
+    {
+      "InternalHttpPort": 8096,
+      "EnableRemoteAccess": True,
+      "EnablePublishedServerUriByRequest": False,
+      "PublishedServerUriBySubnet": [f"all={url}"],
+      field: port,
+    }
+  ]
+
+
 @pytest.mark.parametrize(
   "name, answer",
   [
@@ -260,11 +304,10 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
     ("carol2", {"refused": "Jellyfin has no user named carol2"}),
   ],
 )
-def test_the_jellyfin_bundle_tells_a_disabled_account_from_none(tmp_path, name, answer):
-  bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
-  load_bundle(bundle).extract_to(tmp_path)
-  script = runpy.run_path(str(tmp_path / "sign_in.py"))
-  start = script["start"]
+def test_the_jellyfin_bundle_tells_a_disabled_account_from_none(
+  jellyfin_script, name, answer
+):
+  start = jellyfin_script["start"]
   users = [{"Name": "carol", "Id": "1", "Policy": {"IsDisabled": True}}]
   start.__globals__["call"] = lambda method, path: users
 
