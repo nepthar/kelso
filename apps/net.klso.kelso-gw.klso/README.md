@@ -127,7 +127,10 @@ Choosing a domain that is already there in Add domain replaces its token.
 In Cloudflare's dashboard, under My Profile, API Tokens, Create Token, start
 from the "Edit zone DNS" template or from scratch, and give it:
 
-- **Permissions:** Zone, Zone, Read; and Zone, DNS, Edit. Nothing else.
+- **Permissions:** Zone, Zone, Read and Zone, DNS, Edit. We also recommend
+  Zone, SSL and Certificates, Edit so the gateway can check Universal SSL
+  and turn it off with the relay. Without that permission DNS and certificate
+  renewal still work. If the setting is unknown, check it in Cloudflare.
 - **Zone Resources:** Include, Specific zone, the one zone.
 - **Client IP Address Filtering:** optional. Your home address, if it does
   not change.
@@ -221,16 +224,20 @@ before raising the limit.
    tools. Edit an earlier install's record instead of adding a second. The
    gateway offers the relay no name until the record is in public DNS. Until
    then it checks every minute, and afterwards every hour.
-4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
-   for the domain. While it is on, Cloudflare answers with CAA records of its
-   own beside yours, and every name is refused. Cloudflare's API does not list
-   those, so Rewrite DNS records cannot remove them, but it says when public DNS
-   shows them.
-5. Under **Domains**, click **No** in **Relay enabled?** for each domain
+4. Under **Domains**, click **No** in **Relay enabled?** for each domain
    to publish. Check the proposed replacements before confirming. The
    gateway points `*.<domain>` at the relay with DNS-only A and optional AAAA
    records. It leaves the domain's own address alone. Keep [your network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
+5. Check **CF Universal SSL** in the same preview. While it is on, Cloudflare
+   adds CAA records that allow other CAs to issue, so the gateway withholds
+   every name from the relay. Confirming turns it off for the **whole zone**,
+   even for a domain with a prefix. Names Cloudflare proxies there then need
+   another certificate at Cloudflare. A domain cannot use both the relay and
+   a Cloudflare Tunnel. The gateway never turns Universal SSL back on.
+   If the setting is unknown, turn it off under SSL/TLS, Edge Certificates in
+   Cloudflare and use **Recheck DNS**. **Rewrite DNS records** can also turn
+   it off for a relay domain and reports extra CAA records in public DNS.
 6. In Apps, open each hostname to publish and give access over the Internet. Nothing is offered
    to the relay before that.
 

@@ -7,6 +7,7 @@ import http.client
 import json
 import urllib.error
 import urllib.request
+from enum import StrEnum
 from typing import NamedTuple
 from urllib.parse import urlencode
 
@@ -19,12 +20,23 @@ PER_PAGE = 100
 ZONES_PER_PAGE = 50
 PERMISSIONS = (
   "The domain's token needs the permissions Zone, Zone, Read and Zone, DNS, Edit "
-  "for its zone. Add domain replaces the token."
+  "for its zone. To turn off Universal SSL, add Zone, SSL and Certificates, Edit. "
+  "Add domain replaces the token."
 )
 
 
 class Failed(Exception):
   """Why Cloudflare could not be asked or refused, for the operator to read."""
+
+
+class Denied(Failed):
+  pass
+
+
+class UniversalSSL(StrEnum):
+  ON = "on"
+  OFF = "off"
+  UNKNOWN = "unknown"
 
 
 class Zone(NamedTuple):
@@ -91,7 +103,9 @@ class Cloudflare:
       f"{e.get('message')} (code {e.get('code')})" for e in answer.get("errors") or []
     )
     problem = f"Cloudflare refused: {said or f'HTTP {status}'}."
-    raise Failed(f"{problem} {PERMISSIONS}" if status in (401, 403) else problem)
+    if status in (401, 403):
+      raise Denied(f"{problem} {PERMISSIONS}")
+    raise Failed(problem)
 
   async def zones(self) -> list[Zone]:
     """The active zones whose DNS records this token may change."""
@@ -124,6 +138,24 @@ class Cloudflare:
       name = name.partition(".")[2]
     raise Failed(
       f"This token reaches no active Cloudflare zone holding {domain}. {PERMISSIONS}"
+    )
+
+  async def universal_ssl(self, zone: Zone) -> UniversalSSL:
+    try:
+      answer = await self._call("GET", f"/zones/{zone.id}/ssl/universal/settings")
+    except Denied:
+      return UniversalSSL.UNKNOWN
+    match (answer.get("result") or {}).get("enabled"):
+      case True:
+        return UniversalSSL.ON
+      case False:
+        return UniversalSSL.OFF
+      case _:
+        raise Failed(f"Cloudflare did not report Universal SSL for {zone.name}.")
+
+  async def disable_universal_ssl(self, zone: Zone) -> None:
+    await self._call(
+      "PATCH", f"/zones/{zone.id}/ssl/universal/settings", {"enabled": False}
     )
 
   async def caa(self, zone: Zone, domain: str) -> list[Listed]:

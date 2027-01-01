@@ -2,10 +2,11 @@
 
 import hashlib
 import json
+import logging
 from enum import Enum, auto
 from typing import NamedTuple
 
-from cloudflare import MARK, Address, Cloudflare, Listed, Zone
+from cloudflare import MARK, Address, Cloudflare, Failed, Listed, UniversalSSL, Zone
 from lookups import (
   Property,
   Verdict,
@@ -15,6 +16,8 @@ from lookups import (
   judge,
   stops_every_ca,
 )
+
+log = logging.getLogger("kelso.gw")
 
 
 class Fate(Enum):
@@ -39,11 +42,21 @@ class Plan(NamedTuple):
   publish: list[Address]
   withdraw: list[Address]
   unchanged: list[Address]
+  universal_ssl: UniversalSSL | None
+  relay: bool
   # Of all this was worked out from, so a Confirm can only mean what was shown.
   digest: str
 
   @property
   def done(self) -> bool:
+    return self.dns_done and not self.disable_ssl
+
+  @property
+  def disable_ssl(self) -> bool:
+    return self.relay and self.universal_ssl is UniversalSSL.ON
+
+  @property
+  def dns_done(self) -> bool:
     return self.caa_done and not (self.publish or self.withdraw)
 
   @property
@@ -124,6 +137,7 @@ def make_plan(
   addresses: list[Address] | None = None,
   target: list[Address] | None = None,
   previous: list[Address] | None = None,
+  universal_ssl: UniversalSSL | None = None,
 ) -> Plan:
   """An absent issuer leaves CAA alone. A target of None leaves wildcard
   records alone, an empty list withdraws only our saved relay addresses."""
@@ -151,7 +165,7 @@ def make_plan(
       withdraw.append(record)
     else:
       unchanged.append(record)
-  seen = [zone.id, domain, ours, listed, addresses, target, previous]
+  seen = [zone.id, domain, ours, listed, addresses, target, previous, universal_ssl]
   return Plan(
     domain,
     zone,
@@ -167,22 +181,33 @@ def make_plan(
     publish=publish,
     withdraw=withdraw,
     unchanged=unchanged,
+    universal_ssl=universal_ssl,
+    relay=bool(target),
     digest=digest(seen),
   )
 
 
 async def write(client: Cloudflare, plan: Plan) -> None:
-  if plan.done:
-    return
-  await client.write(
-    plan.zone,
-    plan.domain,
-    plan.ours,
-    add=plan.add,
-    change=plan.change and plan.change.id,
-    remove=[r.record.id for r in plan.remove] + [r.id for r in plan.withdraw],
-    addresses=plan.publish,
-  )
+  if not plan.dns_done:
+    await client.write(
+      plan.zone,
+      plan.domain,
+      plan.ours,
+      add=plan.add,
+      change=plan.change and plan.change.id,
+      remove=[r.record.id for r in plan.remove] + [r.id for r in plan.withdraw],
+      addresses=plan.publish,
+    )
+  if plan.disable_ssl:
+    try:
+      await client.disable_universal_ssl(plan.zone)
+    except Failed as e:
+      raise Failed(
+        f"DNS records are in place, but turning off Universal SSL for "
+        f"{plan.zone.name} failed. {e} Check Edge Certificates in Cloudflare "
+        "and try again."
+      ) from e
+    log.info("Universal SSL turned off zone=%s domain=%s", plan.zone.name, plan.domain)
 
 
 class Step(Enum):

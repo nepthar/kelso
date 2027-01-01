@@ -1289,7 +1289,9 @@ def build_admin(gw) -> FastAPI:
     offers[offer] = (now + OFFER_SECONDS, token, zones)
     return _done(f"/admin/domains/new/{offer}")
 
-  async def _dns_plan(client, zone, name, target, issuer="", account=""):
+  async def _dns_plan(
+    client, zone, name, target, issuer="", account="", *, enabling=False
+  ):
     listed = await client.caa(zone, name) if issuer else []
     previous = _relay_ips() if target is not None else None
     addresses = await client.addresses(zone, name) if previous else []
@@ -1302,6 +1304,7 @@ def build_admin(gw) -> FastAPI:
       addresses=addresses,
       target=target,
       previous=previous,
+      universal_ssl=await client.universal_ssl(zone) if issuer or enabling else None,
     ), listed
 
   async def _new_domain_page(
@@ -1368,7 +1371,7 @@ def build_admin(gw) -> FastAPI:
       if confirmed is None:
         return page(web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       if confirmed != plan.digest:
-        why = "The records changed after they were shown to you, so nothing was done."
+        why = "The Cloudflare plan changed after you saw it, so nothing was done."
         return page(why, 409, web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       # Taken before anything is written, so that OK pressed twice writes once.
       if offers.pop(offer, None) is None:
@@ -1507,7 +1510,7 @@ def build_admin(gw) -> FastAPI:
       case caa_setup.Step.SHOW:
         return page(**shown)
       case caa_setup.Step.STALE:
-        why = "The records changed after they were shown to you, so nothing was done."
+        why = "The Cloudflare plan changed after you saw it, so nothing was done."
         return page(why, 409, **shown)
       case caa_setup.Step.APPLY:
         log.info(
@@ -1539,7 +1542,9 @@ def build_admin(gw) -> FastAPI:
       for name, domain in sorted(domains.items()):
         client = gw.cloudflare(domain.token)
         zone = await client.zone(name)
-        plan, _ = await _dns_plan(client, zone, name, target)
+        plan, _ = await _dns_plan(
+          client, zone, name, target, enabling=bool(target) and not domain.relay
+        )
         plans.append((client, plan))
       digest = caa_setup.digest(
         [request.url.path, fields, [p.digest for _, p in plans]]
@@ -1555,7 +1560,7 @@ def build_admin(gw) -> FastAPI:
           plans=[p for _, p in plans],
           fields=fields,
           digest=digest,
-          error="The records changed after they were shown to you, so nothing was done."
+          error="The Cloudflare plan changed after you saw it, so nothing was done."
           if confirmed
           else "",
         )

@@ -83,6 +83,7 @@ def test_a_plan_ends_in_records_the_check_takes_and_leaves_those_it_does(records
 
 def test_the_first_record_is_shown_then_added(ready, fake_cloudflare, fake_dns, caplog):
   shown = check_page(ready, PAGE)
+  assert "CF Universal SSL: on" in shown.text
   assert acts(shown) == ["Add"] and fake_cloudflare.batches == []
   fake_dns.caa = {"example.com": [GOOD_CAA]}
   fake_dns.asked.clear()
@@ -90,6 +91,7 @@ def test_the_first_record_is_shown_then_added(ready, fake_cloudflare, fake_dns, 
     done = confirm(ready, shown)
   data = {"flags": 0, "tag": "issue", "value": GOOD_CAA}
   record = {"type": "CAA", "name": "example.com", "ttl": 1, "data": data}
+  assert fake_cloudflare.ssl["example.com"]
   assert fake_cloudflare.batches == [{"posts": [record]}]
   assert "Public DNS already answers with the right records." in done.text
   assert f'DNS records set domain=example.com added=0 issue "{GOOD_CAA}"' in caplog.text
@@ -500,6 +502,8 @@ def test_switch_previews_wildcards_and_withdraws_only_our_addresses(
   assert fake_frontend.config["relay"]["ipv6"] == IPS["ipv6"]
   on = {"enabled": "true"}
   shown = ready.post(SWITCH, data=on)
+  assert "CF Universal SSL: on" in shown.text and cf.ssl["example.com"]
+  assert "Cloudflare Tunnel" in shown.text
   assert "Proxied" in shown.text and "2001:db8::5" in shown.text
   assert "*.example.com AAAA 2001:db8::7" in shown.text and not cf.batches
   cf.addresses["old"]["content"] = "2001:db8::4"
@@ -510,7 +514,7 @@ def test_switch_previews_wildcards_and_withdraws_only_our_addresses(
     and not gateway.store.relays("example.com")
   )
   assert agree(ready, SWITCH, on, stale).is_redirect
-  assert gateway.store.relays("example.com")
+  assert gateway.store.relays("example.com") and not cf.ssl["example.com"]
   [batch] = cf.batches
   assert batch["deletes"] == [{"id": "old"}]
   [added] = batch["posts"]
@@ -537,7 +541,7 @@ def test_switch_previews_wildcards_and_withdraws_only_our_addresses(
   assert len(cf.batches) == 1
   cf.addresses["edited"] = added | {"content": "2001:db8::2"}
   assert agree(ready, SWITCH, {"enabled": "false"}).is_redirect
-  assert not gateway.store.relays("example.com")
+  assert not gateway.store.relays("example.com") and not cf.ssl["example.com"]
   assert set(cf.addresses) == {"root", "ipv4", "edited"} and cf.addresses["root"] == own
   assert not cf.records
 
@@ -551,7 +555,13 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   assert "Use Relay?" not in ready.get(step.headers["location"]).text
   assert ready.post(RELAY, data=IPS).is_redirect
   assert "Use Relay?" in ready.get(step.headers["location"]).text
+  preview = ready.get(
+    step.headers["location"], params={"prefix": "lab", "relay": "true"}
+  )
+  assert "CF Universal SSL: on" in preview.text and cf.ssl["example.com"]
+  assert "entire example.com zone" in preview.text
   assert set_up_domain(ready, "example.com", "lab", relay=True).is_redirect
+  assert not cf.ssl["example.com"]
   [batch] = cf.batches
   assert {r["type"] for r in batch["posts"]} == {"CAA", "A", "AAAA"}
   fake_frontend.certificates = [certificate("*.lab.example.com")]
@@ -566,7 +576,9 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   assert {r["type"] for r in cf.batches[-1]["posts"]} == {"CAA", "A"}
   new = {"address": "192.0.2.10:4443"}
   before = len(cf.batches)
+  cf.ssl["example.com"] = True
   shown = ready.post(RELAY, data=new)
+  assert "Universal SSL" not in shown.text
   assert "*.lab.example.com" in shown.text and "*.example.com" in shown.text
   assert store.settings["relay_address"] == "192.0.2.7:43010"
   list(cf.addresses.values())[0]["comment"] = "changed"
@@ -584,7 +596,70 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   assert agree(ready, path, fields, shown).is_redirect
   assert "lab.example.com" not in store.domains
   assert [r["name"] for r in cf.addresses.values()] == ["*.example.com"]
-  assert len(cf.records) == 2
+  assert len(cf.records) == 2 and cf.ssl["example.com"]
+
+
+def test_rewrite_confirms_ssl_even_when_dns_already_matches(ready, fake_cloudflare):
+  cf = fake_cloudflare
+  assert ready.post(RELAY, data=IPS).is_redirect
+  assert agree(ready, SWITCH, {"enabled": "true"}).is_redirect
+  shown = check_page(ready, PAGE)
+  assert "CF Universal SSL: off" in shown.text
+  cf.ssl["example.com"] = True
+  stale = confirm(ready, shown)
+  assert stale.status_code == 409 and cf.ssl["example.com"]
+  assert "CF Universal SSL: on" in stale.text and "Turn off" in stale.text
+  assert "Turned off" in confirm(ready, stale).text
+  assert not cf.ssl["example.com"] and len(cf.batches) == 2
+  cf.ssl["example.com"] = True
+  assert "Turned off" in confirm(ready).text
+  assert not cf.ssl["example.com"] and len(cf.batches) == 2
+
+
+def test_dns_only_token_leaves_ssl_to_the_operator(
+  ready, gateway, fake_cloudflare, fake_dns
+):
+  assert ready.post(RELAY, data=IPS).is_redirect
+  gateway.store.put_domain("example.com", "dns-only", relay=False)
+  assert agree(ready, SWITCH, {"enabled": "true"}).is_redirect
+  shown = check_page(ready, PAGE)
+  assert "CF Universal SSL: unknown" in shown.text
+  assert "/example.com/ssl-tls/edge-certificates" in shown.text
+  fake_dns.caa = {"example.com": [GOOD_CAA, "ssl.com"]}
+  done = confirm(ready, shown)
+  assert fake_cloudflare.ssl["example.com"] and fake_cloudflare.records
+  assert "Universal SSL is the likely cause" in done.text
+  assert "replace the token" in done.text
+
+
+def test_ssl_outage_does_not_look_like_a_dns_only_token(
+  ready, gateway, fake_cloudflare
+):
+  def outage(method, path, token, body):
+    if path.endswith("/ssl/universal/settings"):
+      return 503, "{}"
+    return fake_cloudflare.transport(method, path, token, body)
+
+  gateway.cloudflare = lambda token: cloudflare.Cloudflare(token, outage)
+  page = ready.get(PAGE)
+  assert page.status_code == 502 and "HTTP 503" in page.text
+
+
+def test_ssl_refusal_after_dns_names_the_remaining_step(
+  ready, gateway, fake_cloudflare
+):
+  assert ready.post(RELAY, data=IPS).is_redirect
+  gateway.store.put_domain("example.com", "ssl-read", relay=False)
+  on = {"enabled": "true"}
+  refused = agree(ready, SWITCH, on)
+  assert refused.status_code == 502
+  assert (
+    "DNS records are in place" in refused.text and "Edge Certificates" in refused.text
+  )
+  assert not gateway.store.relays("example.com") and fake_cloudflare.ssl["example.com"]
+  fake_cloudflare.ssl["example.com"] = False
+  assert agree(ready, SWITCH, on).is_redirect
+  assert gateway.store.relays("example.com") and len(fake_cloudflare.batches) == 1
 
 
 def test_retry_a_relay_address_change_after_one_zone_refuses(
