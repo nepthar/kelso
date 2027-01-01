@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from enum import Enum, auto
 from typing import NamedTuple
 
@@ -15,6 +16,8 @@ from lookups import (
   judge,
   stops_every_ca,
 )
+
+log = logging.getLogger("kelso.gw")
 
 
 class Fate(Enum):
@@ -204,6 +207,7 @@ async def write(client: Cloudflare, plan: Plan) -> None:
         f"{plan.zone.name} failed. {e} Check Edge Certificates in Cloudflare "
         "and try again."
       ) from e
+    log.info("Universal SSL turned off zone=%s domain=%s", plan.zone.name, plan.domain)
 
 
 class Step(Enum):

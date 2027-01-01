@@ -632,6 +632,19 @@ def test_dns_only_token_leaves_ssl_to_the_operator(
   assert "replace the token" in done.text
 
 
+def test_ssl_outage_does_not_look_like_a_dns_only_token(
+  ready, gateway, fake_cloudflare
+):
+  def outage(method, path, token, body):
+    if path.endswith("/ssl/universal/settings"):
+      return 503, "{}"
+    return fake_cloudflare.transport(method, path, token, body)
+
+  gateway.cloudflare = lambda token: cloudflare.Cloudflare(token, outage)
+  page = ready.get(PAGE)
+  assert page.status_code == 502 and "HTTP 503" in page.text
+
+
 def test_ssl_refusal_after_dns_names_the_remaining_step(
   ready, gateway, fake_cloudflare
 ):

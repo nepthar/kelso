@@ -28,6 +28,7 @@
 <ul>
   {% if not plan.caa_done %}<li>Set the CAA record above, so that only this gateway can get certificates for {{ adding }} and the names under it. No other service can then, unless a name has CAA records of its own.</li>{% endif %}
   {% if plan.publish or plan.withdraw %}<li>Point <code>*.{{ adding }}</code> at the relay. This can redirect visitors from other services.</li>{% endif %}
+  {% if plan.disable_ssl %}<li>Turn off Universal SSL for the entire <code>{{ plan.zone.name }}</code> zone.</li>{% endif %}
   {% if replaces %}<li>Replace the token this gateway keeps for {{ adding }}.</li>
   {% else %}<li>Ask for the certificate for <code>*.{{ adding }}</code>. That takes a few minutes.</li>
   <li>Add {{ adding }} to this gateway once the certificate is ready. If it is refused, the domain is not added, and the DNS records stay as set.</li>{% endif %}

@@ -29,6 +29,10 @@ class Failed(Exception):
   """Why Cloudflare could not be asked or refused, for the operator to read."""
 
 
+class Denied(Failed):
+  pass
+
+
 class UniversalSSL(StrEnum):
   ON = "on"
   OFF = "off"
@@ -99,7 +103,9 @@ class Cloudflare:
       f"{e.get('message')} (code {e.get('code')})" for e in answer.get("errors") or []
     )
     problem = f"Cloudflare refused: {said or f'HTTP {status}'}."
-    raise Failed(f"{problem} {PERMISSIONS}" if status in (401, 403) else problem)
+    if status in (401, 403):
+      raise Denied(f"{problem} {PERMISSIONS}")
+    raise Failed(problem)
 
   async def zones(self) -> list[Zone]:
     """The active zones whose DNS records this token may change."""
@@ -137,15 +143,15 @@ class Cloudflare:
   async def universal_ssl(self, zone: Zone) -> UniversalSSL:
     try:
       answer = await self._call("GET", f"/zones/{zone.id}/ssl/universal/settings")
-    except Failed:
+    except Denied:
       return UniversalSSL.UNKNOWN
-    match answer["result"].get("enabled"):
+    match (answer.get("result") or {}).get("enabled"):
       case True:
         return UniversalSSL.ON
       case False:
         return UniversalSSL.OFF
       case _:
-        return UniversalSSL.UNKNOWN
+        raise Failed(f"Cloudflare did not report Universal SSL for {zone.name}.")
 
   async def disable_universal_ssl(self, zone: Zone) -> None:
     await self._call(
