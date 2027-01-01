@@ -119,6 +119,8 @@ class Metrics:
         bucket["errors"] += n
       app = apps.app_name(row["app"]) if row["app"] else "-"
       self.requests[(app, cls if cls in CLASSES else "2xx")] += n
+      if not row["client"]:
+        continue
       counts = self.traffic.setdefault((hour, row["client"], row["host"]), [0, 0])
       counts[0] += n
       counts[1] += n if cls == "5xx" else 0

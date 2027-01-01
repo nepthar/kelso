@@ -60,7 +60,7 @@ def test_attempts_and_traffic_are_written_and_trimmed_at_30_days(gateway, admin)
 
   now = time.time()
   m = gateway.metrics
-  m.count([row(count=2), row(cls="5xx"), row(client="10.0.0.7")], now)
+  m.count([row(count=2), row(cls="5xx"), row(client="10.0.0.7"), row(client="")], now)
   asyncio.run(m.flush(now))
   m.count([row()], now)
   asyncio.run(m.flush(now))

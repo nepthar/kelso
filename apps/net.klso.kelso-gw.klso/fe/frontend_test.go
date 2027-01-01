@@ -998,6 +998,9 @@ func TestConfigValidation(t *testing.T) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, Peer: "10.0.0.0/8", AddressHeader: "X-Visitor"}}
 		}), "one peer IP"},
 		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "edge", ServerName: serverName, Peer: sourcePeer, AddressHeader: "Sec-Fetch-Mode"}}
+		}), "dedicated visitor IP header"},
+		{edit(func(c *configDoc) {
 			c.LocalSubnets = []string{"not-a-cidr"}
 		}), "local_subnets"},
 		{edit(func(c *configDoc) {

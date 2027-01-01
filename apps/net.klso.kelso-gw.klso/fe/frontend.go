@@ -405,7 +405,6 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 	case sourceName.MatchString(v.sni) || rt.sourcePeers[peer]:
 		v.refusal = "wrong-server-name"
 	default:
-		v.visitor = peer
 		for k := range r.Header {
 			if id := headerID(k); untrustedProxyHeaders[id] || v.strip[id] {
 				v.refusal = "untrusted-proxy"
@@ -413,6 +412,7 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 			}
 		}
 		if v.refusal == "" {
+			v.visitor = peer
 			v.origin = f.origin(peer, r.Header, rt)
 		}
 	}
@@ -432,11 +432,11 @@ func (c *connector) address(h http.Header) (netip.Addr, string) {
 	} else if len(values) != 1 {
 		return netip.Addr{}, "invalid-visitor"
 	}
-	ip, err := netip.ParseAddr(strings.Trim(last, " \t"))
-	if err != nil || ip.Zone() != "" {
+	ip := sourceIP(strings.Trim(last, " \t"))
+	if !ip.IsValid() {
 		return netip.Addr{}, "invalid-visitor"
 	}
-	return ip.Unmap(), ""
+	return ip, ""
 }
 
 func (v *visit) record(r *http.Request) {

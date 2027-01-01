@@ -576,7 +576,7 @@ func TestSourceTrust(t *testing.T) {
 	const start = "GET /source HTTP/1.1\r\nHost: open.example.com\r\n"
 	const end = "Connection: close\r\n\r\n"
 	const chain = "X-Forwarded-For: 10.0.0.1, 203.0.113.1\r\nx-forwarded-for: bogus, "
-	for _, bad := range []string{"", "junk", "1.2.3.4:99", "[::1]", "203.0.113.1, "} {
+	for _, bad := range []string{"", "junk", "1.2.3.4:99", "[::1]", "203.0.113.1, ", "::", "::ffff:0.0.0.0", "224.0.0.1", "255.255.255.255"} {
 		h.dropped(start+chain+bad+"\r\n"+end, "/source", "invalid-visitor")
 	}
 	if r := h.fromConnector(serverName, start+chain+"2001:db8::1\r\n"+end); r.StatusCode != 200 || h.recentFor("/source")["client"] != "2001:db8::1" {
@@ -594,6 +594,9 @@ func TestSourceTrust(t *testing.T) {
 	}
 	if r, _ := h.get("https://lanonly.example.com/", "X_Visitor_IP", "10.0.0.1"); r.StatusCode != 403 {
 		t.Fatal("custom header from LAN accepted")
+	}
+	if e := h.recentFor("/"); e["client"] != "" || e["peer"] != "127.0.0.1" || e["blockable"] != false {
+		t.Errorf("untrusted peer: %v", e)
 	}
 	c.Peer = sourcePeer
 	h.mustPush(doc)

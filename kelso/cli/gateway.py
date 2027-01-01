@@ -168,7 +168,7 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
   rows = [
     (
       _time(e["time"]),
-      e["client"] or "-",
+      e["client"] or (f"peer {e['peer']}" if e.get("peer") else "-"),
       _plain(e.get("source") or e.get("via") or "-"),
       _plain(e["host"]),
       _plain(e["method"]),

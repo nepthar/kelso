@@ -753,7 +753,10 @@ def build_visitor(gw) -> FastAPI:
     if not await store.set_password(aid, password, keep=session):
       return _sign_out(None)
     log.info(
-      "domain account password changed domain_account=%s address=%s", name, address
+      "domain account password changed domain_account=%s address=%s source=%s",
+      name,
+      address,
+      request.headers.get(frontend.SOURCE_HEADER, "-"),
     )
     return RedirectResponse("/settings?saved=password", status_code=303)
 
@@ -813,9 +816,10 @@ def build_visitor(gw) -> FastAPI:
     if not await store.set_password(account["id"], password, link=token):
       return app_web.message(request, DEAD_LINK, 400)
     log.info(
-      "domain account password set through a link domain_account=%s address=%s",
+      "domain account password set through a link domain_account=%s address=%s source=%s",
       account["username"],
       web.client_address(request),
+      request.headers.get(frontend.SOURCE_HEADER, "-"),
     )
     # This browser may be signed in as someone else.
     return _sign_out(_visitor_session(request), "/?saved=new-password")

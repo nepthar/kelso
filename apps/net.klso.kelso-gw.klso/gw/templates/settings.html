@@ -152,8 +152,8 @@
 
 {% call card("Sources", id="sources", note="HTTPS proxies you trust to report visitor addresses") %}
 <div class="card-body">
-<p>Every source uses Internet grants across all domains. Adding one does not publish any hostnames. To change a source, stop the proxy, remove the source and add it again.</p>
-{% if sources %}
+<p>Every source uses Internet grants. Only the sign-in domain currently serves routes. Adding one does not publish any hostnames. To change a source, stop the proxy, remove the source and add it again.</p>
+{% if sources and auth_host %}
 <ol>
   <li>In your proxy, point the sign-in host <code>{{ auth_host }}</code> and each app hostname you want to publish at the HTTPS service below. Use the gateway’s private address if the proxy cannot reach that URL directly.</li>
   <li>Set TLS SNI to the <b>Origin Server Name</b> and verify its certificate. Preserve the visitor’s HTTP Host. In Cloudflare Tunnel leave HTTP Host Header blank and No TLS Verify off. Update SNI if the sign-in domain changes.</li>
@@ -242,17 +242,19 @@
 </dialog>
 {% endfor %}{% endif %}
 {% for kind, title in [("proxy", "HTTPS proxy"), ("cloudflare", "Cloudflare Tunnel")] %}
-<dialog id="source-{{ kind }}" class="modal" aria-labelledby="source-title-{{ kind }}">
+{% set retry = source_form if source_form is defined and kind == ("cloudflare" if source_form.header == "CF-Connecting-IP" else "proxy") else {} %}
+<dialog id="source-{{ kind }}" {% if retry %}data-open-now{% endif %}class="modal" aria-labelledby="source-title-{{ kind }}">
   <header class="card-head"><h2 id="source-title-{{ kind }}">Add source · {{ title }}</h2></header>
   <form method="post" action="/admin/sources">
   <div class="modal-body fields">
+    {% if retry %}{{ notice(retry.error, kind="error") }}{% endif %}
     <div class="field-row-stacked"><label for="source-name-{{ kind }}">Name</label>
-      <input id="source-name-{{ kind }}" name="name" maxlength="40" required autofocus></div>
+      <input id="source-name-{{ kind }}" name="name" value="{{ retry.name | default("") }}" spellcheck="false" maxlength="40" required autofocus></div>
     <div class="field-row-stacked"><label for="peer-{{ kind }}">Expected peer IP</label>
-      <input id="peer-{{ kind }}" name="peer" placeholder="192.168.1.20" required>
-      <span class="sub">From the proxy, send a test request with X-Forwarded-For to <code>{{ origin_service }}</code> before adding it. Check the refused peer in Live. Docker may show a bridge address. Use a stable, dedicated IP. Direct visits from it will be refused.</span></div>
+      <input id="peer-{{ kind }}" name="peer" value="{{ retry.peer | default("") }}" spellcheck="false" placeholder="192.168.1.20" required>
+      <span class="sub">From the proxy, send a test request with X-Forwarded-For to <code>{{ origin_service }}</code> before adding it. Check the refused peer in <a href="/admin/live" target="_blank" rel="noopener">Live</a>. Docker may show a shared bridge IP that changes when the network is recreated. Use a stable, dedicated IP. Direct visits from it will be refused.</span></div>
     <div class="field-row-stacked"><label for="header-{{ kind }}">Visitor IP header</label>
-      <input id="header-{{ kind }}" name="address_header" {% if kind == "cloudflare" %}value="CF-Connecting-IP" readonly{% else %}placeholder="X-Forwarded-For" required{% endif %}>
+      <input id="header-{{ kind }}" name="address_header" spellcheck="false" {% if kind == "cloudflare" %}value="CF-Connecting-IP" readonly{% else %}value="{{ retry.header | default("") }}" placeholder="X-Forwarded-For" required{% endif %}>
       <span class="sub">Use a header the proxy controls. Supply one verified IP, or put it last for X-Forwarded-For. Direct requests carrying this header are refused.</span></div>
     <p>Use a trusted network. TLS can expose the generated server name and a shared IP cannot distinguish proxies.</p>
   </div>

@@ -290,8 +290,9 @@ still apply. Adding a source publishes nothing.
 1. From the proxy's network namespace, send a request with
    `X-Forwarded-For: 192.0.2.1` to the gateway over HTTPS. Find the
    **Untrusted proxy** refusal in **Live**. Use the peer IP shown there.
-   Docker can translate it to a bridge address. Check it again after a
-   restart. Use a dedicated, stable address. All direct visits from that
+   A proxy on the same machine reaching published port 443 can appear
+   under the Docker bridge address. Check it again after a restart or
+   network recreation. Use a dedicated, stable address. All direct visits from that
    address will be refused, which can include every visitor on Docker Desktop.
 2. In **Settings → Sources**, add an HTTPS proxy. Enter a name, that one
    peer IP and a dedicated visitor IP header. **Add Cloudflare Tunnel**
@@ -316,8 +317,10 @@ still apply. Adding a source publishes nothing.
    to get a new Origin Server Name. If the frontend is unreachable,
    keep the proxy stopped until it has accepted the change.
 
-**Updating from Web Gateways** — stop the tunnel, add it again as a
-Cloudflare Tunnel source and replace its Origin Server Name before restarting.
+**Updating from Web Gateways** — stop the tunnel and remove its Web
+Gateway entry before updating to clear the old server name. Add it again
+as a Cloudflare Tunnel source and replace its Origin Server Name before
+restarting the tunnel.
 
 Cloudflare ends HTTPS on this path, so it can read what passes through. Its
 proxied names need certificates from Cloudflare's own CAs, which the relay's
@@ -327,8 +330,8 @@ both.
 ## At home, DNS picks the way in
 
 A device at home goes wherever DNS sends it. If public DNS points the
-domain's names somewhere other than the kelso host, such as a relay or a web
-gateway, a phone at home follows it out and back, counts as a visitor
+domain's names somewhere other than the kelso host, such as a relay or an HTTPS
+source, a phone at home follows it out and back, counts as a visitor
 from the internet, and loses the app when the home's internet connection is
 down. With split DNS, your network's own resolver answers with the kelso
 host's LAN address instead, so devices at home connect straight to it and

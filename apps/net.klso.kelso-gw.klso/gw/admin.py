@@ -47,6 +47,24 @@ ACCOUNTS = "/admin/domain-accounts"
 # How long a token entered in Add domain is held for its second step.
 OFFER_SECONDS = 600
 LISTS = ("addresses", "hosts", "methods")
+# See visitorHeader in fe/control.go.
+REQUEST_HEADERS = {
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "authorization",
+  "cache-control",
+  "content-length",
+  "content-type",
+  "expect",
+  "origin",
+  "pragma",
+  "range",
+  "referer",
+  "user-agent",
+  "x-forwarded-method",
+  "x-forwarded-uri",
+}
 SCOPES = {
   "routes": "add and remove routes",
   "look": "see live requests and rules",
@@ -176,7 +194,7 @@ def _way_in(r):
     return "LAN"
   if source := r.get("source"):
     return f"internet, source {source}" if r["client"] else f"peer for {source}"
-  if not r["client"] or r.get("refusal") == "untrusted-proxy":
+  if not r["client"]:
     return "proxy peer"
   if r["via"] == "direct" and not r["blockable"]:
     return "LAN or internet, direct"
@@ -1761,19 +1779,27 @@ def build_admin(gw) -> FastAPI:
         ) from None
       if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-      if "%" in peer or ip.is_unspecified or ip.is_multicast:
+      if (
+        "%" in peer
+        or ip.is_unspecified
+        or ip.is_multicast
+        or str(ip) == "255.255.255.255"
+      ):
         raise ValueError("Enter one peer address without a zone or subnet.")
       low = header.lower()
       if low not in ("x-forwarded-for", "x-real-ip") and (
-        apps.take_problem(header)
-        or low in ("authorization", "content-length", "user-agent")
+        apps.take_problem(header) or low.startswith("sec-") or low in REQUEST_HEADERS
       ):
         raise ValueError(
           "Use a dedicated visitor IP header such as X-Visitor-IP or X-Forwarded-For."
         )
       store.add_source(name, str(ip), header)
     except ValueError as e:
-      return _settings_page(request, str(e), 400)
+      return _settings_page(
+        request,
+        status=400,
+        source_form=dict(name=name, peer=peer, header=header, error=str(e)),
+      )
     log.info("source added name=%s peer=%s", name, ip)
     return await _pushed(request, "/admin/settings#sources", _settings_page)
 

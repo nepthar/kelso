@@ -286,10 +286,32 @@ func (rt *routing) isAuthHost(host string) bool {
 var sourceName = regexp.MustCompile(`^k[0-9a-f]{32}\.`)
 var sourceID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,40}$`)
 
+func sourceIP(raw string) netip.Addr {
+	ip, err := netip.ParseAddr(raw)
+	ip = ip.Unmap()
+	if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.String() == "255.255.255.255" {
+		return netip.Addr{}
+	}
+	return ip
+}
+
+// Keep in sync with the source form. A configured visitor header is stripped on every route.
+func visitorHeader(id string) bool {
+	switch id {
+	case "x-forwarded-for", "x-real-ip":
+		return true
+	case "accept", "accept-encoding", "accept-language", "authorization", "cache-control",
+		"content-length", "content-type", "expect", "origin", "pragma", "range", "referer", "user-agent",
+		"x-forwarded-method", "x-forwarded-uri":
+		return false
+	}
+	return !strings.HasPrefix(id, "sec-") && checkTake(id) == nil
+}
+
 func (rt *routing) addConnector(cd connectorDoc) error {
 	for _, c := range rt.connectors {
 		if c.name == cd.Name {
-			return fmt.Errorf("connector %q appears more than once", cd.Name)
+			return fmt.Errorf("source %q appears more than once", cd.Name)
 		}
 	}
 	if !sourceID.MatchString(cd.Name) {
@@ -297,25 +319,25 @@ func (rt *routing) addConnector(cd connectorDoc) error {
 	}
 	_, domain, _ := strings.Cut(cd.ServerName, ".")
 	if !slices.Contains(rt.domains, domain) || !sourceName.MatchString(cd.ServerName) || rt.checkHost(cd.ServerName) != nil {
-		return fmt.Errorf("connector %q: its server name must be one random label under one of the gateway's domains", cd.Name)
+		return fmt.Errorf("source %q: its server name must be one random label under one of the gateway's domains", cd.Name)
 	}
 	if rt.hosts[cd.ServerName] != nil || cd.ServerName == rt.authHost || rt.connectors[cd.ServerName] != nil {
-		return fmt.Errorf("connector %q: its server name is used by a route or another connector", cd.Name)
+		return fmt.Errorf("source %q: its server name is used by a route or another source", cd.Name)
 	}
 	if !validHeaderName(cd.AddressHeader) {
-		return fmt.Errorf("connector %q: address_header %q is not a header name", cd.Name, cd.AddressHeader)
+		return fmt.Errorf("source %q: address_header %q is not a header name", cd.Name, cd.AddressHeader)
 	}
 	id := headerID(cd.AddressHeader)
-	if id != "x-forwarded-for" && id != "x-real-ip" && (checkTake(id) != nil || id == "authorization" || id == "content-length" || id == "user-agent") {
+	if !visitorHeader(id) {
 		return fmt.Errorf("source %q: choose a dedicated visitor IP header", cd.Name)
 	}
-	peer, err := netip.ParseAddr(cd.Peer)
-	if err != nil || peer.Zone() != "" || peer.Unmap().IsUnspecified() || peer.Unmap().IsMulticast() {
+	peer := sourceIP(cd.Peer)
+	if !peer.IsValid() {
 		return fmt.Errorf("source %q: expected one peer IP", cd.Name)
 	}
-	rt.sourcePeers[peer.Unmap()] = true
+	rt.sourcePeers[peer] = true
 	rt.sourceHeaders[id] = true
-	rt.connectors[cd.ServerName] = &connector{name: cd.Name, addressHeader: textproto.CanonicalMIMEHeaderKey(cd.AddressHeader), peer: peer.Unmap()}
+	rt.connectors[cd.ServerName] = &connector{name: cd.Name, addressHeader: textproto.CanonicalMIMEHeaderKey(cd.AddressHeader), peer: peer}
 	return nil
 }
 

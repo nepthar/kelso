@@ -173,7 +173,7 @@ Admin page: https://%[2]s/admin (password %[1]s)
 In another shell: . %[3]s
   lan https://open.example.com/               a visitor at home
   relay https://open.example.com/             a visitor through the relay, from 127.0.0.1
-  web 203.0.113.7 open.example.com /          a visitor from any address, through a web gateway
+  web 203.0.113.7 open.example.com /          a visitor from any address, through a source
   admin /admin/rules -d path=/x -d path_is=exact
   api /api/rules
 
@@ -300,7 +300,7 @@ func TestBothHalves(t *testing.T) {
 	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
 	expect("lockdown on another app", open+"/", 200)
 	if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
-		t.Errorf("web gateway during lockdown: %d", got)
+		t.Errorf("source during lockdown: %d", got)
 	}
 	if resp, _ := r.get(gated); resp.StatusCode != 401 {
 		t.Errorf("LAN during lockdown: %d", resp.StatusCode)
@@ -326,7 +326,7 @@ func TestBothHalves(t *testing.T) {
 
 	r.adminPost("/admin/rules", "addresses", "203.0.113.0/24")
 	if blocked, other := fromWeb("203.0.113.7"), fromWeb("198.51.100.1"); blocked != 403 || other != 200 {
-		t.Errorf("through a web gateway a blocked address got %d, want 403, and another %d, want 200", blocked, other)
+		t.Errorf("through a source a blocked address got %d, want 403, and another %d, want 200", blocked, other)
 	}
 	r.adminPost("/admin/rules", "addresses", "127.0.0.1")
 	testkit.Eventually(t, "the relay to drop a blocked address", func() bool { return relayed(open+"/") == 0 })

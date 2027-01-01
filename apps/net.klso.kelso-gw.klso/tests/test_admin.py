@@ -1207,6 +1207,11 @@ SOURCE = {
       "",
       "Bad Header",
       "X_IP",
+      "Accept",
+      "Origin",
+      "Content-Type",
+      "Sec-WebSocket-Key",
+      "X-Forwarded-Uri",
       "X-Kelso-Gw-Origin",
       "Host",
       "Authorization",
@@ -1230,6 +1235,7 @@ def test_a_source_gets_a_server_name_no_route_can_take(
     assert admin.post("/admin/sources", data=SOURCE).is_redirect
   again = admin.post("/admin/sources", data=SOURCE)
   assert again.status_code == 400 and "already a source" in again.text
+  assert "data-open-now" in again.text and 'value="10.0.0.5"' in again.text
   [row] = gateway.store.sources()
   label = row["label"]
   assert re.fullmatch(r"k[0-9a-f]{32}", label)
