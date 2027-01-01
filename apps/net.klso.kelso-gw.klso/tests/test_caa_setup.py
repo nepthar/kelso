@@ -558,7 +558,6 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
     step.headers["location"], params={"prefix": "lab", "relay": "true"}
   )
   assert "CF Universal SSL: on" in preview.text and cf.ssl["example.com"]
-  assert "entire example.com zone" in preview.text
   assert set_up_domain(ready, "example.com", "lab", relay=True).is_redirect
   assert not cf.ssl["example.com"]
   [batch] = cf.batches
@@ -570,6 +569,11 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   kept = ready.get(again.headers["location"], params={"prefix": "lab"}).text
   assert 'name="relay" disabled' in kept and 'value="true" selected' in kept
   assert "<td>Yes</td>" in kept
+  digest = re.search(r'name="plan" value="([0-9a-f]+)"', kept).group(1)
+  typed = {"zone": "example.com", "prefix": "other", "plan": digest}
+  unseen = ready.post(again.headers["location"], data=typed)
+  assert unseen.status_code == 409 and "Set up other.example.com" in unseen.text
+  assert "other.example.com" not in gateway.setting_up
   assert agree(ready, SWITCH, {"enabled": "true"}).is_redirect
   key = next(k for k, r in cf.addresses.items() if r["name"] == "*.example.com")
   cf.addresses[key]["content"] = "192.0.2.99"

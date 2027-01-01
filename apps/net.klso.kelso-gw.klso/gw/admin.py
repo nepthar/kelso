@@ -1416,7 +1416,9 @@ def build_admin(gw) -> FastAPI:
       if confirmed is None:
         return page(web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       if confirmed != plan.digest:
-        why = "The Cloudflare plan changed after you saw it, so nothing was done."
+        why = (
+          "This is not what the preview showed, so nothing was done. Check it again."
+        )
         return page(why, 409, web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
       # Taken before anything is written, so that OK pressed twice writes once.
       if offers.pop(offer, None) is None:
