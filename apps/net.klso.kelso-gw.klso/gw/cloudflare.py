@@ -16,6 +16,8 @@ from lookups import Property
 API = "https://api.cloudflare.com/client/v4"
 SECONDS = 15
 PER_PAGE = 100
+# The most a list of zones takes, unlike one of records.
+ZONES_PER_PAGE = 50
 PERMISSIONS = (
   "The domain's token needs the permissions Zone, Zone, Read and Zone, DNS, Edit "
   "for its zone. Add domain replaces the token."
@@ -83,13 +85,16 @@ class Cloudflare:
 
   async def zones(self) -> list[Zone]:
     """The active zones whose DNS records this token may change."""
-    query = urlencode({"status": "active", "per_page": PER_PAGE})
+    query = urlencode({"status": "active", "per_page": ZONES_PER_PAGE})
     found = (await self._call("GET", f"/zones?{query}"))["result"]
     zones = sorted(
-      Zone(z["id"], z["name"].lower())
-      for z in found
-      # Cloudflare lists a zone the token may only read, too.
-      if "#dns_records:edit" in z.get("permissions", ["#dns_records:edit"])
+      (
+        Zone(z["id"], z["name"].lower())
+        for z in found
+        # Cloudflare lists a zone the token may only read, too.
+        if "#dns_records:edit" in (z.get("permissions") or ())
+      ),
+      key=lambda z: z.name,
     )
     if not zones:
       raise Failed(

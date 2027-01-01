@@ -266,15 +266,22 @@ class Gateway:
     settled = False
     for name, token in list(self.setting_up.items()):
       certificate = held.get(f"*.{name}", {})
+      # What Add domain refused it for may have become true while it waited.
       taken = ", ".join(self.store.routes_taken_by(name))
-      match bool(certificate.get("ready")), certificate.get("error", ""), taken:
+      blocked = (
+        f"{taken} was routed under another domain meanwhile. Remove it first."
+        if taken
+        else f"It became {what}'s name meanwhile."
+        if (what := self.reserved(name))
+        else ""
+      )
+      match bool(certificate.get("ready")), certificate.get("error", ""), blocked:
         case True, _, "":
           self.store.put_domain(name, token)
           log.info("domain set name=%s", name)
         case True, _, _:
-          self.setup_failed[name] = (
-            f"{taken} was routed under another domain meanwhile. Remove it first."
-          )
+          self.setup_failed[name] = blocked
+          log.warning("domain not added name=%s: %s", name, blocked)
         case False, "", _:
           continue
         case False, why, _:

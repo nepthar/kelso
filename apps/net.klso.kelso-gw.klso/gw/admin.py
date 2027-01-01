@@ -380,6 +380,8 @@ def build_admin(gw) -> FastAPI:
   @admin.post("/admin/sign-out")
   async def admin_sign_out(request: Request):
     store.end_admin_session(request.cookies.get(app_web.admin_cookie))
+    # Each holds a DNS token for an Add domain nobody is here to finish.
+    offers.clear()
     response = RedirectResponse("/admin/sign-in", status_code=303)
     response.delete_cookie(app_web.admin_cookie, path="/", secure=True)
     return response
@@ -1064,13 +1066,15 @@ def build_admin(gw) -> FastAPI:
 
   def _domain_certificate(known, name) -> dict:
     certificates = {c["name"]: c for c in known.get("certificates") or []}
-    # Its own two, and any for names further under it.
+    # One being set up has its own row, though nothing is routed under it yet.
+    rows = [*store.domains, *gw.setting_up]
+    # Its wildcard, and any for names further under it.
     return _certificate_summary(
       {f"*.{name}": certificates.get(f"*.{name}", {})}
       | {
         n: c
         for n, c in certificates.items()
-        if store.domain_of(n.removeprefix("*.")) == name
+        if store.domain_of(n.removeprefix("*."), rows) == name
       }
     )
 
@@ -1122,8 +1126,10 @@ def build_admin(gw) -> FastAPI:
       settings=store.settings,
       auth_host=gw.auth_host,
       domains=domains,
+      # Shown until no domain is waiting: the page reloads itself till then.
       setup_failed=[
-        (name, gw.setup_failed.pop(name)) for name in sorted(gw.setup_failed)
+        (name, why if gw.setting_up else gw.setup_failed.pop(name))
+        for name, why in sorted(gw.setup_failed.items())
       ],
       acme_problem=known.get("acme_problem", ""),
       tokens=store.tokens(),
@@ -1258,8 +1264,12 @@ def build_admin(gw) -> FastAPI:
     done too if confirmed is the digest of it."""
     ends, token, zones = offers.get(offer, (0, "", []))
     if ends < time.time():
+      offers.pop(offer, None)
       return _settings_page(
-        request, "That was more than ten minutes ago. Start Add domain again.", 410
+        request,
+        "That step was used already or is more than ten minutes old. If the "
+        "domain is not under Domains, start Add domain again.",
+        410,
       )
     zone = zone or (zones[0].name if len(zones) == 1 else "")
     prefix = prefix.strip().lower().strip(".")
@@ -1299,19 +1309,16 @@ def build_admin(gw) -> FastAPI:
       if confirmed != plan.digest:
         why = "The records changed after they were shown to you, so nothing was done."
         return page(why, 409, web=await gw.lookups.web(f"{lookups.PROBE}.{name}"))
+      # Taken before anything is written, so that OK pressed twice writes once.
+      if offers.pop(offer, None) is None:
+        return _done("/admin/settings#domains")
       if not plan.done:
-        await client.write(
-          held,
-          name,
-          plan.ours,
-          add=plan.add,
-          change=plan.change and plan.change.id,
-          remove=[r.record.id for r in plan.remove],
-        )
+        await caa_setup.write(client, plan)
         log.info("CAA record set domain=%s", name)
     except Failed as e:
+      if confirmed is not None:
+        offers.setdefault(offer, (ends, token, zones))
       return page(str(e), 502)
-    del offers[offer]
     if replaces:
       store.put_domain(name, token)
       log.info("domain token replaced name=%s", name)
@@ -1410,14 +1417,7 @@ def build_admin(gw) -> FastAPI:
       plan = caa_setup.make_plan(name, zone, listed, issuer, account)
       step = caa_setup.step(confirmed, plan)
       if step is caa_setup.Step.APPLY:
-        await client.write(
-          zone,
-          name,
-          plan.ours,
-          add=plan.add,
-          change=plan.change and plan.change.id,
-          remove=[r.record.id for r in plan.remove],
-        )
+        await caa_setup.write(client, plan)
     except Failed as e:
       return page(str(e), 502)
 

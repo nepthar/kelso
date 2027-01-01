@@ -120,6 +120,8 @@ class FakeCloudflare:
 
   def __init__(self, zones=("example.com",)):
     self.zones = zones
+    # Zones the token may read and not change.
+    self.read_only: tuple[str, ...] = ()
     # By record id: its name and what it says.
     self.records: dict[str, tuple[str, lookups.Property]] = {}
     self.refuses: tuple[int, int, str] | None = None
@@ -150,8 +152,14 @@ class FakeCloudflare:
     match method, where.strip("/").split("/"):
       case "GET", ["zones"]:
         result = [
-          {"id": f"z-{z}", "name": z}
-          for z in self.zones
+          # Ids in the other order from names, as Cloudflare's are in none.
+          {
+            "id": f"{9 - i}-{z}",
+            "name": z,
+            "permissions": ["#zone:read", "#dns_records:read"]
+            + ["#dns_records:edit"] * (z not in self.read_only),
+          }
+          for i, z in enumerate(self.zones)
           if asked.get("name", z.lower()) == z.lower()
         ]
       case "GET", ["zones", _, "dns_records"]:

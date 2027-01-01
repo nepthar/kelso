@@ -47,7 +47,7 @@
     <td class="wrap">
       {% set c = d.certificate %}
       {% if c.state == "ready" %}{{ status("Ready", "ok", "Until " ~ c.until) }}
-      {% elif c.state == "failed" %}{{ status("Failed", "danger") }} <form class="inline" method="post" action="/admin/domains/{{ d.name }}/retry">{{ icon_button("Retry the certificate for " ~ d.name, "refresh", submit=true) }}</form><span class="sub">The gateway does not try again by itself. Fix the cause, then retry. It asks only when the CAA record is in place.</span>
+      {% elif c.state == "failed" %}{{ status("Failed", "danger") }} {% if not d.setting_up %}<form class="inline" method="post" action="/admin/domains/{{ d.name }}/retry">{{ icon_button("Retry the certificate for " ~ d.name, "refresh", submit=true) }}</form><span class="sub">The gateway does not try again by itself. Fix the cause, then retry. It asks only when the CAA record is in place.</span>{% endif %}
       {% else %}{{ status("Waiting", "attention", "Cert has been requested and is setting up. This should only take a few minutes") }}<span class="sub">For {{ c.waiting | join(", ") }}</span>{% endif %}
       {% for name, problem in c.problems %}<span class="sub">{{ name }}: {{ problem }}</span>{% endfor %}
     </td>
@@ -141,7 +141,7 @@
 <div class="scroll"><table class="kv"><tbody>
   {% if acme_account %}<tr><td class="key">ACME account</td><td class="mono wrap select-all">{{ acme_account }}</td></tr>
   {% elif acme_problem %}<tr><td class="key">ACME account</td><td class="wrap">None yet. The gateway asks its CA for one each minute, and no domain can be added before.<span class="sub">{{ acme_problem }}</span></td></tr>{% endif %}
-  {% if not self_signed %}{% for d in domains %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
+  {% if not self_signed %}{% for d in domains if not d.setting_up %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
     <div><a href="/admin/domains/{{ d.name }}/caa">Rewrite DNS records</a> <span class="muted">does this in Cloudflare for you, after showing what it would change. By hand:</span></div>
     <div>Type <code>CAA</code></div>
     <div>Name <code class="select-all">@</code> <span class="muted">or <code class="select-all">{{ d.name }}</code> if its zone in Cloudflare is a name above it</span></div>

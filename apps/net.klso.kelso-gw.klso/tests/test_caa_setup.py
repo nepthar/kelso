@@ -2,6 +2,7 @@ import asyncio
 import http.client
 import json
 import re
+import time
 
 import caa_setup
 import cloudflare
@@ -9,6 +10,7 @@ import lookups
 import pytest
 from conftest import (
   ACME_ACCOUNT,
+  ADMIN_PASSWORD,
   CA,
   DNS_TOKEN,
   GOOD_CAA,
@@ -218,9 +220,7 @@ def test_a_preview_asks_public_dns_only_for_what_it_shows(
 
 
 def test_a_failing_certificate_is_named_after_a_change(ready, fake_frontend, gateway):
-  fake_frontend.certificates = [
-    {"name": "example.com", "ready": False, "issuer": "", "not_after": "", "error": "x"}
-  ]
+  fake_frontend.certificates = [certificate("*.example.com", "x")]
   look(gateway)
   fake_frontend.calls.clear()
   assert "certificate is still failing" in confirm(ready).text
@@ -359,12 +359,22 @@ def test_a_domain_whose_certificate_is_refused_is_not_added(
   ready, gateway, fake_frontend, fake_cloudflare
 ):
   assert set_up_domain(ready, "example.com", "lab").status_code == 303
+  held, waiting = certificate("*.example.com"), certificate("*.lab.example.com")
+  fake_frontend.certificates = [held, waiting | {"ready": False}]
+  asyncio.run(gateway.sync_frontend())
+  # Only its own row waits, not that of the domain above it.
+  assert ready.get("/admin/settings").text.count("For *.lab.example.com") == 1
   fake_frontend.certificates = [certificate("*.lab.example.com", "CAA forbids it")]
   asyncio.run(gateway.sync_frontend())
   assert not gateway.setting_up and "lab.example.com" not in gateway.store.domains
   assert [d["name"] for d in fake_frontend.config["domains"]] == ["example.com"]
-  # The record stays for the next try, and the reason is shown once.
+  # The record stays for the next try.
   assert fake_cloudflare.says() == [f'lab.example.com 0 issue "{GOOD_CAA}"']
+  # The page reloads itself while another waits, so the reason stays till then.
+  assert set_up_domain(ready, "example.com", "dev").status_code == 303
+  for _ in range(2):
+    assert "lab.example.com was not added" in ready.get("/admin/settings").text
+  ready.post("/admin/domains/delete", data={"name": "dev.example.com"})
   said = ready.get("/admin/settings").text
   assert "lab.example.com was not added" in said and "CAA forbids it" in said
   assert "was not added" not in ready.get("/admin/settings").text
@@ -375,13 +385,77 @@ def test_a_domain_whose_certificate_is_refused_is_not_added(
   assert [d["name"] for d in fake_frontend.config["domains"]] == ["example.com"]
 
 
+def test_a_name_reserved_while_it_waited_is_not_added(
+  ready, gateway, fake_frontend, fake_cloudflare
+):
+  ready.post("/admin/domains/delete", data={"name": "example.com"})
+  fake_cloudflare.zones = ("other.org",)
+  for prefix in ("", "home"):
+    assert set_up_domain(ready, "other.org", prefix).status_code == 303
+  # The first domain added is the sign-in domain, and home. its sign-in host.
+  names = ("*.other.org", "*.home.other.org")
+  fake_frontend.certificates = [certificate(name) for name in names]
+  asyncio.run(gateway.sync_frontend())
+  assert not gateway.setting_up and list(gateway.store.domains) == ["other.org"]
+  said = ready.get("/admin/settings").text
+  assert "home.other.org was not added" in said and "became the sign-in host" in said
+
+
+def test_an_add_domain_step_is_done_once(ready, gateway, fake_cloudflare, monkeypatch):
+  def offered():
+    step = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
+    return step.headers["location"]
+
+  page, chosen = offered(), {"zone": "example.com", "prefix": "lab"}
+  shown = check_page(ready, f"{page}?zone=example.com&prefix=lab")
+  digest = re.search(r'name="plan" value="(\w+)"', shown.text).group(1)
+  second = []
+
+  def pressed_again(*asked):
+    answer = fake_cloudflare.transport(*asked)
+    if not second:
+      second.append(None)
+      second[0] = ready.post(page, data=chosen | {"plan": digest})
+    return answer
+
+  # The second press is done in full after the first has read the records.
+  monkeypatch.setattr(
+    gateway, "cloudflare", lambda token: cloudflare.Cloudflare(token, pressed_again)
+  )
+  first = ready.post(page, data=chosen | {"plan": digest})
+  assert [first.status_code, second[0].status_code] == [303, 303]
+  late = ready.post(page, data=chosen | {"plan": digest})
+  assert late.status_code == 410 and "used already" in late.text
+  assert len(fake_cloudflare.batches) == 1
+
+  page = offered()
+  assert ready.get(page).status_code == 200
+  with monkeypatch.context() as later:
+    ends = time.time() + 601
+    later.setattr(time, "time", lambda: ends)
+    assert ready.get(page).status_code == 410
+  page = offered()
+  ready.post("/admin/sign-out")
+  ready.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert ready.get(page).status_code == 410
+
+
 def test_add_domain_says_what_is_wrong_with_a_token_or_a_choice(
   ready, gateway, fake_frontend, fake_cloudflare
 ):
   fake_cloudflare.zones = ()
   refused = set_up_domain(ready, "example.com")
   assert refused.status_code == 400 and "no active Cloudflare zone" in refused.text
-  fake_cloudflare.zones = ("example.com",)
+  # Given ids in the other order from names.
+  fake_cloudflare.zones = ("a.test", "b.test", "example.com")
+  fake_cloudflare.read_only = ("b.test",)
+  zones = asyncio.run(gateway.cloudflare(DNS_TOKEN).zones())
+  assert [z.name for z in zones] == ["a.test", "example.com"]
+  fake_cloudflare.zones = fake_cloudflare.read_only = ("example.com",)
+  refused = set_up_domain(ready, "example.com")
+  assert refused.status_code == 400
+  assert "may change DNS records in no active Cloudflare zone" in refused.text
+  fake_cloudflare.read_only = ()
   assert ready.get("/admin/domains/new/never-offered").status_code == 410
   step = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
   page = step.headers["location"]

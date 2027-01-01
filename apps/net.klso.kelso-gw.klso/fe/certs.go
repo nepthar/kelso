@@ -79,6 +79,13 @@ func (d *dnsByDomain) set(tokens map[string]string) []string {
 	return changed
 }
 
+// domainOf is the domain whose token writes name's records.
+func (d *dnsByDomain) domainOf(name string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return domainOf(slices.Collect(maps.Keys(d.tokens)), strings.TrimPrefix(name, "*."))
+}
+
 // provider writes with the token of the one domain every record is under.
 func (d *dnsByDomain) provider(zone string, recs []libdns.Record) (*cloudflare.Provider, error) {
 	d.mu.Lock()
@@ -250,7 +257,10 @@ func (c *certs) keepRegistering(ctx context.Context) {
 	}
 }
 
-const accountRetry = time.Minute
+const (
+	accountRetry   = time.Minute
+	accountTimeout = 30 * time.Second
+)
 
 // register gets the ACME account before any certificate is ordered: a
 // domain's CAA record has to name the account first. certmagic only registers
@@ -261,10 +271,17 @@ func (c *certs) register(ctx context.Context) error {
 	c.mu.Lock()
 	magic, issuer, storage := c.magic, c.issuer, c.storage
 	c.mu.Unlock()
-	if issuer == nil || readAccount(storage, issuer) != "" {
+	if issuer == nil {
 		return nil
 	}
+	// A CA that never answers would otherwise hold every order behind this one.
+	ctx, cancel := context.WithTimeout(ctx, accountTimeout)
+	defer cancel()
 	err := func() error {
+		// certmagic may have registered it while ordering.
+		if readAccount(storage, issuer) != "" {
+			return nil
+		}
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return err
@@ -370,7 +387,8 @@ func (c *certs) retry(domain string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for n, a := range c.managed {
-		if !strings.HasSuffix(n, "."+domain) {
+		// Not a name under a domain under it: that one's CAA record was not checked.
+		if c.dns.domainOf(n) != domain {
 			continue
 		}
 		if _, ready := current(c.cache.AllMatchingCertificates(n), n); (!ready || c.errs[n] != "") && !a.running {

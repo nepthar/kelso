@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestTokenChangeRetries(t *testing.T) {
 		}
 	})
 	c := h.f.certs
-	names := []string{"example.com", "*.example.com", "*.other.org"}
+	names := []string{"*.example.com", "*.other.org"}
 	failed := func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -119,12 +120,14 @@ func (i *flakyIssuer) count(name string) int {
 // A CA allows few failures, so only the operator asks for another try.
 func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 	const good, bad, expired, renewing = "*.good.example.com", "*.example.com", "*.old.example.com", "*.soon.example.com"
+	// Under a domain of its own, whose CAA record a retry for example.com did not check.
+	const nested = "*.lab.example.com"
 	storage := t.TempDir()
 	self, err := newSelfIssuer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca := &flakyIssuer{selfIssuer: self, fails: map[string]bool{bad: true, expired: true, renewing: true}, asked: map[string]int{}, let: make(chan struct{})}
+	ca := &flakyIssuer{selfIssuer: self, fails: map[string]bool{bad: true, expired: true, renewing: true, nested: true}, asked: map[string]int{}, let: make(chan struct{})}
 	pki := testkit.New(t)
 	soon := time.Now().Add(10 * time.Minute)
 	for name, until := range map[string]time.Time{expired: time.Now().Add(-time.Minute), renewing: soon} {
@@ -170,7 +173,7 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 	}
 	asked := func(when string, want ...int) {
 		t.Helper()
-		for i, name := range []string{good, bad, expired, renewing} {
+		for i, name := range []string{good, bad, expired, renewing, nested} {
 			testkit.Eventually(t, when+": "+name, func() bool { return ca.count(name) >= want[i] })
 			if got := ca.count(name); got != want[i] {
 				t.Errorf("%s: %s was asked for %d times, want %d", when, name, got, want[i])
@@ -178,13 +181,13 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 		}
 	}
 
-	c.manage([]string{good, bad, expired, renewing}, map[string]string{"example.com": "token"})
-	asked("at first", 1, 1, 1, 1)
+	c.manage([]string{good, bad, expired, renewing, nested}, map[string]string{"example.com": "token", "lab.example.com": "token"})
+	asked("at first", 1, 1, 1, 1, 1)
 	press()
-	asked("pressed while each is tried", 1, 1, 1, 1)
+	asked("pressed while each is tried", 1, 1, 1, 1, 1)
 	close(ca.let)
 	testkit.Eventually(t, "an end to trying", settled)
-	asked("after failing", 1, 1, 1, 1)
+	asked("after failing", 1, 1, 1, 1, 1)
 	for name, want := range map[string]struct {
 		ready bool
 		err   string
@@ -193,6 +196,7 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 		bad:      {false, "no CAA record"},
 		expired:  {false, "no CAA record"},
 		renewing: {true, "no CAA record"},
+		nested:   {false, "no CAA record"},
 	} {
 		if _, ready := c.get(name); ready != want.ready || c.problem(name) != want.err {
 			t.Errorf("%s: ready %v, %q", name, ready, c.problem(name))
@@ -209,22 +213,30 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 		r, ok := c.get(renewing)
 		return a && b && ok && r.Leaf.NotAfter.After(soon) && settled()
 	})
-	asked("after the cause is fixed", 1, 2, 2, 2)
+	asked("after the cause is fixed", 1, 2, 2, 2, 1)
 	press()
 	testkit.Eventually(t, "nothing to try", settled)
-	asked("with all ready", 1, 2, 2, 2)
+	asked("with all ready", 1, 2, 2, 2, 1)
+	if _, ready := c.get(nested); ready {
+		t.Error("a retry for example.com got lab.example.com's certificate")
+	}
 }
 
 // A CAA record has to name the account before the first certificate is ordered.
 func TestAccountIsRegisteredAtStart(t *testing.T) {
 	var ca *httptest.Server
+	var accounts, orders atomic.Int64
 	ca = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Replay-Nonce", "nonce")
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/order":
+			orders.Add(1)
+			http.Error(w, "no orders here", http.StatusInternalServerError)
 		case "/directory":
 			fmt.Fprintf(w, `{"newNonce": "%[1]s/nonce", "newAccount": "%[1]s/account", "newOrder": "%[1]s/order", "revokeCert": "%[1]s/revoke", "keyChange": "%[1]s/key"}`, ca.URL)
 		case "/account":
+			accounts.Add(1)
 			w.Header().Set("Location", ca.URL+"/acct/9")
 			w.WriteHeader(http.StatusCreated)
 			io.WriteString(w, `{"status": "valid"}`)
@@ -244,5 +256,11 @@ func TestAccountIsRegisteredAtStart(t *testing.T) {
 		if found, _ := filepath.Glob(filepath.Join(storage, "acme", "*", "users", "ops@example.com", file)); len(found) != 1 {
 			t.Errorf("%s is not in certmagic's storage", file)
 		}
+	}
+	// certmagic orders with that account, and asks the CA for no other.
+	h.mustPush(h.baseline())
+	testkit.Eventually(t, "an order", func() bool { return orders.Load() > 0 })
+	if got := accounts.Load(); got != 1 {
+		t.Errorf("the CA was asked for an account %d times, want once", got)
 	}
 }
