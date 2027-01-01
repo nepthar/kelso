@@ -25,7 +25,7 @@
 </div>
 <div class="scroll">
 <table class="all-grants">
-<thead><tr><th>Who</th><th>What</th><th>Network</th><th>Access</th><th>Linked account</th><th>Status</th><th class="act"></th></tr></thead>
+<thead><tr><th>Who</th><th>App</th><th>Host</th><th>Network</th><th>Access</th><th>Linked account</th><th>Status</th><th class="act"></th></tr></thead>
 <tbody>
 {% for row in grants %}
   {% set g = row.grant %}
@@ -33,9 +33,9 @@
     <td><a href="/admin/domain-accounts/{{ g.account or 'anyone' }}">{{ row.name }}</a></td>
     <td>
       {% if row.editable %}<a href="/admin/apps/{{ g.host }}">{{ app_name(g.app) | capitalize }}</a>
-      {% else %}<b>{{ app_name(g.app) | capitalize }}</b><span class="sub">{{ g.app }}</span>{% endif %}
-      <span class="sub">{{ g.host or "No hostname" }}</span>
+      {% else %}<b title="{{ g.app }}">{{ app_name(g.app) | capitalize }}</b>{% endif %}
     </td>
+    <td class="mono" data-label="Host">{{ g.host or "No hostname" }}</td>
     <td data-label="Network">{{ network(g) }}</td>
     <td data-label="Access">{{ "Browser" if g.account is not none else client_access(g) }}</td>
     <td data-label="Linked account">{{ g.app_account or "—" }}</td>

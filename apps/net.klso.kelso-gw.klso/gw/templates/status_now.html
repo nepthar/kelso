@@ -15,18 +15,22 @@
 {% set live_internet = None if frontend.unreachable or not frontend.status else internet %}
 <div class="overview">
   {% call network_card("lan", "Local", local_off) %}
-    {{ local_active }} route{{ "" if local_active == 1 else "s" }} active
+    <div>{{ local_active }} route{{ "" if local_active == 1 else "s" }} active</div>
+    <div><span class="hint" title="Add VPN or other local ranges with extra_lan_subnets in kelso config kelso-gw --edit">Local Network Ranges</span></div>
+    <div class="net-ranges">{% for cidr in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] + (extra_lan_subnets | list) %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
   {% endcall %}
   {% call network_card("internet", "Internet", internet_off) %}
     {% if internet_off %}Off
     {% elif not internet %}{{ internet_active }} route{{ "" if internet_active == 1 else "s" }} active
     {% elif not live_internet %}Relay status unavailable
     {% elif live_internet.connected %}
-    <div>Connected to relay at <span class="mono">{{ live_internet.address }}</span></div>
-    <div>Your address: <span class="mono">{{ live_internet.seen_from or "not reported" }}</span></div>
+    <div>Relay: {{ status("online", "ok") }}</div>
+    <div><span class="pair">Relay Address: <span class="mono">{{ live_internet.address }}</span></span><span class="pair">Your Address: <span class="mono">{{ live_internet.seen_from or "not reported" }}</span></span></div>
     <div>{{ live_internet.active }}{% if live_internet.ceiling %} of {{ live_internet.ceiling }}{% endif %} connection{{ "" if live_internet.active == 1 and not live_internet.ceiling else "s" }} open</div>
-    {% elif live_internet.error %}<span class="bad">Relay error: {{ live_internet.error }}</span>
-    {% else %}Connecting to relay at <span class="mono">{{ live_internet.address }}</span>{% endif %}
+    {% else %}
+    <div>Relay: {% if live_internet.error %}{{ status("offline", "danger", "Relay error: " ~ live_internet.error) }}{% else %}{{ status("connecting", "attention") }}{% endif %}</div>
+    <div>Relay Address: <span class="mono">{{ live_internet.address }}</span></div>
+    {% endif %}
   {% endcall %}
 </div>
 {% call card("All Traffic", note="Local and internet · Last minute") %}
@@ -129,7 +133,7 @@
   <tbody>
   {% for c in frontend.status.certificates %}
   <tr><td class="name">{{ c.name }}</td>
-    <td>{% if c.ready %}{{ status("ready", "ok") }}{% if c.error %} <span class="sub">renewal failed: {{ c.error }}</span>{% endif %}{% elif c.error %}{{ status("failed", "danger") }} <span class="sub">{{ c.error }}</span>{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
+    <td>{% if c.ready %}{{ status("ready", "ok") }}{% if c.error %} <span class="sub">renewal failed: {{ c.error }}</span>{% endif %}{% elif c.error %}{{ status("failed", "danger", c.error) }}{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
     <td>{{ c.issuer }}</td><td class="mono muted">{{ c.not_after }}</td></tr>
   {% endfor %}
   <tr><td class="name">this admin page</td><td>{{ status("ready", "ok") }}</td><td>the frontend, self-signed</td><td></td></tr>

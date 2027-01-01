@@ -9,8 +9,8 @@
 
 {% macro universal_ssl() -%}
 {{ notice("Public DNS also answers with records Cloudflare's API does not list.", "Universal SSL is the likely cause: while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and the relay carries no name under this domain.", kind="error") }}
-<p class="card-body">{% if plan.disable_ssl or plan.universal_ssl == "off" %}Universal SSL is off. Allow a few minutes for public DNS to catch up, then use Recheck DNS.
-{% elif plan.relay %}Use Add domain to replace the token with one that can edit SSL and Certificates, then confirm the Universal SSL change. Or turn it off in Cloudflare under SSL/TLS, Edge Certificates and use Recheck DNS.
+<p class="card-body">{% if plan.disable_ssl or plan.universal_ssl == "off" %}Universal SSL is off. Allow a few minutes for public DNS to catch up, then use Refresh.
+{% elif plan.relay %}Use Add domain to replace the token with one that can edit SSL and Certificates, then confirm the Universal SSL change. Or turn it off in Cloudflare under SSL/TLS, Edge Certificates and use Refresh.
 {% else %}When you turn on the relay, check the Universal SSL step before confirming.{% endif %}</p>
 <div class="card-body">{% for r in extra %}<div><code>{{ r }}</code></div>{% endfor %}</div>
 {%- endmacro %}
@@ -44,10 +44,10 @@
 {% call card("Public DNS for CAA") %}
 {% if public == "RIGHT" %}<p class="card-body">Public DNS already answers with the right records.</p>
 {% elif public == "EXTRA" %}{{ universal_ssl() }}
-{% elif public == "LATE" %}<p class="card-body">Cloudflare has the right records, and public DNS does not answer with them yet. That can take a few minutes. Then use Recheck DNS.</p>
+{% elif public == "LATE" %}<p class="card-body">Cloudflare has the right records, and public DNS does not answer with them yet. That can take a few minutes. Then use Refresh.</p>
 {% else %}<p class="card-body">Cloudflare has the right records, but public DNS could not be checked: {{ public_problem }}</p>{% endif %}
 {% if certificate.state == "failed" %}<p class="card-body"><b>This domain's certificate is still failing.</b> The gateway does not try again by itself: retry it on Domains once public DNS is right.</p>{% endif %}
-<div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button class="default">Recheck DNS</button></form><a href="{{ back }}">Back to Domains</a></div>
+<div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button class="default">Refresh</button></form><a href="{{ back }}">Back to Domains</a></div>
 {% endcall %}
 {% else %}
 {% call card("Nothing to change" if plan.done else "What this will change", note="Nothing is written until you confirm" if not plan.done) %}

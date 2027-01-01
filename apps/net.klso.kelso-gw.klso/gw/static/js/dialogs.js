@@ -6,6 +6,9 @@ for (const button of document.querySelectorAll("dialog [data-close]")) {
 }
 
 for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
+for (const dialog of document.querySelectorAll("dialog[data-leave]")) {
+  dialog.addEventListener("close", () => location.assign(dialog.dataset.leave));
+}
 
 const details = document.getElementById("status-details");
 if (details) document.addEventListener("click", event => {

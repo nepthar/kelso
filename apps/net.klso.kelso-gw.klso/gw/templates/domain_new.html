@@ -1,39 +1,47 @@
-{% extends "frame.html" %}
+{% extends "settings.html" %}
 {% from "macros.html" import caa_plan_rows %}
-{% from "shared.html" import card %}
-{% block headnote %}Step 2 of 2{% endblock %}
-{% block content %}
-{% call card("Domain to set up", note="The zones this token may change") %}
-<form method="get" action="/admin/domains/new/{{ offer }}">
-<div class="scroll"><table class="kv"><tbody>
-  <tr><td class="field"><select name="zone" aria-label="Zone">{% for z in zones %}<option value="{{ z.name }}"{{ " selected" if z.name == zone }}>{{ z.name }}</option>{% endfor %}</select></td>
-    <td class="muted wrap">The Cloudflare zone</td></tr>
-  <tr><td class="field"><input name="prefix" aria-label="Prefix" value="{{ prefix }}" placeholder="none" spellcheck="false"></td>
-    <td class="muted wrap">Optional. With <code>apps</code>, the domain is <code>apps.{{ zone or "example.com" }}</code>. DNS records outside that domain stay as they are. Universal SSL covers the whole zone.</td></tr>
-{% if relay_set %}<tr><td class="field"><select name="relay" aria-label="Use Relay?"><option value="false">No</option><option value="true"{{ " selected" if relay }}>Yes</option></select></td>
-<td class="muted wrap">Use Relay? Select Yes and press Check to preview wildcard DNS for a new domain. An existing domain keeps its relay setting.</td></tr>{% endif %}
-</tbody></table></div>
-<div class="card-buttons"><button class="{{ 'default' if not plan }}">Check</button>{% if not plan %}<a href="{{ back }}">Cancel</a>{% endif %}</div>
-</form>
-{% endcall %}
-{% if plan %}
-{% call card("Set up " ~ adding, note="Nothing is written until you press OK") %}
-<div class="scroll"><table class="kv"><tbody>
-  {% if relay_set %}<tr><td class="key">Use Relay?</td><td>{{ "Yes" if enabled else "No" }}</td></tr>{% endif %}
-  <tr><td class="key">Public DNS</td><td class="wrap">{% if web.addresses %}<span class="mono">{{ web.addresses | join(", ") }}</span>{% elif web.error %}<span class="muted">Lookup failed: {{ web.error }}</span>{% else %}<span class="muted">None</span>{% endif %}<span class="sub">Where a name under {{ adding }} points now.</span></td></tr>
-  <tr><td class="key">CAA records</td><td class="wrap">{{ "Set as this gateway needs" if plan.caa_done else "Not set" if plan.add and not plan.remove else "Set for someone else" }}</td></tr>
-</tbody></table></div>
-<div class="scroll"><table><tbody>{{ caa_plan_rows(plan) }}</tbody></table></div>
-<div class="card-body"><p>Continue to set up {{ adding }}? This will:</p>
-<ul>
-  {% if not plan.caa_done %}<li>Set the CAA record above, so that only this gateway can get certificates for {{ adding }} and the names under it. No other service can then, unless a name has CAA records of its own.</li>{% endif %}
-  {% if plan.publish or plan.withdraw %}<li>Point <code>*.{{ adding }}</code> at the relay. This can redirect visitors from other services.</li>{% endif %}
-  {% if plan.disable_ssl %}<li>Turn off Universal SSL for the entire <code>{{ plan.zone.name }}</code> zone.</li>{% endif %}
-  {% if replaces %}<li>Replace the token this gateway keeps for {{ adding }}.</li>
-  {% else %}<li>Ask for the certificate for <code>*.{{ adding }}</code>. That takes a few minutes.</li>
-  <li>Add {{ adding }} to this gateway once the certificate is ready. If it is refused, the domain is not added, and the DNS records stay as set.</li>{% endif %}
-</ul></div>
-<div class="card-buttons"><form method="post" action="/admin/domains/new/{{ offer }}"><input type="hidden" name="relay" value="{{ relay }}"><input type="hidden" name="zone" value="{{ zone }}"><input type="hidden" name="prefix" value="{{ prefix }}"><input type="hidden" name="plan" value="{{ plan.digest }}"><button class="default">OK</button></form><a href="{{ back }}">Cancel</a></div>
-{% endcall %}
-{% endif %}
+{% from "shared.html" import notice %}
+{% block notices %}{% endblock %}
+{% block scripts %}{% endblock %}
+{% block dialogs %}
+{% set leave = "/admin/settings#domains" %}
+<dialog id="domain-step" class="modal" aria-labelledby="domain-step-title" data-open-now data-leave="{{ leave }}">
+  <header class="card-head"><h2 id="domain-step-title">Add a new domain</h2><span class="card-note">Step 2 of 2</span></header>
+  <div class="modal-body fields">
+    {% if error %}{{ notice(error, kind="error") }}{% endif %}
+    <form id="domain-check" class="fields" method="get" action="/admin/domains/new/{{ offer }}">
+      <div class="field-row-stacked"><label for="domain-zone">Cloudflare zone</label>
+        <select id="domain-zone" name="zone">{% for z in zones %}<option value="{{ z.name }}"{{ " selected" if z.name == zone }}>{{ z.name }}</option>{% endfor %}</select>
+        <span class="sub">The zones this token may change.</span></div>
+      <div class="field-row-stacked"><label for="domain-prefix">Prefix</label>
+        <input id="domain-prefix" name="prefix" value="{{ prefix }}" placeholder="none" spellcheck="false">
+        <span class="sub">Optional. With <code>apps</code>, the domain is <code>apps.{{ zone or "example.com" }}</code>. DNS records outside that domain stay as they are. Universal SSL covers the whole zone.</span></div>
+      {% if relay_set %}<div class="field-row-stacked"><label for="domain-relay">Use Relay?</label>
+        <select id="domain-relay" name="relay"><option value="false">No</option><option value="true"{{ " selected" if relay }}>Yes</option></select>
+        <span class="sub">Select Yes and press Check to preview wildcard DNS for a new domain. An existing domain keeps its relay setting.</span></div>{% endif %}
+    </form>
+    {% if plan %}
+    <section class="card">
+    <header class="card-head"><h2>Set up {{ adding }}</h2><span class="card-note">Nothing is written until you press OK</span></header>
+    <div class="scroll"><table class="kv"><tbody>
+      {% if relay_set %}<tr><td class="key">Use Relay?</td><td>{{ "Yes" if enabled else "No" }}</td></tr>{% endif %}
+      <tr><td class="key">Public DNS</td><td class="wrap">{% if web.addresses %}<span class="mono">{{ web.addresses | join(", ") }}</span>{% elif web.error %}<span class="muted">Lookup failed: {{ web.error }}</span>{% else %}<span class="muted">None</span>{% endif %}<span class="sub">Where a name under {{ adding }} points now.</span></td></tr>
+      <tr><td class="key">CAA records</td><td class="wrap">{{ "Set as this gateway needs" if plan.caa_done else "Not set" if plan.add and not plan.remove else "Set for someone else" }}</td></tr>
+    </tbody></table></div>
+    <div class="scroll"><table><tbody>{{ caa_plan_rows(plan) }}</tbody></table></div>
+    <div class="card-body"><p>Continue to set up {{ adding }}? This will:</p>
+    <ul>
+      {% if not plan.caa_done %}<li>Set the CAA record above, so that only this gateway can get certificates for {{ adding }} and the names under it. No other service can then, unless a name has CAA records of its own.</li>{% endif %}
+      {% if plan.publish or plan.withdraw %}<li>Point <code>*.{{ adding }}</code> at the relay. This can redirect visitors from other services.</li>{% endif %}
+      {% if plan.disable_ssl %}<li>Turn off Universal SSL for the entire <code>{{ plan.zone.name }}</code> zone.</li>{% endif %}
+      {% if replaces %}<li>Replace the token this gateway keeps for {{ adding }}.</li>
+      {% else %}<li>Ask for the certificate for <code>*.{{ adding }}</code>. That takes a few minutes.</li>
+      <li>Add {{ adding }} to this gateway once the certificate is ready. If it is refused, the domain is not added, and the DNS records stay as set.</li>{% endif %}
+    </ul></div>
+    </section>
+    <form id="domain-ok" method="post" action="/admin/domains/new/{{ offer }}"><input type="hidden" name="relay" value="{{ relay }}"><input type="hidden" name="zone" value="{{ zone }}"><input type="hidden" name="prefix" value="{{ prefix }}"><input type="hidden" name="plan" value="{{ plan.digest }}"></form>
+    {% endif %}
+  </div>
+  <div class="modal-foot"><a class="btn" href="{{ leave }}">Cancel</a><button form="domain-check" class="{{ 'default' if not plan }}">Check</button>{% if plan %}<button form="domain-ok" class="default">OK</button>{% endif %}</div>
+</dialog>
 {% endblock %}

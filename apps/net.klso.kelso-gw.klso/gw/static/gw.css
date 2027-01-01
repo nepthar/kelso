@@ -48,8 +48,7 @@ table.grants tr:nth-child(even) { background: transparent; }
 #grant-filters :is(input, select) { height: 32px; min-width: 0; }
 #grant-filters input { flex: 1 1 14rem; max-width: 26rem; }
 #grant-filters [role=status] { margin-left: auto; font-size: 13px; }
-.all-grants td:nth-child(2) { width: 26%; }
-.all-grants td:nth-child(4) { width: 17%; }
+table.all-grants :is(th, td) { padding-block: 4px; white-space: nowrap; }
 .all-grants .sub { display: block; white-space: normal; font-size: 12px; }
 @container (max-width: 740px) {
   .all-grants, .all-grants tbody { display: block; }
@@ -58,7 +57,7 @@ table.grants tr:nth-child(even) { background: transparent; }
     display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px;
     align-items: center; padding: 12px; border-bottom: 1px solid var(--strip);
   }
-  table.all-grants tbody tr td:nth-child(n) { width: auto; padding: 0; border: 0; }
+  table.all-grants tbody tr td:nth-child(n) { width: auto; padding: 0; border: 0; white-space: normal; }
   .all-grants .act { grid-area: 1 / 2; }
   .all-grants .health { grid-area: 2 / 2; justify-self: end; }
   .all-grants [data-label] { grid-column: 1 / -1; }
@@ -86,6 +85,15 @@ table.grants .status { font-size: 12px; }
 .suffix { display: flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--ink-3); }
 .suffix input { flex: 1; }
 dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
+#domain-step { width: min(46rem, calc(100vw - 28px)); }
+#domain-step .card { flex: none; margin: 4px 0 0; }
+.status[title], .hint { cursor: help; }
+.hint { text-decoration: underline dotted; text-underline-offset: 3px; }
+.tip {
+  position: fixed; z-index: 10; max-width: min(26rem, calc(100vw - 16px)); padding: 6px 9px;
+  border: 1px solid var(--ink); border-radius: 3px; background: var(--panel); color: var(--ink);
+  font: 400 12px/1.45 var(--sans); overflow-wrap: anywhere; white-space: pre-line; pointer-events: none;
+}
 
 /* --- the box: sign-in, and messages ---------------------------------------- */
 .box label { flex-direction: column; align-items: flex-start; width: 100%; }
@@ -171,6 +179,8 @@ table.rows tr.pick:hover td { background: var(--strip); }
   display: flex; flex: 1; align-items: center; justify-content: space-between;
   gap: 16px; padding: 12px; line-height: 1.55; overflow-wrap: anywhere;
 }
+.network .status { font-size: inherit; }
+.network .pair { display: inline-block; margin-right: 12px; white-space: nowrap; }
 .network form { display: flex; flex-shrink: 0; margin: 0; }
 .network .mono { font-size: 0.92em; }
 .internet-also { margin-left: auto; font-size: 12px; }
