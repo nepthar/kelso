@@ -33,16 +33,17 @@ kelso start kelso-gw
 ```
 
 The gateway starts with no domain and serves only its admin page. Open [it](#the-admin-page),
-the app's `main` route, and on Settings choose **Add domain**. It takes two
+the app's `main` route, and on Settings choose **Add domain**. It takes three
 steps:
 
 1. Paste [a Cloudflare token for the domain's zone](#a-dns-token-for-one-zone).
 2. Choose the zone, with a prefix such as `apps` to use `apps.example.com` and
-   leave the rest of the zone alone. The page shows where public DNS points
-   now and which CAA records it would add, change and remove. If you saved
-   a relay address, choose **Use Relay?** and press **Check** to include
-   its wildcard address records in the preview. Nothing is
-   written until you press **OK**.
+   leave the rest of the zone alone. If you saved a relay address, choose
+   **Use Relay?** to point the domain's wildcard address records at it.
+   Press **Next**.
+3. The page names the domain and shows where public DNS points now and
+   which records it would add, change and remove. **Back** changes the
+   name. Nothing is written until you press **OK**.
 
 On OK the gateway sets the domain's CAA record, so that only its own account
 with Let's Encrypt can get certificates for the domain, then asks for the
