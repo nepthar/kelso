@@ -618,7 +618,8 @@ Signing out there signs that browser out of every app on the domain.
 
 **Per-address limits**, fixed in the code, slow one noisy client (an IPv6
 address counts by its `/64`), each minute: 5 wrong
-domain account passwords or dead password links, 5 wrong admin passwords, and 20
+domain account passwords, authenticator codes or dead password links,
+5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are
