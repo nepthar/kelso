@@ -1,6 +1,6 @@
 # Backup Demo
 
-For exercising `kelso backup run` and `kelso backup restore`. The app appends a
+For exercising `kelso backup run` and `kelso restore`. The app appends a
 timestamp to a data volume every 30s and serves the log back. Restore, and
 the tick log visibly jumps back to what the backup held.
 
@@ -153,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
   if not LABEL:
-    sys.exit("LABEL is not set; run `kelso config demo-backup --set label=...`")
+    sys.exit("LABEL is not set; run `kelso config demo-backup label=...`")
 
   STATE_DIR.mkdir(parents=True, exist_ok=True)
   existing = read_ticks()

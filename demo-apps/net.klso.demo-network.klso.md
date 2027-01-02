@@ -19,7 +19,8 @@ other way round.
 `host:port`: a router's admin page, a NAS, another app's port on this machine.
 
 ```bash
-kelso start demo-network --set lan_address=192.168.1.1:80
+kelso config demo-network lan_address=192.168.1.1:80
+kelso start demo-network
 kelso cmd demo-network probe
 kelso cmd demo-network fetch https://example.org/
 ```

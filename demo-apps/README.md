@@ -23,7 +23,7 @@ kelso start hello-world
 | [hello-world](net.klso.hello-world.klso.md) | The smallest possible app: one container, no config |
 | [demo-markdown](net.klso.demo-markdown.klso.md) | Distributing an app as a single markdown file |
 | [demo-config](net.klso.demo-config.klso.md) | `[config]` values and secrets, set with `kelso config` or `--set` |
-| [demo-volumes](net.klso.demo-volumes.klso.md) | Volume kinds, and binding a host directory with `--bind` |
+| [demo-volumes](net.klso.demo-volumes.klso.md) | Volume kinds, and binding a host directory with `kelso config` |
 | [demo-routes](net.klso.demo-routes.klso.md) | Primary, secondary and admin routes, and gateway providers |
 | [demo-network](net.klso.demo-network.klso.md) | A `restrict` app: `web` and `http` connections, and what it is refused |
 | [weatherboard](net.klso.weatherboard.klso) | A whole small app to copy: one Python file on a stock image, `restrict` networking, settings, a `data` and a `temp` volume |
