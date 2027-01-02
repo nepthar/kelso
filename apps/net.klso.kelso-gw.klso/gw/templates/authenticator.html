@@ -1,0 +1,14 @@
+{% extends "box.html" %}
+{% from "shared.html" import notice %}
+{% block title %}Verify sign-in · Kelso Gateway{% endblock %}
+{% block heading %}Verify sign-in{% endblock %}
+{% block box %}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
+<p>Enter the six-digit code from the authenticator for <b>{{ username }}</b>.</p>
+<form method="post" action="/domain-sign-in">
+  <input type="hidden" name="challenge" value="{{ challenge }}">
+  <label>Authenticator code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required autofocus></label>
+  <button class="default">Sign in</button>
+</form>
+<a href="/">Start over</a>
+{% endblock %}

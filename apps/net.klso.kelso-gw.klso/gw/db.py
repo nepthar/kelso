@@ -480,12 +480,6 @@ class Store:
     self.grants_version += 1
     return cur.lastrowid
 
-  def enrolled(self, username):
-    return self.one(
-      "SELECT 1 FROM domain_accounts WHERE username = ? AND active AND totp IS NOT NULL",
-      username,
-    )
-
   def set_totp(self, aid, secret, step):
     self.q(
       "UPDATE domain_accounts SET totp = ?, totp_step = ? WHERE id = ?",

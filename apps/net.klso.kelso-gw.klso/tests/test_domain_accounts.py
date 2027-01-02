@@ -143,37 +143,39 @@ def test_wrong_passwords_are_limited(gateway, visitor):
   assert sign_in(visitor).status_code == 429
 
 
-def test_local_only_accounts_skip_the_password_check_on_the_internet(gateway, visitor):
+@pytest.mark.parametrize("via_app", [False, True])
+def test_internet_sign_in_without_an_authenticator(gateway, visitor, via_app):
   add_johnny(gateway)
-  assert 'name="code"' not in visitor.get(f"{AUTH}/").text
-  assert 'name="code"' in visitor.get(f"{AUTH}/", headers=INTERNET).text
-  start = forward_auth(visitor, MEALIE_HOST)
-  page = visitor.get(start.headers["location"], headers=INTERNET)
-  assert 'name="code"' in page.text
-  gateway.store.check_domain_account = lambda *_: pytest.fail("password checked")
-  for name in ("Johnny@example.com", "unknown"):
-    response = visitor.post(
-      f"{AUTH}/domain-sign-in",
-      headers=HEADERS | INTERNET,
-      data={"username": name, "password": PASSWORD} | asked(start),
-    )
-    assert response.status_code == 401
-    assert (
-      f"{name.split('@')[0].lower()} does not have access to this page."
-      in response.text
-    )
-    assert response.headers["kelso-gw-count"] == "1"
+  start = forward_auth(visitor, MEALIE_HOST) if via_app else None
+  url = start.headers["location"] if via_app else f"{AUTH}/"
+  assert 'name="code"' not in visitor.get(url, headers=INTERNET).text
+  data = asked(start) if via_app else {}
+  visitor.headers.update(INTERNET)
+  for name, password in (("unknown", PASSWORD), ("johnny", "wrong")):
+    refused = sign_in(visitor, name, password, **data)
+    assert refused.status_code == 401 and "Wrong username or password." in refused.text
+    assert refused.headers["kelso-gw-count"] == "1"
+  accepted = sign_in(visitor, "Johnny@example.com", **data)
+  assert accepted.status_code == 303
+  assert accepted.headers["location"].startswith(
+    f"https://{MEALIE_HOST}/" if via_app else "/"
+  )
 
 
-def test_authenticator_setup_and_replacement_require_a_local_session(
-  gateway, visitor, caplog
+@pytest.mark.parametrize("remote", [True, False])
+def test_first_authenticator_from_either_network_and_local_replacement(
+  gateway, visitor, caplog, remote
 ):
   uid = add_johnny(gateway)
+  if remote:
+    visitor.headers.update(INTERNET)
   assert sign_in(visitor).status_code == 303
   url = f"{AUTH}/settings?authenticator"
-  away = visitor.get(url, headers=INTERNET)
-  assert away.status_code == 200 and 'action="/own/totp"' not in away.text
   for action in ("Set up", "Replace"):
+    if action == "Replace":
+      away = visitor.get(url, headers=INTERNET)
+      assert away.status_code == 200 and 'action="/own/totp"' not in away.text
+      visitor.headers.update(sent_from("10.0.0.9"))
     assert action + " authenticator" in visitor.get(f"{AUTH}/settings").text
     setup = check_page(visitor, url)
     secret = setup.context["setup"]["secret"]
@@ -183,22 +185,22 @@ def test_authenticator_setup_and_replacement_require_a_local_session(
       token=setup.context["setup"]["token"],
       code=pyotp.TOTP(secret).now(),
     )
+    assert post(visitor, "/own/totp", token="é").status_code == 400
+    retry = post(visitor, "/own/totp", **(data | {"current": "wrong"}))
+    assert retry.status_code == 401 and secret in retry.text
+    assert post(visitor, "/own/totp", **(data | {"code": "x"})).status_code == 400
+    assert bool(gateway.store.domain_account(uid)["enrolled"]) == (action == "Replace")
+    caplog.clear()
+    with caplog.at_level("INFO"):
+      assert post(visitor, "/own/totp", **data).status_code == 303
+    assert "authenticator set domain_account=johnny" in caplog.text
+    assert secret not in caplog.text and data["token"] not in caplog.text
     assert (
       visitor.post(
         f"{AUTH}/own/totp", headers=HEADERS | INTERNET, data=data
       ).status_code
       == 403
     )
-    assert post(visitor, "/own/totp", token="é").status_code == 400
-    retry = post(visitor, "/own/totp", **(data | {"current": "wrong"}))
-    assert retry.status_code == 401 and secret in retry.text
-    assert post(visitor, "/own/totp", **(data | {"code": "x"})).status_code == 400
-    assert bool(gateway.store.enrolled("johnny")) == (action == "Replace")
-    caplog.clear()
-    with caplog.at_level("INFO"):
-      assert post(visitor, "/own/totp", **data).status_code == 303
-    assert "authenticator set domain_account=johnny" in caplog.text
-    assert secret not in caplog.text and data["token"] not in caplog.text
     account = check(gateway, "johnny", PASSWORD)
     assert account["id"] == uid and secret.encode() not in account["totp"]
     assert not gateway.store.accept_code(account, data["code"])
@@ -210,24 +212,49 @@ def test_internet_sign_in_needs_password_and_one_unused_code(gateway, visitor):
   uid = add_johnny(gateway)
   otp = pyotp.TOTP(pyotp.random_base32())
   gateway.store.set_totp(uid, otp.secret, 0)
+  visitor.headers.update(INTERNET)
+  wrong = sign_in(visitor, password="wrong")
+  assert wrong.status_code == 401 and 'name="code"' not in wrong.text
   code = otp.now()
+  step = sign_in(visitor, code=code)
+  assert step.status_code == 200 and 'name="code"' in step.text
+  assert PASSWORD not in step.text and 'name="password"' not in step.text
+  assert not gateway.store.domain_account_sessions(uid)
+  token = step.context["challenge"]
 
-  def attempt(code, password=PASSWORD):
-    return visitor.post(
-      f"{AUTH}/domain-sign-in",
-      headers=HEADERS | INTERNET,
-      data=dict(username="johnny", password=password, code=code),
-    )
+  def attempt(challenge, code):
+    return post(visitor, "/domain-sign-in", challenge=challenge, code=code)
 
-  wrong = attempt(code, "wrong")
-  assert wrong.status_code == 401
-  assert "johnny does not have access to this page." in wrong.text
-  assert attempt("").status_code == 401
-  assert attempt(code).status_code == 303
+  assert attempt(token, "").status_code == 401
+  assert attempt(token, code).status_code == 303
   post(visitor, "/sign-out")
-  assert attempt(code).status_code == 401
-  assert attempt(code).status_code == 429
+  assert attempt(token, code).status_code == 401
+  second = sign_in(visitor).context["challenge"]
+  assert attempt(second, code).status_code == 401
+  assert attempt(second, code).status_code == 429
+  visitor.headers.update(sent_from("10.0.0.9"))
   assert sign_in(visitor).status_code == 303
+
+
+@pytest.mark.parametrize("change", ["reset", "replace", "expire"])
+def test_unfinished_internet_sign_in_can_expire_or_be_invalidated(
+  gateway, visitor, change, monkeypatch
+):
+  uid = add_johnny(gateway)
+  otp = pyotp.TOTP(pyotp.random_base32())
+  gateway.store.set_totp(uid, otp.secret, 0)
+  visitor.headers.update(INTERNET)
+  if change == "expire":
+    monkeypatch.setattr("visitor.CHALLENGE_SECONDS", 0)
+  token = sign_in(visitor).context["challenge"]
+  if change == "reset":
+    gateway.store.reset_password(uid)
+  elif change == "replace":
+    gateway.store.set_totp(uid, pyotp.random_base32(), 0)
+  assert (
+    post(visitor, "/domain-sign-in", challenge=token, code=otp.now()).status_code == 401
+  )
+  assert not gateway.store.domain_account_sessions(uid)
 
 
 def test_wrong_passwords_limit_their_address_on_every_account(gateway, visitor):
@@ -401,7 +428,7 @@ def test_a_reset_signs_out_and_ends_the_old_password_at_once(gateway, admin, vis
   assert "Reset password and 2FA" in check_page(admin, page).text
   password_link(admin, admin.post(f"{page}/password"))
   assert gateway.store.domain_account(uid)["active"]
-  assert not gateway.store.enrolled("johnny")
+  assert not gateway.store.domain_account(uid)["enrolled"]
   shown = check_page(admin, page).text
   assert "Not set yet" in shown and "while the account is deactivated" not in shown
   assert gateway.store.domain_account_sessions(uid) == []

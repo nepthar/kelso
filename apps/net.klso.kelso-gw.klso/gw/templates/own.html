@@ -66,11 +66,11 @@
       <div class="form-buttons"><a class="btn" href="/settings">Cancel</a><button>Save authenticator</button></div>
     </form>
     {% else %}
-    <p>{% if d.enrolled %}Use your password and authenticator code to sign in over the internet.{% else %}You can only sign in locally until you set up an authenticator.{% endif %}</p>
-    {% if local %}
+    <p>{% if d.enrolled %}Use your password and authenticator code to sign in over the internet.{% else %}Set up an authenticator to require a code when you sign in over the internet.{% endif %}</p>
+    {% if local or not d.enrolled %}
     <div class="form-buttons"><a class="btn" href="/settings?authenticator#authenticator">{{ "Replace" if d.enrolled else "Set up" }} authenticator</a></div>
     {% else %}
-    <p>Connect to the local network to {{ "replace" if d.enrolled else "set up" }} your authenticator.</p>
+    <p>Connect to the local network to replace your authenticator.</p>
     {% endif %}
     {% endif %}
   </div>

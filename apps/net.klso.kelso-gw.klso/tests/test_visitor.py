@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import check
 import db
-import pyotp
 import pytest
 import throttle as limits
 import web
@@ -65,8 +64,8 @@ def asked(start):
   return {name: query[name][0] for name in ("app", "return", "state")}
 
 
-def post_password(client, start, password, origin=AUTH, address="10.0.0.9", code=""):
-  data = asked(start) | {"username": "kitchen", "password": password, "code": code}
+def post_password(client, start, password, origin=AUTH, address="10.0.0.9"):
+  data = asked(start) | {"username": "kitchen", "password": password}
   headers = {"origin": origin} | sent_from(address)
   return client.post(f"{AUTH}/domain-sign-in", data=data, headers=headers)
 
@@ -1517,9 +1516,7 @@ def test_paused_hostname_refuses_the_form_and_password_before_hashing(gateway, v
 
 
 def test_lockdown_during_password_check_refuses_the_return(gateway, visitor):
-  uid = setup_mealie(gateway)
-  otp = pyotp.TOTP(pyotp.random_base32())
-  gateway.store.set_totp(uid, otp.secret, 0)
+  setup_mealie(gateway)
   app = "net.klso.mealie"
   check = gateway.store.check_domain_account
 
@@ -1534,7 +1531,6 @@ def test_lockdown_during_password_check_refuses_the_return(gateway, visitor):
     forward_auth(visitor, MEALIE_HOST),
     PASSWORD,
     address="203.0.113.7",
-    code=otp.now(),
   )
   assert sent.status_code == 429 and "retry-after" in sent.headers
   assert "location" not in sent.headers
