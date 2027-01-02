@@ -34,8 +34,9 @@ def jobs() -> JobRunner:
 
 
 @pytest.fixture
-def client(jobs: JobRunner) -> TestClient:
-  return TestClient(create_app(jobs))
+def client(jobs: JobRunner):
+  with TestClient(create_app(jobs)) as c:
+    yield c
 
 
 def read_log(job) -> str:

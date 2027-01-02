@@ -59,7 +59,8 @@ def _client():
 
 @pytest.fixture
 def anon():
-  return _client()
+  with _client() as client:
+    yield client
 
 
 @pytest.fixture

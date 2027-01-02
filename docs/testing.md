@@ -1,8 +1,9 @@
 # Testing
 
 ```bash
-./check.sh       # every suite, at once; prints only failures
-uv run pytest    # kelso's own tests
+./check.sh         # every unit suite, at once (no Docker); prints only failures
+./check.sh docker  # real-container integration tests (requires Docker)
+uv run pytest      # kelso's own tests
 ```
 
 **This is what "test it" means.** A pass is enough to call a change tested,
@@ -10,9 +11,9 @@ unless it touches something under [Use a live host](#trying-the-gateway-and-boun
 or [Live tests](#live-tests). Then say which part a live host should check, and
 ask before going there.
 
-`./check.sh gw fe` runs only those; `./check.sh help` lists the names. It takes
-about a minute, or half that when no Go code changed. Don't add `-count=1` to
-`go test` without a reason: Go skips packages whose files have not changed.
+`./check.sh gw fe` runs only those; `./check.sh help` lists the names. Don't add
+`-count=1` to `go test` without a reason: Go skips packages whose files have not
+changed.
 
 Kelso's own tests, described below, are around 1,400 and take ~25s in one
 process. `-n auto` runs one worker per core, so a test must not count on

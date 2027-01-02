@@ -220,6 +220,7 @@ type harness struct {
 	visitors, redirect, admin, control, proxy string
 	echo, echoTLS, main, adminSrv             *rawServer
 	stop                                      func(context.Context)
+	webClient                                 *http.Client
 }
 
 // newHarness runs a frontend on loopback, with no config yet. Visitors from
@@ -765,6 +766,7 @@ func TestRecentAcrossRouteRestart(t *testing.T) {
 }
 
 func TestStreamsThroughAuth(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.echo.tick = 300 * time.Millisecond
 	h.mustPush(h.baseline())
@@ -853,6 +855,7 @@ func TestRequestTrailersDropped(t *testing.T) {
 }
 
 func TestLargeBodiesStream(t *testing.T) {
+	t.Parallel()
 	const piece = 1 << 20
 	received := make(chan struct{})
 	sent := make(chan struct{})
@@ -933,6 +936,7 @@ func TestQueryAndPathByteForByte(t *testing.T) {
 }
 
 func TestConfigValidation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	good := h.baseline()
 	h.mustPush(good)
@@ -1051,6 +1055,7 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestConfigSwapUnderLoad(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	other := startRaw(t, "other", nil)
 	docs := []configDoc{h.baseline(), h.baseline()}
@@ -1124,6 +1129,7 @@ func TestBeforeConfig(t *testing.T) {
 // A route whose upstream is the admin listener must not publish the admin
 // page: the admin service refuses anything carrying the 443 marker.
 func TestControllerBodiesAreBounded(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.mustPush(h.baseline())
 	for _, c := range []struct {
@@ -1175,6 +1181,7 @@ func TestRouteToTheAdminListenerKeepsTheMarker(t *testing.T) {
 }
 
 func TestControlNeedsTheLinkKey(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	for _, auth := range []string{"", "Bearer wrong", "Bearer " + testKey + "x", testKey} {
 		req, _ := http.NewRequest("GET", "http://"+h.control+"/status", nil)
@@ -1215,6 +1222,7 @@ func TestLoginDrain(t *testing.T) {
 }
 
 func TestDrain(t *testing.T) {
+	t.Parallel()
 	tot := totals{limit: 3}
 	add := func(client, class string, n int) {
 		for range n {

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -170,8 +173,33 @@ func TestAppLockdown(t *testing.T) {
 // web sends one request for host through the web gateway from client.
 func (h *harness) web(client, host, method, path, userAgent string) *http.Response {
 	h.t.Helper()
-	return h.fromConnector(serverName, method+" "+path+" HTTP/1.1\r\nHost: "+host+"\r\nCF-Connecting-IP: "+client+
-		"\r\nUser-Agent: "+userAgent+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	if h.webClient == nil {
+		tr := &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", h.proxy)
+			},
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: serverName},
+			TLSNextProto:    map[string]func(string, *tls.Conn) http.RoundTripper{},
+		}
+		h.webClient = &http.Client{
+			Transport:     tr,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		h.t.Cleanup(tr.CloseIdleConnections)
+	}
+	req, err := http.NewRequest(method, "https://"+host+path, nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	req.Header.Set("CF-Connecting-IP", client)
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := h.webClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp
 }
 
 func (h *harness) ruleStatus(id string) map[string]any {
@@ -195,6 +223,7 @@ func (h *harness) webDoc(rules ...ruleDoc) configDoc {
 }
 
 func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	everything := whenDoc{Path: "/", PathIs: "prefix"}
 	h.mustPush(h.webDoc(ruleDoc{ID: "r-net", When: whenDoc{Addresses: []string{"203.0.113.0/24"}, Hosts: []string{"open.example.com"}}},
@@ -277,6 +306,7 @@ func TestRulesSkipVisitorsThroughDockersPortMapping(t *testing.T) {
 }
 
 func TestPreviewAgreesWithEnforcement(t *testing.T) {
+	t.Parallel()
 	type sent struct{ client, host, method, path, ua string }
 	var visits []sent
 	for i, client := range []string{"203.0.113.7", "203.0.113.8", "198.51.100.4", "2001:db8::9"} {
@@ -414,6 +444,7 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 }
 
 func TestRulesAtTheRelay(t *testing.T) {
+	t.Parallel()
 	w := newWays(t)
 	doc := w.doc("open.example.com", "tlsapp.example.com")
 	doc.Rules = []ruleDoc{
@@ -487,6 +518,7 @@ func (h *harness) internetDoc(rules ...ruleDoc) configDoc {
 }
 
 func TestWhatCountsTowardALockdown(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	doc := h.internetDoc(ruleDoc{ID: "r-1", When: whenDoc{Path: "/blocked", PathIs: "prefix"}})
 	doc.Lockdowns = map[string]time.Time{"lanonly": time.Now().Add(time.Minute)}

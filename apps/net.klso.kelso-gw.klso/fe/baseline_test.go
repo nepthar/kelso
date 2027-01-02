@@ -92,6 +92,7 @@ var differs = map[string]string{
 }
 
 func TestTraefikBaseline(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/traefik_baseline.json")
 	if err != nil {
 		t.Fatal(err)

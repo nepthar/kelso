@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs every test suite at once and shows the output of what failed. Go skips
-# packages whose files have not changed. GitHub runs this on a pull request too,
-# one NAME to a step, except `docker`.
+# Runs every unit test suite at once and shows the output of what failed. Go
+# skips packages whose files have not changed. GitHub runs this on a pull
+# request too, one NAME to a step, except `docker`.
 #
-#   ./check.sh           everything; `docker` only if Docker is running
+#   ./check.sh           all unit suites (no Docker)
 #   ./check.sh NAME...   only some: lint kelso ui gw fe bouncer kproxy docker
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -21,11 +21,12 @@ run() {
   case $1 in
     lint)
       python3 shared-ui/sync.py --check &&
-        uv run ruff check kelso tests && uv run ruff format --check kelso tests
+        uv run --no-sync ruff check kelso tests &&
+        uv run --no-sync ruff format --check kelso tests
       ;;
-    kelso) uv run pytest -q -n auto ;;
+    kelso) uv run --no-sync pytest -q -n "$pytest_workers" ;;
     ui) bundle_env $ui && cd $ui/ui && uv run pytest -q ;;
-    gw) bundle_env $gateway && cd $gateway/gw && uv run pytest -q -n auto ;;
+    gw) bundle_env $gateway && cd $gateway/gw && uv run --no-sync pytest -q -n "$pytest_workers" ;;
     # TestBothHalves apart, and never cached: it runs gw/, which Go does not see.
     fe)
       bundle_env $gateway && cd $gateway/fe && go vet ./... &&
@@ -38,17 +39,12 @@ run() {
       cd "$module" && go vet ./... && go test -race ./...
       ;;
     # What needs real containers, kelso-gw with a Bouncer relay among it.
-    docker) docker info >/dev/null && uv run pytest -q -m docker -n 3 ;;
+    docker) docker info >/dev/null && uv run --no-sync pytest -q -m docker -n 3 ;;
   esac
 }
 
 if [ $# -eq 0 ]; then
   set -- lint kelso ui gw fe bouncer kproxy
-  if docker info >/dev/null 2>&1; then
-    set -- "$@" docker
-  else
-    echo "docker   skipped: Docker is not running here"
-  fi
 fi
 for name; do
   case $name in
@@ -60,6 +56,15 @@ for name; do
   esac
 done
 
+pytest_workers=auto
+case " $* " in *" kelso "*)
+  case " $* " in *" gw "*)
+    cpus=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+    pytest_workers=$((cpus > 3 ? cpus / 2 : 2))
+    ;;
+  esac
+  ;;
+esac
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 # Else two checks that use one environment would set it up at the same time.
@@ -72,14 +77,15 @@ for name; do
   (
     start=$SECONDS
     (run "$name") >"$logs/$name" 2>&1 && result=ok || result=FAILED
-    echo "$result $((SECONDS - start))s" >"$logs/$name.result"
+    took=$((SECONDS - start))
+    echo "$result ${took}s" >"$logs/$name.result"
+    printf '%-8s %-6s %ss\n' "$name" "$result" "$took"
   ) &
 done
 wait
 failed=0
 for name; do
-  read -r result took <"$logs/$name.result"
-  printf '%-8s %-6s %s\n' "$name" "$result" "$took"
+  read -r result _ <"$logs/$name.result"
   [ "$result" = ok ] || failed=1
 done
 for name; do

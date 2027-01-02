@@ -1,5 +1,4 @@
 import re
-import shutil
 import socket
 import ssl
 import threading
@@ -83,7 +82,6 @@ def test_the_page_answers_only_to_its_code():
     httpd.server_close()
 
 
-@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
 def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
   saved = []
   setup = Setup(WORDS, saved.append)
@@ -102,7 +100,6 @@ def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
     httpd.server_close()
 
 
-@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
 def test_an_unfinished_page_closes_and_says_how_to_go_on(monkeypatch, capsys):
   monkeypatch.setattr(firstrun, "WAIT_SECONDS", 0.05)
   saved = []

@@ -1,8 +1,10 @@
 import asyncio
+import hashlib
 import ipaddress
 import itertools
 import json
 import re
+import shutil
 import sys
 import time
 from collections import Counter
@@ -366,8 +368,24 @@ def fake_cloudflare():
   return FakeCloudflare()
 
 
+@pytest.fixture(scope="session")
+def _migrated_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+  path = tmp_path_factory.mktemp("gw-schema") / "gateway.db"
+  db.migrate(path)
+  return path
+
+
+@pytest.fixture(autouse=True)
+def _fast_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(
+    db,
+    "_scrypt",
+    lambda value, salt: hashlib.scrypt(value.encode(), salt=salt, n=2**8, r=8, p=1),
+  )
+
+
 @pytest.fixture
-def gateway(tmp_path, fake_frontend, fake_dns, fake_cloudflare):
+def gateway(tmp_path, _migrated_db, fake_frontend, fake_dns, fake_cloudflare):
   cfg = Config(
     data_dir=tmp_path,
     api_token="test-api-token",
@@ -377,7 +395,7 @@ def gateway(tmp_path, fake_frontend, fake_dns, fake_cloudflare):
     kelso_source="https://github.com/nepthar/kelso",
     kelso_commit=KELSO_COMMIT,
   )
-  db.migrate(cfg.db_path)
+  shutil.copyfile(_migrated_db, cfg.db_path)
   gw = Gateway(
     cfg,
     kelsod_transport=default_kelsod,
@@ -553,27 +571,29 @@ def new_visitor(gw: Gateway) -> TestClient:
 
 @pytest.fixture
 def visitor(gateway):
-  return new_visitor(gateway)
+  with new_visitor(gateway) as client:
+    yield client
 
 
 @pytest.fixture
 def admin(gateway):
-  client = TestClient(
+  with TestClient(
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
     headers={"origin": "https://gw.test"} | by_admin_port(gateway),
-  )
-  signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
-  assert signed.status_code == 303
-  return client
+  ) as client:
+    signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+    assert signed.status_code == 303
+    yield client
 
 
 @pytest.fixture
 def api(gateway):
-  return TestClient(
+  with TestClient(
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
     headers={"authorization": "Bearer test-api-token"} | by_admin_port(gateway),
-  )
+  ) as client:
+    yield client

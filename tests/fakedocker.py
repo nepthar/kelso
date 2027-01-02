@@ -2,6 +2,8 @@ import hashlib
 import io
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -224,15 +226,9 @@ class FakeDocker:
       # `show_to_docker`: only Docker Desktop's VM has anything to learn from it.
       return 0, "", ""
     elif args[0] == "run":
-      # `docker run --rm -v HOST:HOST ... IMAGE sh -c SCRIPT`, kelso's stand-in
-      # for sudo (kelso/lib/rootfs.py). Every bind maps a host path
-      # to itself, so running the script right here is faithful to what the
-      # container would do -- the only thing the real one adds is root, which a
-      # test has no way to want. `sh` is cheap to start, and the script's work
-      # (tar, cp, rm) is what the test is about.
       if args[-3:-1] != ["sh", "-c"]:
         return 1, "", "fake docker: unexpected `docker run` shape: " + " ".join(args)
-      return subprocess.run(["sh", "-c", args[-1]], stdout=stdout, stderr=stderr)
+      return _run_rootfs_script(args[-1])
     elif args[:2] == ["ps", "-a"]:
       for c in containers:
         out.append(
@@ -428,6 +424,52 @@ class FakeSubprocess:
     )
     code, out, err = self.docker.call(list(argv[1:]), Path(cwd) if cwd else Path.cwd())
     return _Finished(argv, code, out + err)
+
+
+def _remove_path(path: Path) -> None:
+  if path.is_symlink() or path.is_file():
+    path.unlink()
+  elif path.is_dir():
+    shutil.rmtree(path)
+
+
+def _run_rootfs_script(script: str) -> tuple[int, str, str]:
+  # In-process stand-in for `kelso/lib/rootfs.py`'s throwaway alpine container.
+  lexer = shlex.shlex(script, posix=True, punctuation_chars=";")
+  lexer.whitespace_split = True
+  statements: list[list[str]] = [[]]
+  for token in lexer:
+    if token == ";":
+      statements.append([])
+    else:
+      statements[-1].append(token)
+  try:
+    for argv in statements:
+      if not argv or argv == ["set", "-e"]:
+        continue
+      if argv[:3] == ["rm", "-rf", "--"]:
+        for raw in argv[3:]:
+          _remove_path(Path(raw))
+      elif argv[:3] == ["cp", "-a", "--"] and len(argv) >= 5:
+        dest = Path(argv[-1])
+        for raw in argv[3:-1]:
+          src = Path(raw)
+          target = dest / src.name
+          if src.is_symlink():
+            os.symlink(os.readlink(src), target)
+          elif src.is_dir():
+            shutil.copytree(src, target, symlinks=True)
+          else:
+            shutil.copy2(src, target)
+      elif argv[0] == "find" and argv[-3:] == ["-mindepth", "1", "-delete"]:
+        for raw in argv[1:-3]:
+          for child in Path(raw).iterdir():
+            _remove_path(child)
+      else:
+        return 1, "", f"fake docker: unexpected rootfs script: {script}\n"
+  except OSError as exc:
+    return 1, "", f"{exc}\n"
+  return 0, "", ""
 
 
 def main() -> None:

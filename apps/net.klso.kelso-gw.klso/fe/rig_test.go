@@ -37,9 +37,6 @@ type rig struct {
 }
 
 func newRig(t *testing.T) *rig {
-	if _, err := exec.LookPath("uv"); err != nil {
-		t.Fatal("the controller runs with uv, which is not installed: https://docs.astral.sh/uv/")
-	}
 	// The controller's ports, held until it starts so nothing else takes them.
 	var held []net.Listener
 	var addrs, ports []string
@@ -56,7 +53,18 @@ func newRig(t *testing.T) *rig {
 		f.controller, f.admin = &url.URL{Scheme: "http", Host: addrs[0]}, &url.URL{Scheme: "http", Host: addrs[1]}
 	})}
 	logger, lines := testkit.Logger(t, "controller: ")
-	c := exec.Command("uv", "run", "--quiet", "python", "../tests/rig.py")
+	var c *exec.Cmd
+	if env := os.Getenv("UV_PROJECT_ENVIRONMENT"); env != "" {
+		if py := filepath.Join(env, "bin", "python"); func() bool { _, err := os.Stat(py); return err == nil }() {
+			c = exec.Command(py, "../tests/rig.py")
+		}
+	}
+	if c == nil {
+		if _, err := exec.LookPath("uv"); err != nil {
+			t.Fatal("the controller runs with uv, which is not installed: https://docs.astral.sh/uv/")
+		}
+		c = exec.Command("uv", "run", "--quiet", "python", "../tests/rig.py")
+	}
 	c.Dir = "../gw"
 	c.Env = append(os.Environ(),
 		"RIG_DATA="+r.data, "RIG_CONTROL="+r.control, "RIG_APP="+r.echo.url.Host,

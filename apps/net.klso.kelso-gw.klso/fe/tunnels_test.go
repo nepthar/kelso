@@ -16,6 +16,7 @@ import (
 )
 
 func TestExpiryRemovesRelayBlock(t *testing.T) {
+	t.Parallel()
 	w := newWays(t)
 	doc := w.doc("open.example.com")
 	doc.Rules = []ruleDoc{{ID: "short", When: whenDoc{Hosts: []string{"open.example.com"}}, ExpiresAt: new(time.Now().Add(2 * time.Second))}}
@@ -134,6 +135,7 @@ func TestRelayGateCounts(t *testing.T) {
 }
 
 func TestAdmissionFollowsTheConfig(t *testing.T) {
+	t.Parallel()
 	w := newWays(t)
 	relayed := func() map[string]any {
 		rs, _ := w.status()["relay"].(map[string]any)
