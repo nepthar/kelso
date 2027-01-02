@@ -590,7 +590,7 @@ def build_admin(gw) -> FastAPI:
       },
       "rows": [
         shown | {"met": r["met"], "match": r["match"]}
-        for shown, r in zip(_requests(rows), rows)
+        for shown, r in zip(_requests(rows), rows, strict=True)
       ],
     }
 

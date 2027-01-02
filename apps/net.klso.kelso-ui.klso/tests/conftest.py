@@ -64,8 +64,9 @@ def anon():
 
 
 @pytest.fixture
-def client(anon):
-  response = anon.post("/login", data={"password": PASSWORD, "next": "/"})
-  assert response.status_code == 303
-  frontdoor.general.count = 0
-  return anon
+def client():
+  with _client() as c:
+    response = c.post("/login", data={"password": PASSWORD, "next": "/"})
+    assert response.status_code == 303
+    frontdoor.general.count = 0
+    yield c

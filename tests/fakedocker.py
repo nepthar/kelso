@@ -435,17 +435,24 @@ def _remove_path(path: Path) -> None:
 
 def _run_rootfs_script(script: str) -> tuple[int, str, str]:
   # In-process stand-in for `kelso/lib/rootfs.py`'s throwaway alpine container.
-  lexer = shlex.shlex(script, posix=True, punctuation_chars=";")
-  lexer.whitespace_split = True
-  statements: list[list[str]] = [[]]
-  for token in lexer:
-    if token == ";":
-      statements.append([])
-    else:
-      statements[-1].append(token)
   try:
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=";")
+    lexer.whitespace_split = True
+    statements: list[list[str]] = [[]]
+    for token in lexer:
+      if token == ";":
+        statements.append([])
+      else:
+        statements[-1].append(token)
+    statements = [argv for argv in statements if argv]
+    if len(statements) > 1 and statements[0] != ["set", "-e"]:
+      return (
+        1,
+        "",
+        f"fake docker: multi-statement script must start with set -e: {script}\n",
+      )
     for argv in statements:
-      if not argv or argv == ["set", "-e"]:
+      if argv == ["set", "-e"]:
         continue
       if argv[:3] == ["rm", "-rf", "--"]:
         for raw in argv[3:]:
@@ -461,13 +468,17 @@ def _run_rootfs_script(script: str) -> tuple[int, str, str]:
             shutil.copytree(src, target, symlinks=True)
           else:
             shutil.copy2(src, target)
-      elif argv[0] == "find" and argv[-3:] == ["-mindepth", "1", "-delete"]:
+      elif (
+        argv[0] == "find"
+        and len(argv) >= 5
+        and argv[-3:] == ["-mindepth", "1", "-delete"]
+      ):
         for raw in argv[1:-3]:
           for child in Path(raw).iterdir():
             _remove_path(child)
       else:
         return 1, "", f"fake docker: unexpected rootfs script: {script}\n"
-  except OSError as exc:
+  except (OSError, ValueError) as exc:
     return 1, "", f"{exc}\n"
   return 0, "", ""
 

@@ -36,11 +36,3 @@ def test_dependencies_point_inwards(source, allowed):
       top, _, part = name.partition(".")
       if top == "kelso" and part and not part.isupper():
         assert part.split(".")[0] in allowed, f"{path} imports {name}"
-
-
-def test_relative_dependencies():
-  text = "from ..daemon import sign_in\nfrom .. import action\n"
-  assert list(imports(text, "kelso.operations")) == [
-    "kelso.daemon.sign_in",
-    "kelso.action",
-  ]

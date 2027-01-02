@@ -173,8 +173,10 @@ For the README, docs and UI.
 ## Reviewing a branch
 
 Review against the branch it was cut from (`devel` if it exists, else `main`).
-Read the changed code, not just the diff. Run the full suite (`./check.sh`)
-and report it: the exception to the token-budget rule. Look for, in order:
+Read the changed code, not just the diff. Run the unit suites (`./check.sh`)
+and report it: the exception to the token-budget rule. Also run `./check.sh
+docker` when the branch touches containers, restic, or image resolution. Look
+for, in order:
 
 1. **Bugs.**
 2. **Trust.** What can each part reach, and is that the least it needs? Say

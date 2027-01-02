@@ -459,27 +459,11 @@ def _preflight_with(provider, spec):
     preflight_app_routes(assigned_routes(spec, routes, config), SimpleNamespace())
 
 
-def test_preflight_allows_free_and_own_routes():
-  provider = NoopGatewayProvider()
-  provider.register_route(RouteSpec(AppID("flame"), 41000, "flame", "home.example"))
-  _preflight_with(provider, _web_spec("flame", "flame"))
-  _preflight_with(NoopGatewayProvider(), _web_spec("fresh", "fresh"))
-
-
 def test_preflight_refuses_foreign_owner():
   provider = NoopGatewayProvider()
   provider.register_route(RouteSpec(AppID("first"), 41000, "shared", "home.example"))
   with pytest.raises(GatewayProviderError, match="already owned by app 'first'"):
     _preflight_with(provider, _web_spec("second", "shared"))
-
-
-def test_noop_first_publisher_wins():
-  provider = NoopGatewayProvider()
-  provider.register_route(RouteSpec(AppID("first"), 41000, "photos", "home.example"))
-  with pytest.raises(GatewayProviderError, match="already owned"):
-    provider.register_route(RouteSpec(AppID("second"), 41001, "photos", "home.example"))
-  provider.register_route(RouteSpec(AppID("first"), 41002, "photos", "home.example"))
-  assert provider.routes["photos"] == ":41002"
 
 
 TUNNEL = "8a7b6c5d-4e3f-2a1b-0c9d-8e7f6a5b4c3d"

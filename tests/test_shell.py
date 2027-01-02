@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -175,10 +176,16 @@ def test_shells_open_on_the_admin_socket_and_loopback():
 def test_shell_closes_an_idle_session(running, client, monkeypatch):
   monkeypatch.setattr(shell, "IDLE_SECONDS", 0.05)
   stand_in(monkeypatch, "exec sleep 30")
-  with client.websocket_connect(URL) as ws:
-    out, closed = drain(ws)
+  previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+  started = time.monotonic()
+  try:
+    with client.websocket_connect(URL) as ws:
+      out, closed = drain(ws)
+  finally:
+    signal.signal(signal.SIGHUP, previous)
   assert closed.code == shell.IDLE
   assert b"idle" in out
+  assert time.monotonic() - started < 2.0
 
 
 def hangups(kelso_env) -> list[list[str]]:

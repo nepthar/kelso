@@ -957,3 +957,13 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
   assert card.opens.host == "notes.example.com"
   assert not card.others
   assert card_for(True).others[0].host == "admin-notes.example.com"
+
+
+def test_default_scrypt_cost_matches_production(monkeypatch):
+  from conftest import DEFAULT_SCRYPT_N
+
+  assert DEFAULT_SCRYPT_N == 2**14
+  monkeypatch.setattr(db, "SCRYPT_N", DEFAULT_SCRYPT_N)
+  salt = b"0123456789abcdef"
+  h1 = db._scrypt("secret", salt)
+  assert h1 == db._scrypt("secret", salt) and h1 != db._scrypt("other", salt)

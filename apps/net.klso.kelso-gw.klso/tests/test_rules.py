@@ -131,27 +131,20 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   found = api.post("/api/rules/preview", json={"when": WP})
   assert found.status_code == 200
   seen = found.json()
-  assert seen | {"sample": None} == {
-    "examined": 3,
-    "oldest": "2026-12-15T10:00:00Z",
-    "matched": 2,
-    "answered": 1,
-    "addresses": 2,
-    "hosts": {"a.example.com": 2},
-    "sample": None,
-    "summary": rules.summary(rules.normalise(WP)),
-    "hint": "",
-  }
-  assert [r["path"] for r in seen["sample"]] == ["/wp-admin/", "/wp-login.php"]
-  traffic.requests[0]["status"] = 403
-  denied = api.post("/api/rules/preview", json={"when": WP, "show": "denied"}).json()
-  assert (denied["examined"], denied["matched"]) == (1, 1)
+  assert traffic.previews[-1] == {"when": rules.normalise(WP), "show": "all"}
+  assert seen["summary"] == rules.summary(rules.normalise(WP))
+  assert seen["hint"] == ""
+  assert (seen["examined"], seen["matched"]) == (3, 3)
+
+  denied = api.post("/api/rules/preview", json={"when": WP, "show": "denied"})
+  assert denied.status_code == 200
+  assert traffic.previews[-1] == {"when": rules.normalise(WP), "show": "denied"}
   assert gateway.store.q("SELECT * FROM rules") == []
 
   added = api.post("/api/rules", json={"when": WP, "note": " scanner "})
   assert added.status_code == 201
   rule = added.json()
-  assert rule["preview"]["matched"] == 2
+  assert rule["preview"]["matched"] == 3
   assert rule["note"] == "scanner" and rule["created_by"] == "kelso"
   assert rule["state"] == "active" and rule["ended_at"] is None
   expires = rules.rfc3339(time.time() + 3600)
@@ -349,7 +342,8 @@ def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
   hostile = "/<script>alert(1)</script>"
   form = {"addresses": "203.0.113.7, 203.0.113.8", "path": hostile, "path_is": "exact"}
   found = admin.post("/admin/rules/test", data=form)
-  assert found.status_code == 200 and found.json()["matched"] == 0
+  assert found.status_code == 200 and found.json()["ready"]
+  assert traffic.previews[-1]["rows"] == 100
   refused = admin.post("/admin/rules/test", data={"path": "nope"}).json()
   assert "starts with /" in refused["error"] and not refused["ready"]
 

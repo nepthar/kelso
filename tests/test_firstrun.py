@@ -86,6 +86,7 @@ def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
   saved = []
   setup = Setup(WORDS, saved.append)
   httpd = serve(setup, "127.0.0.1", tmp_path)
+  assert (tmp_path / "key.pem").stat().st_mode & 0o777 == 0o600
   served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(2)])
   served.start()
   url = f"https://127.0.0.1:{httpd.server_port}/?code={setup.code}"

@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from kelso.lib.config import Config
 from kelso.lib.configflow import ConfigResponse
@@ -218,10 +218,13 @@ def certificate(folder: Path, host: str) -> tuple[Path, Path]:
     .not_valid_before(now - timedelta(minutes=5))
     .not_valid_after(now + timedelta(days=2))
     .add_extension(x509.SubjectAlternativeName([san]), critical=False)
+    .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+    .add_extension(
+      x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
+    )
     .sign(private, hashes.SHA256())
   )
   cert, key = folder / "cert.pem", folder / "key.pem"
-  cert.write_bytes(built.public_bytes(serialization.Encoding.PEM))
   key.write_bytes(
     private.private_bytes(
       serialization.Encoding.PEM,
@@ -229,6 +232,8 @@ def certificate(folder: Path, host: str) -> tuple[Path, Path]:
       serialization.NoEncryption(),
     )
   )
+  key.chmod(0o600)
+  cert.write_bytes(built.public_bytes(serialization.Encoding.PEM))
   return cert, key
 
 

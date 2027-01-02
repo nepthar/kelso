@@ -68,7 +68,6 @@ def _claim_socket_path(path: Path) -> None:
 
 def _bind_unix(path: Path) -> socket.socket:
   # uvicorn's own uds handling chmods the socket to 0666.
-  path.parent.mkdir(parents=True, exist_ok=True)
   _claim_socket_path(path)
   sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
   sock.bind(str(path))

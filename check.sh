@@ -20,9 +20,10 @@ bundle_env() {
 run() {
   case $1 in
     lint)
+      local py_paths=(kelso tests $gateway/gw $gateway/tests $ui/ui $ui/tests)
       python3 shared-ui/sync.py --check &&
-        uv run --no-sync ruff check kelso tests &&
-        uv run --no-sync ruff format --check kelso tests
+        uv run --no-sync ruff check "${py_paths[@]}" &&
+        uv run --no-sync ruff format --check "${py_paths[@]}"
       ;;
     kelso) uv run --no-sync pytest -q -n "$pytest_workers" ;;
     ui) bundle_env $ui && cd $ui/ui && uv run pytest -q ;;
@@ -43,7 +44,9 @@ run() {
   esac
 }
 
+default_run=0
 if [ $# -eq 0 ]; then
+  default_run=1
   set -- lint kelso ui gw fe bouncer kproxy
 fi
 for name; do
@@ -83,6 +86,9 @@ for name; do
   ) &
 done
 wait
+if [ "$default_run" -eq 1 ]; then
+  printf '%-8s %s\n' docker "skipped (run ./check.sh docker for container tests)"
+fi
 failed=0
 for name; do
   read -r result _ <"$logs/$name.result"

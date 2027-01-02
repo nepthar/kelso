@@ -700,6 +700,68 @@ def test_retry_a_relay_address_change_after_one_zone_refuses(
   assert ready.post(RELAY, data=new | {"address": "192.0.2.33:1235"}).is_redirect
 
 
+def test_cloudflare_call_redacts_invalid_token_and_reports_transport_errors():
+  secret = "bad-token\r\nX-Injected: 1"
+
+  def bad_header(method, path, token, body):
+    raise ValueError(f"Invalid header value {token!r}")
+
+  with pytest.raises(cloudflare.Failed) as raised:
+    asyncio.run(cloudflare.Cloudflare(secret, bad_header).zones())
+  assert secret not in str(raised.value)
+  assert "characters no token has" in str(raised.value)
+
+  def unreachable(method, path, token, body):
+    raise OSError("network down")
+
+  with pytest.raises(cloudflare.Failed, match="could not be reached: network down"):
+    asyncio.run(cloudflare.Cloudflare("tok", unreachable).zones())
+
+
+def test_cloudflare_http_transport_reads_ok_errors_and_caps_body(monkeypatch):
+  import http.server
+  import threading
+
+  seen = []
+
+  class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+      seen.append((self.path, self.headers.get("Authorization")))
+      if self.path == "/ok":
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"success": true, "result": []}')
+      elif self.path == "/err":
+        self.send_response(403)
+        self.end_headers()
+        self.wfile.write(
+          b'{"success": false, "errors": [{"code": 1, "message": "no"}]}'
+        )
+      else:
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"x" * ((1 << 20) + 128))
+
+    def log_message(self, *args):
+      pass
+
+  srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+  thread = threading.Thread(target=srv.serve_forever, daemon=True)
+  thread.start()
+  try:
+    monkeypatch.setattr(cloudflare, "API", f"http://127.0.0.1:{srv.server_port}")
+    status, body = cloudflare.transport("GET", "/ok", "tok-1", None)
+    assert status == 200 and b'"success": true' in body
+    status, body = cloudflare.transport("GET", "/err", "tok-1", None)
+    assert status == 403 and b'"message": "no"' in body
+    status, body = cloudflare.transport("GET", "/big", "tok-1", None)
+    assert status == 200 and len(body) == 1 << 20
+    assert seen[0] == ("/ok", "Bearer tok-1")
+  finally:
+    srv.shutdown()
+    srv.server_close()
+
+
 def test_self_signed_switch_address_and_removal_never_call_cloudflare(
   ready, gateway, fake_frontend, fake_cloudflare
 ):

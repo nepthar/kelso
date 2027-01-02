@@ -99,8 +99,11 @@ def digest(token):
   return hashlib.sha256(token.encode()).hexdigest()
 
 
+SCRYPT_N = 2**14
+
+
 def _scrypt(value, salt):
-  return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1)
+  return hashlib.scrypt(value.encode(), salt=salt, n=SCRYPT_N, r=8, p=1)
 
 
 # Runs on another thread: never touch the connection there, a transaction owns it.

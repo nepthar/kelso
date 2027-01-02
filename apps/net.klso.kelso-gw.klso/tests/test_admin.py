@@ -1641,7 +1641,9 @@ def test_the_connection_limit_is_set_with_the_relay(gateway, admin, fake_fronten
 
 
 def test_a_rule_being_written_does_not_keep_the_admin_signed_in(gateway, admin):
-  session = lambda: gateway.store.q("SELECT last_seen FROM admin_sessions")[0][0]
+  def session():
+    return gateway.store.q("SELECT last_seen FROM admin_sessions")[0][0]
+
   gateway.store.q("UPDATE admin_sessions SET last_seen = last_seen - 3600")
   before = session()
   assert admin.post("/admin/rules/test", data={}).status_code == 200
