@@ -42,10 +42,10 @@ def setup_mealie(gw, app_account="family"):
   return uid
 
 
-def forward_auth(client, host, cookie="", accept="text/html"):
+def forward_auth(client, host, cookie="", accept="text/html", uri="/recipes?x=1"):
   headers = {
     "x-forwarded-host": host,
-    "x-forwarded-uri": "/recipes?x=1",
+    "x-forwarded-uri": uri,
     "x-forwarded-proto": "https",
     "x-forwarded-for": "10.0.0.9",
     "accept": accept,
@@ -1241,7 +1241,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
 
   locked = post_password(visitor, start, PASSWORD, address="203.0.113.4")
   assert locked.status_code == 429 and "Try again in" in locked.text
-  for url in (start.headers["location"], f"https://{MEALIE_HOST}/.kelso/open"):
+  for url in (start.headers["location"], f"https://{MEALIE_HOST}/.kelso/callback"):
     page = visitor.get(url, headers=INTERNET)
     assert page.status_code == 429 and "Try again in" in page.text
   metrics = TestClient(gateway.metrics_app).get("/metrics").text

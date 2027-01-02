@@ -2192,15 +2192,33 @@ def test_a_change_says_what_it_does_before_it_is_saved(gateway, admin):
   assert grants_of(store, uid) and not store.route_settings(app, MEALIE_HOST).paused
 
 
-def test_all_domain_accounts(gateway, admin):
+def test_all_domain_accounts(gateway, admin, fake_frontend):
   add_mealie(gateway, auth=False)
   add_wiki(gateway)
   policy, store = gateway.policy, gateway.store
-  app = "net.klso.mealie"
-  uid = store.add_domain_account("john", "")
+  app, url = "net.klso.mealie", "/api/grants"
+  store.set_setting("internet_off", "")
   body = grant_body(MEALIE_HOST, "all", level="user")
+  assert "accounts added or activated later" in grant_test(admin, "create", **body)
+  inet = admin.post(url, json=grant_body(MEALIE_HOST, "all", scope="internet"))
+  assert inet.status_code == 201
+
+  def offered():
+    return next(
+      h["internet"] for h in fake_frontend.config["hosts"] if h["host"] == MEALIE_HOST
+    )
+
+  assert not offered()
+  assert (
+    admin.post(
+      "/admin/domain-accounts", data={"username": "john", "name": ""}
+    ).status_code
+    == 303
+  )
+  uid = store.one("SELECT id FROM domain_accounts WHERE username = 'john'")["id"]
+  assert offered()
+  assert admin.delete(f"{url}/{inet.json()['id']}").status_code == 200
   assert "Sign in as john" in grant_test(admin, "create", **body)
-  url = "/api/grants"
   assert admin.post(url, json=body | {"app_account": "admin"}).status_code == 400
   wiki = grant_body("wiki.example.com", "all", level="user", app="net.klso.wiki")
   assert admin.post(url, json=wiki).status_code == 400
@@ -2231,6 +2249,11 @@ def test_all_domain_accounts(gateway, admin):
   assert name(uid) == "john"
   grant_account(policy, app, MEALIE_HOST, uid, "chef")
   assert name(uid) == "chef"
+  store.set_active(jane, False)
+  assert "future accounts will not get this access" in grant_test(
+    admin, "delete", saved.json()["id"]
+  )
+  store.set_active(jane, True)
   assert admin.delete(f"{url}/{saved.json()['id']}").status_code == 200
   assert name(jane) is None and name(uid) == "chef"
 

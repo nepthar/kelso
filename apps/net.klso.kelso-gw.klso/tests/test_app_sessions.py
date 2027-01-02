@@ -283,6 +283,7 @@ def test_passing_through_leaves_an_old_app_session_to_the_sweep(
   [
     {"cookies": {"bad name": "v"}},
     {"cookies": {"__Host-kelso_gw_host": "v"}},
+    {"cookies": {HOME_HINT: "1"}},
     {"cookies": {"app": "caf\u00e9"}},
     {"cookies": {"app": "a\r\nSet-Cookie: x=y"}},
     {"cookies": {"app": 1}},

@@ -75,9 +75,20 @@ def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
 
 
 def test_open_header_app_discovers_home_identity(gateway, admin, visitor):
-  add_mealie(gateway, auth=False)
+  add_mealie(
+    gateway,
+    auth=False,
+    sign_in={
+      "kind": "header",
+      "header_names": ["X-Forwarded-User"],
+      "open_paths": ["/public/"],
+      "login_paths": ["/login"],
+    },
+  )
   body = grant_body(MEALIE_HOST, "all", level="user")
-  assert admin.post("/api/grants", json=body).status_code == 201
+  created = admin.post("/api/grants", json=body)
+  assert created.status_code == 201
+  gid = created.json()["id"]
   add_account(gateway.store, "johnny", "Johnny", PASSWORD)
   guest = forward_auth(visitor, MEALIE_HOST)
   assert guest.status_code == 200 and "x-forwarded-user" not in guest.headers
@@ -85,23 +96,68 @@ def test_open_header_app_discovers_home_identity(gateway, admin, visitor):
   signed = sign_in(visitor)
   hint = f"{web.HOME_HINT}={signed.cookies[web.HOME_HINT]}"
   assert "Domain=example.com" in signed.headers["set-cookie"]
+  # A browser signed in before the hint existed gets it on Home.
+  v_cookie = (
+    f"{gateway.web.visitor_cookie}={signed.cookies[gateway.web.visitor_cookie]}"
+  )
+  healed = visitor.get(f"{AUTH}/", headers={"cookie": v_cookie})
+  assert f"{web.HOME_HINT}=1" in healed.headers["set-cookie"]
+
   fetch = forward_auth(visitor, MEALIE_HOST, hint, accept="application/json")
   assert fetch.status_code == 200 and fetch.headers["cookie"] == ""
+  login_nav = forward_auth(visitor, MEALIE_HOST, hint, uri="/login")
+  assert login_nav.status_code == 302
+  assert "kelso-gw-count" not in login_nav.headers
+  assert "kelso-gw-login" not in login_nav.headers
+
   start = forward_auth(visitor, MEALIE_HOST, hint)
   assert start.status_code == 302
   sent = visitor.get(start.headers["location"])
   linked = visitor.get(
-    sent.headers["location"], headers={"cookie": state_cookie(start)}
+    sent.headers["location"], headers={"cookie": f"{hint}; {state_cookie(start)}"}
   )
   assert linked.headers["location"] == f"https://{MEALIE_HOST}/recipes?x=1"
+  assert not any(
+    c.startswith(f"{web.HOME_HINT}=") for c in linked.headers.get_list("set-cookie")
+  )
   cookie = f"{hint}; {web.HOST_COOKIE}={linked.cookies[web.HOST_COOKIE]}"
   allowed = forward_auth(visitor, MEALIE_HOST, cookie)
   assert allowed.headers["x-forwarded-user"] == "johnny"
   assert allowed.headers["cookie"] == ""
 
+  # Updating or deleting an All domain accounts grant clears host links.
+  assert (
+    admin.put(f"/api/grants/{gid}", json=body | {"level": "pass"}).status_code == 200
+  )
+  assert gateway.store.q("SELECT * FROM host_links") == []
+  assert admin.put(f"/api/grants/{gid}", json=body).status_code == 200
+  start2 = forward_auth(visitor, MEALIE_HOST, hint)
+  relinked = visitor.get(
+    visitor.get(start2.headers["location"]).headers["location"],
+    headers={"cookie": f"{hint}; {state_cookie(start2)}"},
+  )
+  assert gateway.store.q("SELECT * FROM host_links")
+  assert admin.delete(f"/api/grants/{gid}").status_code == 200
+  assert gateway.store.q("SELECT * FROM host_links") == []
+
+  # An App-only header route never redirects open paths to Home.
+  alice = add_account(gateway.store, "alice", "Alice", PASSWORD)
+  grant_account(gateway.policy, MEALIE, MEALIE_HOST, alice, "alice")
+  set_network(gateway.policy, MEALIE, MEALIE_HOST, scope="lan", grant="api")
+  public = forward_auth(visitor, MEALIE_HOST, hint, uri="/public/info")
+  assert public.status_code == 200 and "x-forwarded-user" not in public.headers
+
+  # Restore open + All domain accounts to verify stale hint clearing on sign-out.
+  set_network(gateway.policy, MEALIE, MEALIE_HOST, scope="lan", grant="pass")
   signed_out = post(visitor, "/sign-out")
   assert web.HOME_HINT in signed_out.headers["set-cookie"]
-  stale = forward_auth(visitor, MEALIE_HOST, cookie)
+  home_stale = visitor.get(f"{AUTH}/", headers={"cookie": hint})
+  assert "Max-Age=0" in home_stale.headers["set-cookie"]
+  stale = forward_auth(
+    visitor,
+    MEALIE_HOST,
+    f"{hint}; {web.HOST_COOKIE}={relinked.cookies[web.HOST_COOKIE]}",
+  )
   back = visitor.get(stale.headers["location"])
   assert back.headers["location"] == f"https://{MEALIE_HOST}/recipes?x=1"
   assert "Max-Age=0" in back.headers["set-cookie"]

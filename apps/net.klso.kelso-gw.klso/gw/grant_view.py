@@ -85,16 +85,16 @@ class GrantView:
     for and whether they are active. Anyone's come first."""
     found = {pair: [] for pair, _ in self.store.saved_access()}
     for row in self.store.grants():
-      anyone = row["account"] is None
+      group = row["account"] is None
       name = (
         "All domain accounts"
         if row["all_accounts"]
         else "Anyone"
-        if anyone
+        if group
         else row["username"]
       )
       found[row["app"], row["host"]].append(
-        (name, anyone or bool(row["active"]), from_row(row))
+        (name, group or bool(row["active"]), from_row(row))
       )
     return found
 
@@ -320,6 +320,13 @@ class GrantView:
     after = [g for g in saved if not old or g.id != old.id]
     if new in here:
       after.append(new)
+    nothing = (
+      "No active account changes now; applies to accounts added or activated later."
+      if account == "all" and new is not None
+      else "No active account changes now; future accounts will not get this access."
+      if account == "all"
+      else "No one's access changes."
+    )
     return self._preview(
       policy,
       (access, saved),
@@ -329,6 +336,7 @@ class GrantView:
       touched={n for x in here for n in NETWORKS[x.scope]},
       # Shown as it will be once the host is open, or a closed host hides it.
       open_as={"paused": False},
+      nothing=nothing,
     )
 
   def test_switch(self, app, host, *, paused: bool) -> Preview:

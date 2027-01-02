@@ -493,7 +493,7 @@ def redeclare(store, host, sign_in):
   store.put_route(*same, sign_in, row["made_by"])
 
 
-def add_mealie(gw: Gateway, auth: bool = True):
+def add_mealie(gw: Gateway, auth: bool = True, sign_in=None):
   gw.store.put_route(
     "mealie.example.com",
     "net.klso.mealie",
@@ -501,7 +501,7 @@ def add_mealie(gw: Gateway, auth: bool = True):
     "127.0.0.1",
     41003,
     "http",
-    MEALIE_SIGN_IN,
+    MEALIE_SIGN_IN if sign_in is None else sign_in,
     "kelso",
   )
   if not auth:

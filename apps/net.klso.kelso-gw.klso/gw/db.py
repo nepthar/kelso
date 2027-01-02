@@ -404,12 +404,11 @@ class Store:
       if gid is not None:
         self.delete_grant(gid)
       all_accounts = account == "all"
-      if all_accounts:
-        account = None
+      saved_account = None if all_accounts else account
       cur = self._conn.execute(
         "INSERT INTO grants (id, app, host, account, scope, level, app_account, all_accounts)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (gid, app, host, account, scope, level, app_account, all_accounts),
+        (gid, app, host, saved_account, scope, level, app_account, all_accounts),
       )
       self._grant_changed(app, host, account)
     return cur.lastrowid
@@ -420,11 +419,14 @@ class Store:
       if not row:
         return
       self.q("DELETE FROM grants WHERE id = ?", gid)
-      self._grant_changed(row["app"], row["host"], row["account"])
+      account = "all" if row["all_accounts"] else row["account"]
+      self._grant_changed(row["app"], row["host"], account)
 
   def _grant_changed(self, app, host, account):
     self.grants_version += 1
-    if account is None:
+    if account == "all":
+      self.end_host_links(app, host)
+    elif account is None:
       self.invalidate(host, app)
     else:
       self.end_host_links(app, host, account)

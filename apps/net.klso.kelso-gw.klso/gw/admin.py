@@ -1057,6 +1057,7 @@ def build_admin(gw) -> FastAPI:
       return _domain_accounts_page(request, str(e), 400, add=form)
     token = store.new_password_link(aid)
     _did("added and issued a set password link for", aid)
+    await gw.push()
     return _show_password_link(request, aid, token)
 
   @admin.post(ACCOUNTS + "/{aid}/password")

@@ -27,6 +27,7 @@ from policy import (
   Grant,
   GrantKey,
   HostPolicy,
+  Level,
   Network,
   decide,
 )
@@ -197,6 +198,8 @@ def build_visitor(gw) -> FastAPI:
     return host
 
   def _home_hint(response, signed_in):
+    if not store.sign_in_domain:
+      return
     response.set_cookie(
       web.HOME_HINT,
       "1" if signed_in else "",
@@ -279,6 +282,19 @@ def build_visitor(gw) -> FastAPI:
 
     r = _auth_request(request, hp)
     answer = decide(hp, r)
+    if (
+      isinstance(answer, Allow)
+      and r.web_navigating
+      and r.who.visitor is None
+      and not r.has_token
+      and hp.route.sign_in.sends_headers
+      and r.who.network in hp.identifies
+      and (grant := hp.grant_for(r.who))
+      and grant.level is Level.PASS
+      and request.cookies.get(web.HOME_HINT) == "1"
+    ):
+      back = f"{apps.origin(hp.host)}/{_uri(request).lstrip('/')}"
+      return _to_sign_in(request, hp.app, back, passive=True)
     match answer:
       case Allow(check_token=True):
         answer = await _check_token(request, hp, answer)
@@ -411,16 +427,6 @@ def build_visitor(gw) -> FastAPI:
   def _respond(request, hp, r, answer: Allow | Deny) -> Response:
     navigating = _navigating(request)
     match answer:
-      case Allow() if (
-        navigating
-        and r.who.visitor is None
-        and not r.has_token
-        and hp.route.sign_in.sends_headers
-        and r.who.network in hp.identifies
-        and request.cookies.get(web.HOME_HINT) == "1"
-      ):
-        back = f"{apps.origin(hp.host)}/{_uri(request).lstrip('/')}"
-        response = _to_sign_in(request, hp.app, back, passive=True)
       case Allow(headers):
         response = Response(status_code=200, headers=headers)
       case Deny(sign_in=True) if navigating:
@@ -572,7 +578,7 @@ def build_visitor(gw) -> FastAPI:
       return response
     cookies = outcome.cookies or {}
     for name in request.cookies:
-      if name != app_web.host_cookie and name not in cookies:
+      if name not in (app_web.host_cookie, web.HOME_HINT) and name not in cookies:
         response.delete_cookie(name, path="/", secure=True)
     # Not "cookies": that clears the whole domain's, the sign-in host's included.
     response.headers["Clear-Site-Data"] = '"storage"'
@@ -648,7 +654,7 @@ def build_visitor(gw) -> FastAPI:
     session = _visitor_session(request)
     if session:
       return _own_page(request, session, error, status)
-    return app_web.page(
+    response = app_web.page(
       request,
       "home.html",
       status,
@@ -657,10 +663,13 @@ def build_visitor(gw) -> FastAPI:
       error=error,
       saved=SAVED.get(request.query_params.get("saved", ""), ""),
     )
+    if request.cookies.get(web.HOME_HINT):
+      _home_hint(response, False)
+    return response
 
   def _own_page(request, session, error="", status=200, settings=False, setup=None):
     aid = session["domain_account_id"]
-    return app_web.page(
+    response = app_web.page(
       request,
       "own.html",
       status,
@@ -675,6 +684,9 @@ def build_visitor(gw) -> FastAPI:
       error=error,
       saved=SAVED.get(request.query_params.get("saved", ""), ""),
     )
+    if request.cookies.get(web.HOME_HINT) != "1":
+      _home_hint(response, True)
+    return response
 
   @visitor.get("/")
   async def sign_in_home(request: Request):
