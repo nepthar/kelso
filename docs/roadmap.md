@@ -18,42 +18,84 @@ box means the end-to-end result still needs confirmation.
   on a clean machine, pastes one command, finishes in the browser and
   starts an app. Try Ubuntu Server and Raspberry Pi OS over SSH with
   password-prompting sudo.
-- [ ] **Trusted HTTPS.** A new operator follows the [gateway guide](../apps/net.klso.kelso-gw.klso/README.md)
+- [x] **Trusted HTTPS.** A new operator follows the [gateway guide](../apps/net.klso.kelso-gw.klso/README.md)
   to add a domain, use a Cloudflare DNS token limited to its zone and
   obtain a certificate. A second LAN device opens the intended app over
   HTTPS without a warning. The operator supplies the domain and account.
-- [ ] **Unattended restart.** Reboot a populated host. Check the gateway,
+
+  Passed 2027-01-01 on a disposable Ubuntu host with the relay on a public
+  VPS, on #209 before it merged as `17ead06`. Add domain obtained a Let's Encrypt
+  certificate for a new wildcard name in 12 seconds and set its CAA
+  record. A second LAN machine and a browser opened an app on the sign-in
+  domain with no warning. The first tries set up the wrong name, which
+  #209 fixed.
+- [x] **Unattended restart.** Reboot a populated host. Check the gateway,
   operator UI, services, restricted apps and their proxies. Open the UI
   and an app by hostname without republishing routes by hand. An app
   deliberately stopped stays stopped. Repeat after restarting Docker
   while the host stays up.
 
+  Passed 2027-01-02 on that host, on #209 before it merged. After a reboot the
+  gateway, operator UI, a restricted app with its proxy and their routes
+  answered in about a minute, and a stopped app stayed stopped. A Docker
+  restart first left everything down until kelsod was restarted by hand.
+  With #209's kelsod unit, installed by `kelso system service`, a Docker
+  restart and a stop then start each recovered in about 40 seconds. Not
+  rerun on that unit: the reboot, and a stopped app across a Docker
+  restart.
+
 ### Hand an app to the operator
 
-- [ ] **Develop from public instructions.** Give a fresh agent the
+- [x] **Develop from public instructions.** Give a fresh agent the
   [workstation guide](../kelso/agent_help/workstation.md) and access to
   public help only. It builds an app with `kelso start --dev`, edits it
   and shows that a saved entry survives a restart without host access.
-- [ ] **Publish in about five minutes.** With the host and domain ready,
+
+  Passed 2027-01-01 on a Mac workstation at `e00e06c`. A fresh agent with
+  only `kelso agent-help` built a notes app from Comments, edited it and
+  kept an entry across two restarts in about 90 seconds. It noted that
+  `kelso restart` returns before the app answers and that `kelso doctor`
+  reports kelsod as a problem on a Mac.
+- [x] **Publish in about five minutes.** With the host and domain ready,
   time the operator's hands-on work using the [deployment guide](../kelso/agent_help/write-app.md).
   Review access, supply settings, deploy and return a working LAN-only
   HTTPS link. Save an entry on the host and identify its first backup.
-- [ ] **Deploy again.** Change the version and one permission. The
+
+  Passed 2027-01-01, workstation `e00e06c` to that host. From `kelso deploy` to
+  a verified LAN-only HTTPS link took 43 seconds, with `route.main` set by
+  hand as the guide says. An entry was saved and the first backup taken.
+- [x] **Deploy again.** Change the version and one permission. The
   operator can see the access change before the app stops. Decline once
   and verify the old app still works. Deploy again, accept, then check the
   saved entry, the link, the effective access and the update backup ID.
-- [ ] **Recover a known point in time.** Let a scheduled backup run and
+
+  Passed 2027-01-01 on that host, in a terminal. The access change was shown
+  before the stop, declining left the old version running with its entry,
+  and accepting updated it with an update backup. Without a terminal the
+  same deploy added an outbound host with no question.
+- [x] **Recover a known point in time.** Let a scheduled backup run and
   record its ID, time, version and included volumes. Verify the app came
   back. Add another entry, then stop the app, restore that scheduled
   backup and start it. Through the same HTTPS link, verify the earlier
   entry is present and the later one is absent. Check the restored
   settings and identify the pre-restore backup.
 
+  Passed 2027-01-01 on that host. A scheduled backup took all four apps and
+  they came back. After a later entry, stop, restore and start, the HTTPS
+  link showed the earlier entry and not the later one, with settings kept
+  and a pre-restore backup listed. The schedule was moved by hand to run
+  it sooner.
+
 ### Share the app and release
 
-- [ ] **Household use.** A household member signs in at
+- [x] **Household use.** A household member signs in at
   `home.<sign-in domain>`, finds their apps and uses one. Check a second
   account without the grant, then sign out and verify access ends.
+
+  Passed 2027-01-02 on that host in a browser, on #209 before it merged. A
+  member with a Local grant found the app at `home.<domain>`, opened it
+  and saved an entry. A second account saw no such app and got 403 at its
+  link. After sign-out the link asked for sign-in again.
 - [ ] **Internet access.** Exercise each [documented way in](../apps/net.klso.kelso-gw.klso/README.md#the-lan-and-the-internet)
   from outside the LAN. For direct connections, Bouncer and Cloudflare
   Tunnel, check a signed-in visit, a private hostname and turning access
