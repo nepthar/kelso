@@ -5,7 +5,9 @@ preview without the host's address, an account on it or anyone's SSH key.
 
 ## Install the tool
 
-Check `kelso --version` first. If installed, run `kelso agent-help` and
+Check `kelso --version` first. If the command is not found, try
+`~/.local/bin/kelso --version`: uv installs it there, and a shell may not
+have that folder on its path. If either works, run `kelso agent-help` and
 skip the installation. Otherwise check for Git 2.25+, uv and Docker Engine 28+
 with Compose and Buildx.
 On a Mac, start Docker Desktop first. On Ubuntu, follow the prerequisites

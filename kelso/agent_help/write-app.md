@@ -15,8 +15,12 @@ kelso repo add github://nepthar/kelso/demo-apps --name demos
 
 These paths assume the repo is named `demos`. Adapt the source path if
 it was added under a different name. Copy the Comments demo to a **new**
-folder. If the destination already exists, pick another name. The folder name gives the app its id. Keep that id through
-future edits so Kelso can find the same data.
+folder. If the destination already exists, pick another name. The folder
+name gives the app its id. Keep that id through future edits so Kelso can
+find the same data. To change what people see, set `display_name` in
+`[app]` and the address with `kelso config <app> subdomain=NAME`, and
+leave the folder alone. A renamed folder is a new app with empty data,
+and the old one's data and settings stay behind.
 
 ```bash
 cd "$(kelso root)/repos/local"
@@ -37,7 +41,9 @@ database as a second `[run.<unit>]` container with its own `data` volume.
 Keep tool output, virtual environments and secrets out of the source folder.
 Pin image versions. If the app needs packages, lock their versions and make
 sure it can start with an empty cache. See `kelso agent-help restricted`
-for connections and `kelso agent-help manifest` for all the keys.
+for connections. The copied manifest is all a simple web app needs.
+`kelso agent-help manifest` is the reference for every key. Look up the
+section you need there and skip the rest.
 
 A shared app with a single web page needs only its `main` route. The gateway
 can ask people to sign in without any support from the app. Read

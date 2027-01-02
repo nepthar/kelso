@@ -27,8 +27,8 @@ Read these first when building an app for an existing host:
 
 | If you're here for | Read | Section |
 | --- | --- | --- |
-| The example app's files | [manifest.toml](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/manifest.toml), [app/server.py](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/app/server.py) | |
-| Every manifest key: images, start command, ports, settings | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[app]`, `[run.<unit>]`, `[config]` and `[adv_config]` |
+| The smallest working manifest for a web app, and its server | [manifest.toml](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/manifest.toml), [app/server.py](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/app/server.py) | |
+| Looking up one manifest key. A 900-line reference: read only the section you need | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[app]`, `[run.<unit>]`, `[config]` and `[adv_config]` |
 | Compiling source or running a build step on startup | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | Compiling the app's own source |
 | Where data lives and what survives a redeploy | [docs/volumes.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/volumes.md) | The kinds |
 | How the app gets its address and name | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[run.<unit>.routes.<name>]`; `subdomain` under App options |

@@ -88,10 +88,10 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   else:
     raise Refused(
       f"{host} already has {app} loaded from {was}. Nothing was copied.\n"
-      f"If this is the same app and you want to deploy your version, remove it "
-      f"on {host} first with `kelso rm --purge {app}`, which deletes its data "
-      f"and config.\n"
-      f"If this is a different app, give yours another app id."
+      f"If this is a different app, give yours another app id.\n"
+      f"If this is the same app and the operator wants your version in its "
+      f"place, they remove it on {host} first with `kelso rm --purge {app}`, "
+      f"which deletes its data and config."
     )
 
   logger.info(f"Copying {source.name} to {host}:{dest}")
