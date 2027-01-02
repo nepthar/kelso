@@ -47,9 +47,9 @@
     {% for dns in (d.web_dns, d.lan_dns) %}
     <td class="wrap">
       {% if not dns or not dns.name %}<span class="muted">Not looked up yet</span>
-      {% elif dns.addresses %}<span class="mono">{{ dns.addresses | join(", ") }}</span><span class="sub">{{ dns.name }}</span>
+      {% elif dns.addresses %}{% for address in dns.addresses %}<div class="mono">{{ address }}</div>{% endfor %}
       {% elif dns.error %}{{ status("Lookup failed", "attention", dns.name ~ ": " ~ dns.error) }}
-      {% else %}<span class="muted">No address</span><span class="sub">{{ dns.name }}</span>{% endif %}
+      {% else %}<span class="muted">No address</span>{% endif %}
       {% if loop.first and d.drift %}<div>{{ status("Not set up", "danger", "Public DNS does not answer with the relay's address for this name, so visitors from the internet do not reach the relay. Use Rewrite DNS records, in this row, to fix the wildcard.") }}</div>{% endif %}
     </td>
     {% endfor %}
@@ -198,7 +198,7 @@
 
 {% block dialogs %}
 <dialog id="domain-dialog" class="modal" aria-labelledby="domain-title">
-  <header class="card-head"><h2 id="domain-title">Add a new domain</h2>{% if not self_signed %}<span class="card-note">Step 1 of 2</span>{% endif %}</header>
+  <header class="card-head"><h2 id="domain-title">Add a new domain</h2>{% if not self_signed %}<span class="card-note">Step 1 of 3</span>{% endif %}</header>
   {% if self_signed %}
   <form method="post" action="/admin/domains" autocomplete="off">
   <div class="modal-body fields">

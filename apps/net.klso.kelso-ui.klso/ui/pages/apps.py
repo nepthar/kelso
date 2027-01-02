@@ -142,6 +142,44 @@ def volume_rows(app):
   return list(rows.values())
 
 
+SIGN_IN_PARTS = {
+  "web": "signing in with linked accounts via web",
+  "client": "API clients with a token the app accepts",
+  "login_paths": "the app's own sign-in paths, rate-limited by the gateway",
+}
+
+
+def sign_in_status(parts):
+  """(text, kind, popup) for one route, from the parts of sign-in it declares.
+  Paths that only skip gateway sign-in are not support for it."""
+  if "web" in parts or "client" in parts:
+    have = [says for part, says in SIGN_IN_PARTS.items() if part in parts]
+    popup = "This route supports:\n" + "\n".join(f"- {says}" for says in have)
+    return "Supports sign in", "ok", popup
+  skips = "Some of its paths skip gateway sign-in. See the Access card."
+  return "Sign in not supported", "", skips if parts else ""
+
+
+def access_items(app):
+  """The access card without the line that says how web sign-in works, and with
+  every way past gateway sign-in folded into one item."""
+  items, folded = [], None
+  for item in app.get("access") or []:
+    if item.get("category") != "Sign-in":
+      items.append(item)
+    elif item.get("level") != "info":
+      if folded is None:
+        folded = {
+          "category": "Sign-in",
+          "level": item["level"],
+          "summary": "Some requests skip gateway sign-in",
+          "details": [],
+        }
+        items.append(folded)
+      folded["details"].append(item["summary"])
+  return items
+
+
 def running_units(app):
   return [u["name"] for u in app.get("units") or [] if u.get("state") == "running"]
 
@@ -168,10 +206,16 @@ def detail(page: PageDep, app_id: str):
     back="/apps",
     app=app,
     addresses=[
-      (r.get("name"), route_address(r), bool(r.get("admin")))
+      (
+        r.get("name"),
+        route_address(r),
+        bool(r.get("admin")),
+        sign_in_status(r.get("sign_in") or []),
+      )
       for r in app.get("routes") or []
       if route_address(r)
     ],
+    access=access_items(app),
     ports=port_rows(app),
     volumes=volume_rows(app),
     running=running_units(app),

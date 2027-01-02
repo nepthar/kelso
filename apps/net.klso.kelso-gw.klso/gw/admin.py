@@ -44,7 +44,7 @@ BOUNCER = "apps/net.klso.kelso-gw.klso/fe/bouncer"
 KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
 KELSO_COMMIT = re.compile(r"[0-9a-f]{40}")
 ACCOUNTS = "/admin/domain-accounts"
-# How long a token entered in Add domain is held for its second step.
+# How long a token entered in Add domain is held for the steps after it.
 OFFER_SECONDS = 600
 LISTS = ("addresses", "hosts", "methods")
 # See visitorHeader in fe/control.go.
@@ -906,9 +906,9 @@ def build_admin(gw) -> FastAPI:
     try:
       if domain not in store.domains:
         raise ValueError("Choose one of this gateway's domains.")
-      if not apps.host_ok(sub, domain):
+      if "." in sub or not apps.host_ok(sub, domain):
         raise ValueError(
-          "A name is letters, digits and dashes, such as nas or tv.media."
+          "A name is letters, digits and dashes, such as nas or tv-media."
         )
       if (nearest := store.domain_of(host)) != domain:
         raise ValueError(
@@ -1362,9 +1362,11 @@ def build_admin(gw) -> FastAPI:
     prefix: str,
     relay: bool,
     confirmed: str | None = None,
+    *,
+    check: bool = True,
   ):
-    """Step two of Add domain: what setting up the chosen name would change,
-    done too if confirmed is the digest of it."""
+    """Add domain after the token: the form for a name, then with check what
+    setting it up would change, done too if confirmed is the digest of it."""
     ends, token, zones = offers.get(offer, (0, "", []))
     if ends < time.time():
       offers.pop(offer, None)
@@ -1382,6 +1384,7 @@ def build_admin(gw) -> FastAPI:
       "zones": zones,
       "zone": zone,
       "prefix": prefix,
+      "replaces": False,
     }
 
     def page(error="", status=200, **context):
@@ -1394,6 +1397,8 @@ def build_admin(gw) -> FastAPI:
       )
 
     held = next((z for z in zones if z.name == zone), None)
+    if not check:
+      return page()
     if held is None:
       return page("Choose one of the token's zones." if zone else "")
     name = f"{prefix}.{zone}" if prefix else zone
@@ -1438,9 +1443,14 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/domains/new/{offer}")
   async def new_domain(
-    request: Request, offer: str, zone: str = "", prefix: str = "", relay: bool = False
+    request: Request,
+    offer: str,
+    zone: str = "",
+    prefix: str = "",
+    relay: bool = False,
+    check: bool = False,
   ):
-    return await _new_domain_page(request, offer, zone, prefix, relay)
+    return await _new_domain_page(request, offer, zone, prefix, relay, check=check)
 
   @admin.post("/admin/domains/new/{offer}")
   @dns_change

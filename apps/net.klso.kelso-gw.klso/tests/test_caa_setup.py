@@ -329,9 +329,9 @@ def test_add_domain_sets_the_record_then_waits_for_the_certificate(
   fake_cloudflare.zones = ("example.com", "other.org")
   step = ready.post("/admin/domains/token", data={"token": "tok-2"})
   page = step.headers["location"]
-  # Two zones, so one is chosen before anything is shown.
+  # A name is chosen before anything is shown.
   assert "press OK" not in check_page(ready, page).text
-  shown = check_page(ready, f"{page}?zone=other.org")
+  shown = check_page(ready, f"{page}?zone=other.org&check=true")
   assert acts(shown) == ["Add"] and "tok-2" not in shown.text
   assert fake_cloudflare.batches == [] and not gateway.setting_up
 
@@ -409,7 +409,7 @@ def test_an_add_domain_step_is_done_once(ready, gateway, fake_cloudflare, monkey
     return step.headers["location"]
 
   page, chosen = offered(), {"zone": "example.com", "prefix": "lab"}
-  shown = check_page(ready, f"{page}?zone=example.com&prefix=lab")
+  shown = check_page(ready, f"{page}?zone=example.com&prefix=lab&check=true")
   digest = re.search(r'name="plan" value="(\w+)"', shown.text).group(1)
   second = []
 
@@ -463,7 +463,7 @@ def test_add_domain_says_what_is_wrong_with_a_token_or_a_choice(
   page = step.headers["location"]
   stale = ready.post(page, data={"zone": "example.com", "prefix": "lab", "plan": "old"})
   assert stale.status_code == 409 and fake_cloudflare.batches == []
-  other = ready.get(f"{page}?zone=other.org")
+  other = ready.get(f"{page}?zone=other.org&check=true")
   assert "Choose one of the token" in other.text
   # A CAA record names the account, so there is no adding a domain before it.
   fake_frontend.acme_account = ""
@@ -553,12 +553,12 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   step = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
   assert "Use Relay?" not in ready.get(step.headers["location"]).text
   assert ready.post(RELAY, data=IPS).is_redirect
-  assert "Use Relay?" in ready.get(step.headers["location"]).text
-  preview = ready.get(
-    step.headers["location"], params={"prefix": "lab", "relay": "true"}
-  )
+  named = ready.get(step.headers["location"]).text
+  assert "Use Relay?" in named and 'name="plan"' not in named
+  lab = {"zone": "example.com", "prefix": "lab", "check": "true"}
+  preview = ready.get(step.headers["location"], params=lab | {"relay": "true"})
+  assert 'name="prefix" value="lab"' in preview.text and "<select" not in preview.text
   assert "CF Universal SSL: on" in preview.text and cf.ssl["example.com"]
-  assert "entire example.com zone" in preview.text
   assert set_up_domain(ready, "example.com", "lab", relay=True).is_redirect
   assert not cf.ssl["example.com"]
   [batch] = cf.batches
@@ -566,6 +566,14 @@ def test_add_rewrite_change_and_remove_share_the_dns_plan(
   fake_frontend.certificates = [certificate("*.lab.example.com")]
   asyncio.run(gateway.sync_frontend())
   assert store.domains["lab.example.com"].relay
+  again = ready.post("/admin/domains/token", data={"token": DNS_TOKEN})
+  kept = ready.get(again.headers["location"], params=lab).text
+  assert "keeps its relay setting" in kept and "Replaces the one kept" in kept
+  digest = re.search(r'name="plan" value="([0-9a-f]+)"', kept).group(1)
+  typed = {"zone": "example.com", "prefix": "other", "plan": digest}
+  unseen = ready.post(again.headers["location"], data=typed)
+  assert unseen.status_code == 409 and "Set up other.example.com" in unseen.text
+  assert "other.example.com" not in gateway.setting_up
   assert agree(ready, SWITCH, {"enabled": "true"}).is_redirect
   key = next(k for k, r in cf.addresses.items() if r["name"] == "*.example.com")
   cf.addresses[key]["content"] = "192.0.2.99"

@@ -387,35 +387,39 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
 ):
   data = {
     "domain": "example.com",
-    "subdomain": "TV.media",
+    "subdomain": "TV-media",
     "address": "10.0.0.20",
     "port": "5001",
     "scheme": "https",
   }
   assert admin.post("/admin/routes", data=data).status_code == 303
-  row = gateway.store.route("tv.media.example.com")
+  row = gateway.store.route("tv-media.example.com")
   assert (row["app"], row["address"], row["port"]) == (
-    "route:tv.media",
+    "route:tv-media",
     "10.0.0.20",
     5001,
   )
   [host] = fake_frontend.config["hosts"]
   assert host == {
-    "host": "tv.media.example.com",
-    "revision": gateway.store.revisions["tv.media.example.com"],
+    "host": "tv-media.example.com",
+    "revision": gateway.store.revisions["tv-media.example.com"],
     "blocked": False,
-    "app": "route:tv.media",
+    "app": "route:tv-media",
     "paused": False,
     "upstream": "https://10.0.0.20:5001",
     "take": [],
     "internet": False,
   }
-  assert anyone_grants(gateway.store, "route:tv.media", "tv.media.example.com") == {}
-  assert "https://10.0.0.20:5001" in admin.get("/admin/apps/tv.media.example.com").text
+  assert anyone_grants(gateway.store, "route:tv-media", "tv-media.example.com") == {}
+  assert "https://10.0.0.20:5001" in admin.get("/admin/apps/tv-media.example.com").text
 
-  assert admin.post("/admin/routes", data=data).status_code == 400
+  again = admin.post("/admin/routes", data=data)
+  assert again.status_code == 400 and "already goes to" in again.text
+  nested = admin.post("/admin/routes", data=data | {"subdomain": "tv.media"})
+  assert nested.status_code == 400 and "such as nas or tv-media" in nested.text
+  assert gateway.store.route("tv.media.example.com") is None
   taken = api.put(
-    "/api/routes/tv.media.example.com",
+    "/api/routes/tv-media.example.com",
     json={
       "app": "net.klso.tv",
       "domain": "example.com",
@@ -426,16 +430,16 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
   assert taken.status_code == 409
 
   set_network(
-    gateway.policy, "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
+    gateway.policy, "route:tv-media", "tv-media.example.com", scope="lan", grant="pass"
   )
   assert (
     admin.post(
       "/admin/routes/delete",
-      data={"app": "route:tv.media", "host": "tv.media.example.com"},
+      data={"app": "route:tv-media", "host": "tv-media.example.com"},
     ).status_code
     == 303
   )
-  assert gateway.store.route("tv.media.example.com") is None
+  assert gateway.store.route("tv-media.example.com") is None
   assert fake_frontend.config["hosts"] == []
   assert not gateway.store.saved_access()
 
@@ -1367,7 +1371,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   page = admin.get("/admin/settings").text
   assert 'status ok" title="Until 2027-03-01"><span class="mark"></span>Ready' in page
   assert 'status ok"><span class="mark"></span>Present' in page
-  assert "203.0.113.7</span>" in page and "No address" in page
+  assert "203.0.113.7</div>" in page and "No address" in page
   assert '<span class="mark"></span>Relay connected' in page
   assert 'data-open="caa-example.com">View</button>' in page
   assert '<dialog id="caa-example.com"' in page
@@ -1867,7 +1871,7 @@ def test_a_domain_under_another_takes_no_route_from_it(
   assert refused.status_code == 400 and "is under lab.example.com" in refused.text
   form = {
     "domain": "example.com",
-    "subdomain": "b.lab",
+    "subdomain": "lab",
     "address": "10.0.0.2",
     "port": "80",
   }

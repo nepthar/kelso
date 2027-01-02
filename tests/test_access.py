@@ -284,3 +284,26 @@ ports = { dns = { port = "53/udp" } }
     ("run", "main", "compose", "privileged"),
     ("run", "main", "ports", "dns"),
   }
+
+
+def test_a_route_view_names_the_parts_of_sign_in_it_declares():
+  from kelso.lib.manifest import SignInEntry, sign_in_of
+  from kelso.lib.views import _sign_in_parts
+
+  def parts(**entry):
+    return _sign_in_parts(sign_in_of(SignInEntry(**entry)))
+
+  assert _sign_in_parts(None) == []
+  assert parts(user_header="X-User") == ["web"]
+  # Immich's shape: paths past the gateway, and no sign-in through it.
+  assert parts(open_paths=["/api/"], login_paths=["/api/auth/login"]) == [
+    "login_paths",
+    "open_paths",
+  ]
+  everything = parts(
+    user_header="X-User",
+    open_paths=["/public"],
+    login_paths=["/login"],
+    check={"path": "/me", "headers": ["X-Token"]},
+  )
+  assert everything == ["web", "client", "login_paths", "open_paths"]

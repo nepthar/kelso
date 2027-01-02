@@ -72,8 +72,8 @@
 {% endif %}
 {% if addresses %}
 <div class="scroll"><table class="addresses"><tbody>
-{% for route, url, admin in addresses %}
-<tr><td class="key">{{ route }}</td><td>{{ out(url) }}{% if admin %} {{ tag('admin', title='An admin route: not published by default') }}{% endif %}</td></tr>
+{% for route, url, admin, sign_in in addresses %}
+<tr><td class="key">{{ route }}</td><td>{{ out(url) }}{% if admin %} {{ tag('admin', title='An admin route: not published by default') }}{% endif %}</td><td>{{ status(*sign_in) }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% endif %}
@@ -82,7 +82,7 @@
   the mode, and a manifest that asked for another mode is noted under it. -#}
 {% set manifest_mode = net.manifest_mode if net else none %}
 {% call card('Access card') %}
-<div class="card-body">{{ access_card(app.get('access')) }}</div>
+<div class="card-body">{{ access_card(access) }}</div>
 {% if manifest_mode and mode and manifest_mode != mode %}
 <p class="card-foot">The manifest asks for network {{ tag(manifest_mode) }}; overridden to {{ tag(mode) }} under Configuration, Options.</p>
 {% endif %}

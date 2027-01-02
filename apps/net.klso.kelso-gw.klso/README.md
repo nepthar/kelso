@@ -33,16 +33,17 @@ kelso start kelso-gw
 ```
 
 The gateway starts with no domain and serves only its admin page. Open [it](#the-admin-page),
-the app's `main` route, and on Settings choose **Add domain**. It takes two
+the app's `main` route, and on Settings choose **Add domain**. It takes three
 steps:
 
 1. Paste [a Cloudflare token for the domain's zone](#a-dns-token-for-one-zone).
 2. Choose the zone, with a prefix such as `apps` to use `apps.example.com` and
-   leave the rest of the zone alone. The page shows where public DNS points
-   now and which CAA records it would add, change and remove. If you saved
-   a relay address, choose **Use Relay?** and press **Check** to include
-   its wildcard address records in the preview. Nothing is
-   written until you press **OK**.
+   leave the rest of the zone alone. If you saved a relay address, choose
+   **Use Relay?** to point the domain's wildcard address records at it.
+   Press **Next**.
+3. The page names the domain and shows where public DNS points now and
+   which records it would add, change and remove. **Back** changes the
+   name. Nothing is written until you press **OK**.
 
 On OK the gateway sets the domain's CAA record, so that only its own account
 with Let's Encrypt can get certificates for the domain, then asks for the
@@ -83,8 +84,8 @@ select **Internet** when sharing each app you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
-destination's certificate is not checked. A name may be nested, such as
-`tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
+destination's certificate is not checked. A name is one label, such as
+`tv-media`, not a nested one such as `tv.media`.
 
 ### Several domains
 
@@ -366,7 +367,7 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-The sidebar groups Apps, People and Status under **Gateway** and All Grants, Live, Rules,
+The sidebar groups Status, Apps and People under **Gateway** and All Grants, Live, Rules,
 Settings and Manual under **Advanced**.
 
 - **Apps** opens first. Each hostname has its own row with local and internet

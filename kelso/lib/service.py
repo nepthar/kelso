@@ -18,6 +18,10 @@ UNIT_TEMPLATE = """\
 [Unit]
 Description=Kelso admin daemon
 After=docker.service
+# Docker stops every container when it stops. PartOf takes kelsod down with
+# it, and docker.service under WantedBy starts it again, so the apps come
+# back the way they do at boot. A package upgrade stops and starts Docker.
+PartOf=docker.service
 
 [Service]
 Type=simple
@@ -27,7 +31,7 @@ Environment="KELSO_ROOT={root}"
 Restart=on-failure
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target docker.service
 """
 
 ACTIVATE = (

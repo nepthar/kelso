@@ -1004,6 +1004,19 @@ def test_an_app_card_offers_an_update_on_its_version(client, fake):
   assert '<span class="mono">0.6.0</span>' in cards["kelso-ui"]
 
 
+def test_an_app_card_says_when_a_restart_is_required(client, fake, monkeypatch):
+  (ui,) = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  assert ">restart required</button>" not in client.get("/apps").text
+  monkeypatch.setitem(ui, "lists", [*ui["lists"], "attention", "needs_restart"])
+  cards = _tiles(client.get("/apps").text)
+  note = (
+    cards["kelso-ui"].split(">restart required</button>")[0].rsplit("<button", 1)[1]
+  )
+  assert 'class="job-open tile-update"' in note
+  assert 'data-action="Restart"' in note and 'data-verb="restart"' in note
+  assert ">restart required</button>" not in cards["immich"]
+
+
 def test_an_app_card_offers_a_newer_image_and_needs_attention(
   client, fake, monkeypatch
 ):
@@ -1198,6 +1211,79 @@ def test_a_page_reached_from_another_has_a_back_arrow(client, fake):
   assert '<a class="back" href="/routes"' in client.get("/routes/new").text
   assert '<a class="back" href="/volumes"' in client.get("/volumes/new").text
   assert 'class="back"' not in client.get("/volumes").text
+
+
+def _sign_in_rows(client, monkeypatch, main=(), console=(), access=()):
+  routes = [
+    r | {"sign_in": list({"main": main, "console": console}.get(r["name"], ()))}
+    for r in fakekelsod.APP_DETAIL["routes"]
+  ]
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "routes", routes)
+  monkeypatch.setitem(
+    fakekelsod.APP_DETAIL, "access", [*fakekelsod.APP_DETAIL["access"], *access]
+  )
+  text = client.get("/apps/kelso-ui").text
+  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
+  rows = {r.split("</td>")[0]: r for r in info.split('<tr><td class="key">')[1:]}
+  card = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
+  return rows, card
+
+
+GRAY = '<span class="status"><span class="mark"></span>Sign in not supported'
+
+
+def test_sign_in_is_one_status_per_route_on_the_info_card(client, fake, monkeypatch):
+  assert client.get("/apps/kelso-ui").text.count(GRAY) == 2
+  rows, _ = _sign_in_rows(
+    client,
+    monkeypatch,
+    main=["web", "client", "login_paths", "open_paths"],
+    console=["client"],
+  )
+  full = (
+    "This route supports:\n- signing in with linked accounts via web\n"
+    "- API clients with a token the app accepts\n"
+    "- the app&#39;s own sign-in paths, rate-limited by the gateway"
+  )
+  assert f'class="status ok" title="{full}"' in rows["main"]
+  only_client = "This route supports:\n- API clients with a token the app accepts"
+  assert f'class="status ok" title="{only_client}"' in rows["console"]
+
+
+def test_paths_past_the_gateway_alone_are_not_sign_in_support(
+  client, fake, monkeypatch
+):
+  rows, _ = _sign_in_rows(client, monkeypatch, main=["login_paths", "open_paths"])
+  assert 'class="status ok"' not in rows["main"]
+  skips = 'title="Some of its paths skip gateway sign-in. See the Access card."'
+  assert f'<span class="status" {skips}>' in rows["main"]
+  assert "Sign in not supported" in rows["main"] and GRAY in rows["console"]
+
+
+def test_the_access_card_folds_ways_past_gateway_sign_in_into_one_item(
+  client, fake, monkeypatch
+):
+  def item(level, summary, *source):
+    return {
+      "category": "Sign-in",
+      "level": level,
+      "summary": summary,
+      "details": [],
+      "source": ["sign_in", *source],
+    }
+
+  access = [
+    item("caution", "open without gateway sign-in: /public", "admin", "open_paths"),
+    item("caution", "a gateway lets through a token", "admin", "check"),
+    item("info", "kind header — a gateway names the app account", "main"),
+  ]
+  _, card = _sign_in_rows(client, monkeypatch, access=access)
+  assert card.count('<span class="access-cat">Sign-in</span>') == 1
+  assert "Some requests skip gateway sign-in" in card
+  # admin has no address, so the card is the only place its paths show.
+  assert "open without gateway sign-in: /public" in card
+  assert "a gateway lets through a token" in card
+  assert "kind header" not in card and "Host access" in card
 
 
 def test_a_proxied_app_lists_its_connections(client, fake):
