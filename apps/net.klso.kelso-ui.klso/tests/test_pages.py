@@ -1213,6 +1213,42 @@ def test_a_page_reached_from_another_has_a_back_arrow(client, fake):
   assert 'class="back"' not in client.get("/volumes").text
 
 
+def test_sign_in_is_one_status_per_route_on_the_info_card(client, fake, monkeypatch):
+  def item(level, *source):
+    return {
+      "category": "Sign-in",
+      "level": level,
+      "summary": "route detail " + "/".join(source),
+      "details": [],
+      "source": ["sign_in", *source],
+    }
+
+  gray = '<span class="status"><span class="mark"></span>Sign in not supported'
+  assert client.get("/apps/kelso-ui").text.count(gray) == 2
+  declared = [
+    item("info", "main"),
+    item("caution", "main", "open_paths"),
+    item("caution", "main", "login_paths"),
+    item("caution", "main", "check"),
+    item("info", "console"),
+  ]
+  access = [*fakekelsod.APP_DETAIL["access"], *declared]
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "access", access)
+  text = client.get("/apps/kelso-ui").text
+  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
+  rows = {r.split("</td>")[0]: r for r in info.split('<tr><td class="key">')[1:]}
+  full = (
+    "This route supports:\n- signing in with linked accounts via web\n"
+    "- API client access\n- auth endpoints"
+  )
+  assert f'class="status ok" title="{full}"' in rows["main"]
+  assert "Supports sign in" in rows["main"] and "Not defined" not in rows["main"]
+  assert 'class="status attention"' in rows["console"]
+  assert "Not defined:\n- API client access\n- auth endpoints" in rows["console"]
+  access_card = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
+  assert "Host access" in access_card and "route detail" not in access_card
+
+
 def test_a_proxied_app_lists_its_connections(client, fake):
   text = client.get("/apps/kelso-ui").text
   access = text.split("<h2>Access card</h2>")[1].split("</section>")[0]

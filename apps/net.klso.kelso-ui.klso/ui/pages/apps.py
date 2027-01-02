@@ -142,6 +142,42 @@ def volume_rows(app):
   return list(rows.values())
 
 
+SIGN_IN_PARTS = {
+  "web": "signing in with linked accounts via web",
+  "client": "API client access",
+  "endpoints": "auth endpoints",
+}
+
+
+def sign_in_parts(app):
+  """Which parts of sign-in each route declares, read off its access items."""
+  parts = {}
+  for item in app.get("access") or []:
+    match item.get("source") or []:
+      case ["sign_in", route]:
+        part = "web"
+      case ["sign_in", route, "check"]:
+        part = "client"
+      case ["sign_in", route, "open_paths" | "login_paths"]:
+        part = "endpoints"
+      case _:
+        continue
+    parts.setdefault(route, set()).add(part)
+  return parts
+
+
+def sign_in_status(declared):
+  """(text, kind, popup) for one route: all parts, some, or none."""
+  if not declared:
+    return "Sign in not supported", "", ""
+  have = [says for part, says in SIGN_IN_PARTS.items() if part in declared]
+  lack = [says for part, says in SIGN_IN_PARTS.items() if part not in declared]
+  popup = "This route supports:\n" + "\n".join(f"- {says}" for says in have)
+  if lack:
+    popup += "\nNot defined:\n" + "\n".join(f"- {says}" for says in lack)
+  return "Supports sign in", "attention" if lack else "ok", popup
+
+
 def running_units(app):
   return [u["name"] for u in app.get("units") or [] if u.get("state") == "running"]
 
@@ -162,16 +198,23 @@ def detail(page: PageDep, app_id: str):
     except ApiError as e:
       net_error = str(e)
   title = app.get("display_name") or app_id
+  sign_in = sign_in_parts(app)
   return page.render(
     "pages/app.html",
     title,
     back="/apps",
     app=app,
     addresses=[
-      (r.get("name"), route_address(r), bool(r.get("admin")))
+      (
+        r.get("name"),
+        route_address(r),
+        bool(r.get("admin")),
+        sign_in_status(sign_in.get(r.get("name"))),
+      )
       for r in app.get("routes") or []
       if route_address(r)
     ],
+    access=[i for i in app.get("access") or [] if i.get("category") != "Sign-in"],
     ports=port_rows(app),
     volumes=volume_rows(app),
     running=running_units(app),
