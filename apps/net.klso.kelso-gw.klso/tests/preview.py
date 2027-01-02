@@ -46,6 +46,7 @@ ANDROID = "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile"
 cfg = Config(
   data_dir=data,
   admin_password="preview-password",
+  totp_key="test-totp-key",
   link_key="preview-link-key",
   instance_id="beef",
   app_id="net.klso.kelso-gw",

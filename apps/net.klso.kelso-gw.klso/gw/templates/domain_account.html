@@ -16,12 +16,13 @@
   <tr><td class="key">Email</td><td>{{ d.email }}</td></tr>
   <tr><td class="key">Status</td><td><span class="status-toggle">{{ active_form(d, "/admin/domain-accounts/" ~ d.id) }}{% if d.active %}{{ status("active", "ok") }}
     {% else %}{{ status("deactivated", "danger") }} <span class="sub">cannot sign in</span>{% endif %}</span></td></tr>
-  <tr><td class="key">Password</td><td>{{ "Not set yet" if d.no_password else "Set" }}{% if link_expires %} <span class="sub">the link to set it expires {{ link_expires | time_left }}{{ ", and does not work while the account is deactivated" if not d.active }}</span>{% elif d.no_password %} <span class="sub">no link works now: reset the password to make one</span>{% endif %}</td></tr>
+  <tr><td class="key">2FA</td><td>{{ "Authenticator set up" if d.enrolled else "Local sign-in only" }}</td></tr>
+  <tr><td class="key">Password</td><td>{{ "Not set yet" if d.no_password else "Set" }}{% if link_expires %} <span class="sub">the link to set it expires {{ link_expires | time_left }}{{ ", and does not work while the account is deactivated" if not d.active }}</span>{% elif d.no_password %} <span class="sub">no link works now: reset the password and 2FA to make one</span>{% endif %}</td></tr>
   <tr><td class="key">Added</td><td class="mono muted" title="{{ d.created | when }}">{{ d.created | ago }}</td></tr>
   <tr><td class="key">Signed in on</td><td>{{ count(browsers | length, "browser") }}{% for b in browsers %}<div class="sub" title="{{ b.user_agent }}">{{ b.user_agent | browser }} at <span class="mono" data-address>{{ b.address }}</span>, seen {{ b.last_seen | ago }}</div>{% endfor %}</td></tr>
 </tbody></table></div>
 <div class="card-buttons">
-  <form method="post" action="/admin/domain-accounts/{{ d.id }}/password" data-confirm="Reset the password of {{ d.username }}? They are signed out everywhere and their current password stops working at once. They get back in with the link you get next, which works once, for 24 hours, and ends any earlier link."><button>Reset password</button></form>
+  <form method="post" action="/admin/domain-accounts/{{ d.id }}/password" data-confirm="Reset the password and 2FA for {{ d.username }}? This signs them out everywhere and removes their authenticator. They must set up a new one locally to sign in over the internet. They get back in with the link you get next, which works once, for 24 hours, and ends any earlier link."><button>Reset password and 2FA</button></form>
   <form method="post" action="/admin/domain-accounts/{{ d.id }}/end" data-confirm="Sign {{ d.username }} out of every browser?"><button{{ " disabled" if not browsers }}>Sign out everywhere</button></form>
 </div>
 {% endcall %}
@@ -51,7 +52,7 @@
   <header class="card-head"><h2 id="password-title">Set password link for {{ d.username }}</h2></header>
   <div class="modal-body">
     <p><code class="select-all password-link">{{ password_link }}</code></p>
-    <p class="muted">Copy it now and send it to {{ d.username }} privately: whoever has it can choose the password. It works once, for 24 hours, and is not shown again. If it is lost or expires, use Reset password to make another.</p>
+    <p class="muted">Copy it now and send it to {{ d.username }} privately: whoever has it can choose the password. It works once, for 24 hours, and is not shown again. If it is lost or expires, use Reset password and 2FA to make another.</p>
     {% if not d.active %}<p><b>{{ d.username }} is deactivated.</b> The link does not work until you activate the account.</p>{% endif %}
   </div>
   <div class="modal-foot"><button type="button" data-close class="default">Done</button></div>

@@ -1034,7 +1034,7 @@ def test_migrating_keeps_each_apps_auth_and_drops_its_routes(tmp_path):
 
   db.migrate(path)
 
-  store = db.Store(path)
+  store = db.Store(path, "test-totp-key")
   store.put_domain("example.com", "")
   # Routes start over at 0021: kelso sends them again.
   assert not apps.RouteCache(store).loaded()
@@ -1453,7 +1453,7 @@ def test_route_access_upgrade_and_restart(tmp_path):
       (app,),
     )
   db.migrate(path)
-  store = db.Store(path)
+  store = db.Store(path, "test-totp-key")
   store.put_domain("example.com", "")
   kiosk = "kiosk-mealie.example.com"
   original = db.Access(paused=True)
@@ -1617,7 +1617,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
 def test_fresh_database_starts_with_internet_off(tmp_path):
   path = tmp_path / "fresh.db"
   db.migrate(path)
-  store = db.Store(path)
+  store = db.Store(path, "test-totp-key")
   try:
     assert store.settings.get("internet_off") == "1"
     assert not store.settings.get("local_off")

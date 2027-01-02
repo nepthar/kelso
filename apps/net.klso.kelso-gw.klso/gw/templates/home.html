@@ -5,5 +5,5 @@
 {% block heading %}Sign in{% endblock %}
 {% block box %}
 {% if saved and not error %}<div class="notice">{{ saved }}</div>{% endif %}
-{{ domain_sign_in_form(error) }}
+{{ domain_sign_in_form(internet, error) }}
 {% endblock %}

@@ -19,6 +19,16 @@ and tells the frontend whether a request may go through to apps behind
 sign-in. Its state is one SQLite database, `gateway.db`, in the `data`
 volume. The two trust each other by `link_key`, which kelso makes.
 
+**Updating an existing gateway for TOTP.** With the gateway stopped, run
+these statements once on its `data/gateway.db` before starting the new
+bundle. Kelso generates the new `totp_key` secret. Keep it with the database
+when restoring or users will need to replace their authenticators locally.
+
+```sql
+ALTER TABLE domain_accounts ADD COLUMN totp BLOB;
+ALTER TABLE domain_accounts ADD COLUMN totp_step INTEGER;
+```
+
 ## Set it up
 
 DNS-01 proves you control a domain by writing a DNS record, so no port has
@@ -441,17 +451,18 @@ Settings and Manual under **Advanced**.
   links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
 - **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
-  kept. An account's own page has its owner, a Reset password button,
+  kept. An account's own page has its owner, a Reset password and 2FA button,
   and two tables. **Account Access** shows the apps,
   networks and linked accounts for that person. **Group Access** shows what
   everyone can use. Select a status to see details for that grant.
   Its status is `ok`, `warning` when a stronger grant overrules it or it waits
   for a switch, or `alert` when it cannot do what it says. **Manage access for everyone**
-  below the list opens the grants that cover everyone. Adding an
-  account, or Reset password, shows a **Set password** link once. Send it to the
-  person privately: they choose their own password with it, which you never see.
-  A link works once, for 24 hours, and a newer one ends it. Reset password
-  signs the account out everywhere and its old password stops working at once.
+  below the list opens the grants that cover everyone. Adding or resetting
+  an account shows a **Set password** link once. Send it privately so the
+  person can choose their own password. A link works once, for 24 hours,
+  and a newer one ends it. **Reset password and 2FA** signs the account out
+  everywhere and removes both the password and the authenticator. The owner
+  needs to set up an authenticator locally again for internet sign-in.
   A link does not work while its account is deactivated, and never activates it.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, sources, and the ACME account the
@@ -534,12 +545,23 @@ the app from the sign-in host signs them in again.
 
 A visitor who needs a domain account goes to `https://home.<sign-in domain>`
 to sign in and return to the requested hostname. A sign-in ends after
-14 days without a visit.
+14 days without a visit. Moving between Local and Internet keeps the
+session. Each app's grants still apply on the network you are using.
+
+Locally, sign in with your username and password. For internet sign-in,
+open **Settings → Internet sign-in → Set up authenticator** while local.
+Scan the QR code with a TOTP app or enter the setup key. Confirm with your
+current password and a six-digit code. If you lose your phone, sign in
+locally and choose **Replace authenticator**.
+
+Over the internet, enter your username, password and a fresh code on the
+same screen. Each code works once. Accounts without an authenticator can
+only start a session locally.
 
 The sign-in host's front page shows:
 
 - **Signed out**: "Welcome to `<sign-in domain>`" (changed under Settings) and the
-  username and password form.
+  sign-in form.
 - **Signed in**: a card for each granted app. Settings,
   beside Sign out, has its name, email and password, and every browser it is
   signed in from.
@@ -616,10 +638,8 @@ signing in again.
 ## Before you put it on the internet
 
 kelso-gw has not had a security review. Until the two lists below are done,
-open it to the internet at your own risk, by any of the ways above: a domain
-account signs in from the internet with a password alone. The goal:
-a stranger can reach only the gateway's sign-in pages and the hostnames
-you granted to Anyone on the internet.
+open it to the internet at your own risk. A stranger should reach only the
+gateway's sign-in pages and the hostnames you granted to Anyone on the internet.
 
 That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it
@@ -630,8 +650,6 @@ Cloudflare in front of it, or reach it only over a VPN.
 
 ### Design changes still to make
 
-- **A second factor for domain accounts.** A password alone is the weakest
-  part of signing in from the internet.
 - **A way to get security updates.** The frontend is compiled with a Go image
   pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
   image pinned by version; nothing says when they need newer ones.

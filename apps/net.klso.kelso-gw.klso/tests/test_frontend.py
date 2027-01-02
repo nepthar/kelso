@@ -344,11 +344,13 @@ def test_a_background_job_that_fails_ends_the_controller(gateway):
 
 
 def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
+  monkeypatch.setenv("GW_TOTP_KEY", "test-totp-key")
   monkeypatch.setenv("GW_AUTH_SUBDOMAIN", " Home ")
   assert server.Config.from_env().auth_label == "home"
 
 
 def test_config_from_env_reads_the_sign_in_domain_and_extra_lan_subnets(monkeypatch):
+  monkeypatch.setenv("GW_TOTP_KEY", "test-totp-key")
   monkeypatch.setenv("GW_SIGN_IN_DOMAIN", " Example.COM. ")
   monkeypatch.setenv("GW_EXTRA_LAN_SUBNETS", " 100.64.0.0/10, fd7a:115c:a1e0::/48 \n")
   cfg = server.Config.from_env()

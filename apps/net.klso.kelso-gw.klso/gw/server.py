@@ -48,6 +48,7 @@ ICON_HEADERS = {
 @dataclass
 class Config:
   data_dir: Path
+  totp_key: str
   auth_label: str = "home"
   # Empty: the first domain added.
   sign_in_domain: str = ""
@@ -83,6 +84,7 @@ class Config:
       ),
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
+      totp_key=os.environ["GW_TOTP_KEY"],
       link_key=os.environ.get("GW_LINK_KEY", ""),
       socket_path=os.environ.get("KELSO_GATEWAY_SOCKET", ""),
       sign_in_api=os.environ.get("KELSO_GATEWAY_API", "").strip(),
@@ -109,7 +111,7 @@ class Gateway:
     cloudflare_transport=cloudflare.transport,
   ):
     self.config = config
-    self.store = db.Store(config.db_path)
+    self.store = db.Store(config.db_path, config.totp_key)
     self.store.choose_sign_in_domain(config.sign_in_domain)
     if not self.store.settings.get("relay_key"):
       self.store.new_relay_key()

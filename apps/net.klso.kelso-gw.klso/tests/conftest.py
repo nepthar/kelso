@@ -372,6 +372,7 @@ def gateway(tmp_path, fake_frontend, fake_dns, fake_cloudflare):
     data_dir=tmp_path,
     api_token="test-api-token",
     admin_password=ADMIN_PASSWORD,
+    totp_key="test-totp-key",
     link_key=LINK_KEY,
     kelso_source="https://github.com/nepthar/kelso",
     kelso_commit=KELSO_COMMIT,

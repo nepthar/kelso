@@ -11,8 +11,11 @@ import check
 import db
 import frontend
 import metrics
+import pyotp
+import segno
 import web
 from app_sessions import Link
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -47,6 +50,7 @@ DEAD_LINK = (
   "Ask whoever runs this gateway for a new one."
 )
 SAVED = {
+  "totp": "Authenticator saved. Use the next code to sign in over the internet.",
   "profile": "Saved.",
   "password": "Password changed. Your other browsers were signed out.",
   "new-password": "Password saved. Sign in with it.",
@@ -119,6 +123,7 @@ def build_visitor(gw) -> FastAPI:
       return None
     return policy.browses(app_id, host, _network(request), account)
 
+  setup_tokens = Fernet(Fernet.generate_key())
   codes: dict[str, dict] = {}
 
   visitor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -431,6 +436,7 @@ def build_visitor(gw) -> FastAPI:
       request,
       "sign_in.html",
       status,
+      internet=not web.from_lan(request),
       app=app,
       host=host,
       ret=ret,
@@ -595,19 +601,22 @@ def build_visitor(gw) -> FastAPI:
       request,
       "home.html",
       status,
+      internet=not web.from_lan(request),
       domain=store.sign_in_domain,
       welcome=store.settings["welcome"],
       error=error,
       saved=SAVED.get(request.query_params.get("saved", ""), ""),
     )
 
-  def _own_page(request, session, error="", status=200, settings=False):
+  def _own_page(request, session, error="", status=200, settings=False, setup=None):
     aid = session["domain_account_id"]
     return app_web.page(
       request,
       "own.html",
       status,
       settings=settings,
+      local=web.from_lan(request),
+      setup=setup,
       domain_account=store.domain_account(aid),
       domain=store.sign_in_domain,
       cards=_app_cards(request, session),
@@ -630,13 +639,33 @@ def build_visitor(gw) -> FastAPI:
     session = _visitor_session(request)
     if not session:
       return RedirectResponse("/", status_code=303)
+    if web.from_lan(request) and "authenticator" in request.query_params:
+      return _own_settings(request, session, secret=pyotp.random_base32())
     return _own_page(request, session, settings=True)
+
+  def _own_settings(request, session, error="", status=200, secret=None):
+    if not secret:
+      return _own_page(request, session, error, status, settings=True)
+    uri = pyotp.TOTP(secret).provisioning_uri(
+      session["username"], issuer_name=store.sign_in_domain
+    )
+    qr = segno.make_qr(uri).svg_inline(scale=4, light="white", omitsize=True)
+    token = setup_tokens.encrypt((session["cookie_hash"] + secret).encode()).decode()
+    return _own_page(
+      request,
+      session,
+      error,
+      status,
+      settings=True,
+      setup=dict(qr=qr, secret=secret, token=token),
+    )
 
   @visitor.post("/domain-sign-in")
   async def domain_sign_in(
     request: Request,
     username: str = Form(""),
     password: str = Form(""),
+    code: str = Form(""),
     app: str = Form(""),
     ret: str = Form("", alias="return"),
     state: str = Form(""),
@@ -661,12 +690,27 @@ def build_visitor(gw) -> FastAPI:
     name = username.strip().lower().removesuffix("@" + store.sign_in_domain)
     source = request.headers.get(frontend.SOURCE_HEADER)
     attempt = "domain sign-in %s address=%s domain_account=%s source=%s"
+    internet = not web.from_lan(request)
+    error = (
+      "Wrong username, password or code." if internet else "Wrong username or password."
+    )
+
+    async def verify():
+      nonlocal error
+      if internet and not store.enrolled(name):
+        error = f"{name} does not have access to this page."
+        return None
+      account = await store.check_domain_account(name, password)
+      if internet and account and not store.accept_code(account, code.strip()):
+        return None
+      return account
+
     started = time.monotonic()
     try:
       wait, domain_account = await throttle.check(
         Kind.PASSWORD,
         web.throttle_key(request),
-        lambda: store.check_domain_account(name, password),
+        verify,
         before=lambda: _guard(request, *locks),
       )
     except LockedDown as e:
@@ -683,7 +727,7 @@ def build_visitor(gw) -> FastAPI:
     if not domain_account or not store.unchanged_domain_account(domain_account):
       log.info(attempt, "wrong", address, "-", source or "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None, source=source)
-      return _guess(again("Wrong username or password.", 401))
+      return _guess(again(error, 401))
     log.info(attempt, "ok", address, name, source or "-")
     gw.metrics.attempt(
       "domain_account", "ok", address, app or None, name, source=source
@@ -699,9 +743,6 @@ def build_visitor(gw) -> FastAPI:
       response = _send_to_app(request, session, found, ret, state)
     web.set_cookie(response, app_web.visitor_cookie, token)
     return response
-
-  def _own_settings(request, session, error, status):
-    return _own_page(request, session, error, status, settings=True)
 
   def _own_session(request: Request):
     if refusal := _not_our_form(request):
@@ -724,14 +765,8 @@ def build_visitor(gw) -> FastAPI:
     store.set_profile(session["domain_account_id"], name, email)
     return RedirectResponse("/settings?saved=profile", status_code=303)
 
-  @visitor.post("/own/password")
-  async def set_password(
-    request: Request, current: str = Form(""), password: str = Form("")
-  ):
-    session, refusal = _own_session(request)
-    if refusal:
-      return refusal
-    address, name = web.client_address(request), session["username"]
+  async def _current_password(request, session, current, secret=None):
+    name = session["username"]
     try:
       wait, right = await throttle.check(
         Kind.PASSWORD,
@@ -744,9 +779,59 @@ def build_visitor(gw) -> FastAPI:
     if wait:
       _throttled(DOMAIN_SIGN_IN)
       error = f"Too many wrong attempts. Try again in {wait} seconds."
-      return _own_settings(request, session, error, 429)
+      return _own_settings(request, session, error, 429, secret)
+    if not _visitor_session(request):
+      return RedirectResponse("/", status_code=303)
     if not right:
-      return _guess(_own_settings(request, session, "Wrong current password.", 401))
+      return _guess(
+        _own_settings(request, session, "Wrong current password.", 401, secret)
+      )
+
+  @visitor.post("/own/totp")
+  async def set_totp(
+    request: Request,
+    current: str = Form(""),
+    token: str = Form(""),
+    code: str = Form(""),
+  ):
+    session, refusal = _own_session(request)
+    if refusal:
+      return refusal
+    if not web.from_lan(request):
+      return _own_settings(
+        request, session, "Set up your authenticator on the local network.", 403
+      )
+    try:
+      data = setup_tokens.decrypt(token, ttl=600).decode()
+    except InvalidToken:
+      data = ""
+    if not data.startswith(session["cookie_hash"]):
+      return _own_settings(request, session, "Start authenticator setup again.", 400)
+    secret = data.removeprefix(session["cookie_hash"])
+    if refusal := await _current_password(request, session, current, secret):
+      return refusal
+    step = db.totp_step(secret, code.strip())
+    if step is None:
+      return _own_settings(
+        request,
+        session,
+        "Enter the current code from your new authenticator.",
+        400,
+        secret,
+      )
+    store.set_totp(session["domain_account_id"], secret, step)
+    return RedirectResponse("/settings?saved=totp", status_code=303)
+
+  @visitor.post("/own/password")
+  async def set_password(
+    request: Request, current: str = Form(""), password: str = Form("")
+  ):
+    session, refusal = _own_session(request)
+    if refusal:
+      return refusal
+    if refusal := await _current_password(request, session, current):
+      return refusal
+    address, name = web.client_address(request), session["username"]
     if len(password) < web.PASSWORD_LENGTH:
       return _own_settings(request, session, TOO_SHORT, 400)
     aid = session["domain_account_id"]

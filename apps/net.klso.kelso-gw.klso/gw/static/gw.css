@@ -100,6 +100,8 @@ button.switch:disabled { opacity: .5; }
 .box label { flex-direction: column; align-items: flex-start; width: 100%; }
 .box label > input { width: 100%; }
 .box code { white-space: nowrap; }
+#authenticator code { white-space: normal; overflow-wrap: anywhere; }
+#authenticator .segno { width: 16rem; max-width: 100%; height: auto; }
 .box td form { display: inline-flex; }
 td form.inline { display: inline-flex; vertical-align: middle; }
 .box .form-buttons { align-items: center; }
