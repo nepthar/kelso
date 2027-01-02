@@ -25,6 +25,7 @@ from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.gateways import get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
+from kelso.lib.manifest import SignInSpec
 from kelso.lib.manifest_diff import compare_manifests
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, finished_one_shots, observe
@@ -561,10 +562,22 @@ def _unit_state(container: KelsoRunUnitStatus | None) -> str | None:
   return "finished" if container.finished else container.state
 
 
+def _sign_in_parts(sign_in: SignInSpec | None) -> list[str]:
+  client = sign_in.client if sign_in else None
+  declared = {
+    "web": bool(sign_in and sign_in.browser),
+    "client": bool(client and client.check),
+    "login_paths": bool(client and client.login_paths),
+    "open_paths": bool(client and client.open_paths),
+  }
+  return [part for part, there in declared.items() if there]
+
+
 def _route_view(description: AppDescription) -> dict[str, Any]:
   routes = [
     {
       "name": fact.route.route_name,
+      "sign_in": _sign_in_parts(fact.route.sign_in),
       "unit": fact.route.run_unit_name,
       "desc": fact.route.desc,
       "admin": fact.route.admin,

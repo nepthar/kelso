@@ -1213,40 +1213,77 @@ def test_a_page_reached_from_another_has_a_back_arrow(client, fake):
   assert 'class="back"' not in client.get("/volumes").text
 
 
+def _sign_in_rows(client, monkeypatch, main=(), console=(), access=()):
+  routes = [
+    r | {"sign_in": list({"main": main, "console": console}.get(r["name"], ()))}
+    for r in fakekelsod.APP_DETAIL["routes"]
+  ]
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "routes", routes)
+  monkeypatch.setitem(
+    fakekelsod.APP_DETAIL, "access", [*fakekelsod.APP_DETAIL["access"], *access]
+  )
+  text = client.get("/apps/kelso-ui").text
+  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
+  rows = {r.split("</td>")[0]: r for r in info.split('<tr><td class="key">')[1:]}
+  card = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
+  return rows, card
+
+
+GRAY = '<span class="status"><span class="mark"></span>Sign in not supported'
+
+
 def test_sign_in_is_one_status_per_route_on_the_info_card(client, fake, monkeypatch):
-  def item(level, *source):
+  assert client.get("/apps/kelso-ui").text.count(GRAY) == 2
+  rows, _ = _sign_in_rows(
+    client,
+    monkeypatch,
+    main=["web", "client", "login_paths", "open_paths"],
+    console=["client"],
+  )
+  full = (
+    "This route supports:\n- signing in with linked accounts via web\n"
+    "- API clients with a token the app accepts\n"
+    "- the app&#39;s own sign-in paths, rate-limited by the gateway"
+  )
+  assert f'class="status ok" title="{full}"' in rows["main"]
+  only_client = "This route supports:\n- API clients with a token the app accepts"
+  assert f'class="status ok" title="{only_client}"' in rows["console"]
+
+
+def test_paths_past_the_gateway_alone_are_not_sign_in_support(
+  client, fake, monkeypatch
+):
+  rows, _ = _sign_in_rows(client, monkeypatch, main=["login_paths", "open_paths"])
+  assert 'class="status ok"' not in rows["main"]
+  skips = 'title="Some of its paths skip gateway sign-in. See the Access card."'
+  assert f'<span class="status" {skips}>' in rows["main"]
+  assert "Sign in not supported" in rows["main"] and GRAY in rows["console"]
+
+
+def test_the_access_card_folds_ways_past_gateway_sign_in_into_one_item(
+  client, fake, monkeypatch
+):
+  def item(level, summary, *source):
     return {
       "category": "Sign-in",
       "level": level,
-      "summary": "route detail " + "/".join(source),
+      "summary": summary,
       "details": [],
       "source": ["sign_in", *source],
     }
 
-  gray = '<span class="status"><span class="mark"></span>Sign in not supported'
-  assert client.get("/apps/kelso-ui").text.count(gray) == 2
-  declared = [
-    item("info", "main"),
-    item("caution", "main", "open_paths"),
-    item("caution", "main", "login_paths"),
-    item("caution", "main", "check"),
-    item("info", "console"),
+  access = [
+    item("caution", "open without gateway sign-in: /public", "admin", "open_paths"),
+    item("caution", "a gateway lets through a token", "admin", "check"),
+    item("info", "kind header — a gateway names the app account", "main"),
   ]
-  access = [*fakekelsod.APP_DETAIL["access"], *declared]
-  monkeypatch.setitem(fakekelsod.APP_DETAIL, "access", access)
-  text = client.get("/apps/kelso-ui").text
-  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
-  rows = {r.split("</td>")[0]: r for r in info.split('<tr><td class="key">')[1:]}
-  full = (
-    "This route supports:\n- signing in with linked accounts via web\n"
-    "- API client access\n- auth endpoints"
-  )
-  assert f'class="status ok" title="{full}"' in rows["main"]
-  only_web = "This route supports:\n- signing in with linked accounts via web"
-  assert f'class="status ok" title="{only_web}"' in rows["console"]
-  assert "Supports sign in" in rows["main"] and "attention" not in info
-  access_card = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
-  assert "Host access" in access_card and "route detail" not in access_card
+  _, card = _sign_in_rows(client, monkeypatch, access=access)
+  assert card.count('<span class="access-cat">Sign-in</span>') == 1
+  assert "Some requests skip gateway sign-in" in card
+  # admin has no address, so the card is the only place its paths show.
+  assert "open without gateway sign-in: /public" in card
+  assert "a gateway lets through a token" in card
+  assert "kind header" not in card and "Host access" in card
 
 
 def test_a_proxied_app_lists_its_connections(client, fake):

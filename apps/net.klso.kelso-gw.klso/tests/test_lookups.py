@@ -81,7 +81,7 @@ ZONE = {
     "raw": [("alias.test.", "CNAME", "relay.test."), ("relay.test.", "A", "192.0.2.1")]
   },
   "relay.test": {
-    "raw": [("relay.test.", "A", "192.0.2.1"), ("relay.test.", "AAAA", "2001:db8::1")]
+    "raw": [("relay.test.", "A", "203.0.113.1"), ("relay.test.", "AAAA", "2001:db8::1")]
   },
 }
 
@@ -231,7 +231,7 @@ def test_addresses_shown_follow_an_alias_and_the_lan_has_its_own_time():
   asked = [("web", "alias.test"), ("web", "relay.test"), ("web", "none.test")]
   asyncio.run(found.look(asked))
   assert found._found[asked[0]]["addresses"] == ["192.0.2.1"]
-  assert found._found[asked[1]]["addresses"] == ["192.0.2.1", "2001:db8::1"]
+  assert found._found[asked[1]]["addresses"] == ["203.0.113.1", "2001:db8::1"]
   assert found._found[asked[2]] == {"name": "none.test", "addresses": [], "error": ""}
 
 

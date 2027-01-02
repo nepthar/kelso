@@ -72,6 +72,7 @@ ul.access-card > li.access-item.danger .access-cat { color: var(--danger); }
 ul.access-card > li.access-item.danger .access-sum { font-weight: 600; }
 .access-body { min-width: 0; overflow-wrap: anywhere; }
 ul.access-details { margin: 2px 0 0; padding: 0; list-style: none; }
+.status[title] { cursor: help; }
 
 pre.manifest { background: var(--panel); color: var(--ink); border-radius: 0 0 2px 2px; line-height: 1.5; }
 .hljs-comment { color: var(--ink-3); font-style: italic; }

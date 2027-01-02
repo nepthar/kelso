@@ -44,7 +44,7 @@ BOUNCER = "apps/net.klso.kelso-gw.klso/fe/bouncer"
 KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
 KELSO_COMMIT = re.compile(r"[0-9a-f]{40}")
 ACCOUNTS = "/admin/domain-accounts"
-# How long a token entered in Add domain is held for its second step.
+# How long a token entered in Add domain is held for the steps after it.
 OFFER_SECONDS = 600
 LISTS = ("addresses", "hosts", "methods")
 # See visitorHeader in fe/control.go.

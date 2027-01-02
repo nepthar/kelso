@@ -73,7 +73,7 @@
 {% if addresses %}
 <div class="scroll"><table class="addresses"><tbody>
 {% for route, url, admin, sign_in in addresses %}
-<tr><td class="key">{{ route }}</td><td>{{ out(url) }}{% if admin %} {{ tag('admin', title='An admin route: not published by default') }}{% endif %}</td><td class="route-sign-in">{{ status(*sign_in) }}</td></tr>
+<tr><td class="key">{{ route }}</td><td>{{ out(url) }}{% if admin %} {{ tag('admin', title='An admin route: not published by default') }}{% endif %}</td><td>{{ status(*sign_in) }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% endif %}
