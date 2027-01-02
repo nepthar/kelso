@@ -1,40 +1,71 @@
 # Kelso
 
 > Kelso runs apps on a computer someone owns. An app is a folder holding a
-> `manifest.toml` and the files it ships, run on a stock Docker image. To
-> build an app for a host that already exists, install the `kelso` tool on
-> the computer where you write the code. It checks the manifest, previews
-> the app (`kelso start --dev`) and publishes it (`kelso deploy`). You can
-> write an app without the tool, but it is harder. Once installed,
-> `kelso agent-help` prints these same guides for the installed version.
+> `manifest.toml` and the files it ships, run on a stock Docker image. The
+> *author* writes and previews the app on a workstation. The *operator* runs
+> the host and publishes it. They are often the same person, so ask before
+> assuming host access. Install the `kelso` tool on the workstation to
+> check the manifest, preview the app (`kelso start --dev`) and publish it
+> (`kelso deploy`). You can write an app without the tool, but it is harder.
 
 Every link is under
-`https://raw.githubusercontent.com/nepthar/kelso/main/`.
+`https://raw.githubusercontent.com/nepthar/kelso/main/` and tracks `main`.
+Once the tool is installed, `kelso agent-help` prints these guides for
+your exact version.
+
+## Start here
+
+Read these first when building an app for an existing host:
 
 | If you're here for | Read | Section |
 | --- | --- | --- |
-| Where the `kelso` command runs, and installing it | [kelso/agent_help/workstation.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md) | Install the tool |
+| Installing `kelso` and setting up a workstation preview | [kelso/agent_help/workstation.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md) | Install the tool; Prepare the local preview |
 | Rules for driving `kelso` as an agent: exit codes, flags, secrets | [kelso/agent_help/index.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/index.md) | Rules that hold for every command |
-| What an app is, with a complete one to copy | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Start with a working form |
+| What an app is, previewing locally, and the edit loop | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Start with a working form; Preview and edit on the workstation |
+
+## Building an app
+
+| If you're here for | Read | Section |
+| --- | --- | --- |
 | The example app's files | [manifest.toml](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/manifest.toml), [app/server.py](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/app/server.py) | |
 | Every manifest key: images, start command, ports, settings | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[app]`, `[run.<unit>]`, `[config]` and `[adv_config]` |
-| Previewing locally before anything is published | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Preview and edit on the workstation |
-| How code gets to the host | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Hand the app to the operator; Deploy from the workstation |
-| What the operator must set up before a first deploy | [kelso/agent_help/workstation.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md) | Operator only, before the first deployment |
+| Compiling source or running a build step on startup | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | Compiling the app's own source |
+| Where data lives and what survives a redeploy | [docs/volumes.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/volumes.md) | The kinds |
+| How the app gets its address and name | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[run.<unit>.routes.<name>]`; `subdomain` under App options |
+| Letting an app reach a site on the internet | [kelso/agent_help/restricted.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/restricted.md) | |
+| Wrapping an existing upstream app | [docs/case_study.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/case_study.md) | |
+| Small examples of one feature each | [demo-apps/README.md](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/README.md) | What they show |
+
+## Sign-in and access
+
+| If you're here for | Read | Section |
+| --- | --- | --- |
 | How the app learns who is using it | [kelso/agent_help/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md) | When the app needs a name |
 | A complete app that reads the sign-in header | [demo-apps/net.klso.demo-login-header.klso.md](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-login-header.klso.md) | |
 | Reading open to all, posting for signed-in people | [kelso/agent_help/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md) | Open to read, signed in to post |
 | Faking a signed-in user in the local preview | [kelso/agent_help/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md) | Seeing a name in the local preview |
 | Who can reach an app, on the local network and the internet | [docs/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/sign-in.md) | The LAN and the internet |
-| Where data lives and what survives a redeploy | [docs/volumes.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/volumes.md) | The kinds |
-| How the app gets its address and name | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[run.<unit>.routes.<name>]`; `subdomain` under App options |
+
+## Deploying, operating and troubleshooting
+
+| If you're here for | Read | Section |
+| --- | --- | --- |
+| How code gets to the host | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Hand the app to the operator; Deploy from the workstation |
+| What the operator must set up before a first deploy | [kelso/agent_help/workstation.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md) | Operator only, before the first deployment |
 | Status, logs and other everyday commands | [kelso/agent_help/index.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/index.md) | Finding your way; Over ssh |
 | Redeploying, going back and removing an app | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | The next change |
 | Deploy stopped partway | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | When deploy stops partway |
 | An app that is not running or whose link fails | [kelso/agent_help/troubleshoot.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/troubleshoot.md) | |
-| Letting an app reach a site on the internet | [kelso/agent_help/restricted.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/restricted.md) | |
-| Wrapping an existing upstream app | [docs/case_study.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/case_study.md) | |
-| Small examples of one feature each | [demo-apps/README.md](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/README.md) | What they show |
+
+## Setting up or running a host
+
+| If you're here for | Read | Section |
+| --- | --- | --- |
+| What Kelso is for and what it does not promise | [README.md](https://raw.githubusercontent.com/nepthar/kelso/main/README.md), [docs/security.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/security.md) | |
+| Installing Kelso on a new host | [docs/install.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/install.md) | |
+| Setting up the gateway (`kelso-gw`) | [apps/net.klso.kelso-gw.klso/README.md](https://raw.githubusercontent.com/nepthar/kelso/main/apps/net.klso.kelso-gw.klso/README.md) | Set it up |
+| Inspecting gateway requests and blocking internet traffic | [kelso/agent_help/gateway.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/gateway.md) | |
+| Upgrading Kelso on a host | [kelso/agent_help/upgrade.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/upgrade.md) | |
 
 If none of this matches, read
 [AGENTS.md](https://raw.githubusercontent.com/nepthar/kelso/main/AGENTS.md)
