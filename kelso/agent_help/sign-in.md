@@ -37,6 +37,36 @@ has its own login, visitors can still use it.
    use **Apps** to link a person to an existing app account.
    Open the app in a browser and confirm that it shows the expected person.
 
+## Open to read, signed in to post
+
+The bundle can't say who gets in. The operator grants that on the gateway.
+With kind `header`, write the app to serve a request without a verified
+name as a reader and one with a verified name as someone who may post.
+Tell the operator that is the split you want. They keep the route open to
+Anyone (Normal) and give each person who posts a User grant linked to an
+app account.
+
+Because Anyone can open the route, the gateway passes a browser straight
+through with no headers until that browser has signed in to this app, even
+if the person is signed in to the gateway. They sign in by opening the app
+from the gateway's Home page or by following a link to `/.kelso/open` on
+the app's own host. Show a "Sign in" link to `/.kelso/open` when no
+verified name arrived. That path exists only behind kelso-gw. It is
+missing in a local preview and on the app's host port.
+
+## Seeing a name in the local preview
+
+A workstation preview has no gateway, so no header arrives, and Kelso has
+no mode that signs you in. `kelso sign-in test` shows the headers and
+hides the secret. Do not read the secret to send them yourself.
+
+Give the app a dev-only setting in `[adv_config]` instead, such as
+`dev_user = { default = "" }`, and fall back to that name only when no
+verified gateway header arrived. Run `kelso config <app> dev_user=alice`
+and restart. Deploy copies no settings, so it stays empty on the host;
+keep it out of `[config]` so operators don't see it as a normal setting,
+and mention it in the handoff note so they leave it unset.
+
 ## When a phone or TV signs in to the app
 
 The app vouches for the client. Keep its path lists and token check in

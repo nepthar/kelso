@@ -328,6 +328,52 @@ proxied names need certificates from Cloudflare's own CAs, which the relay's
 CAA record forbids, so one domain can use a relay or a Cloudflare Tunnel, not
 both.
 
+To move a domain from the relay to a tunnel, turn off **Relay enabled?**,
+delete any wildcard address records Kelso did not mark, and turn Universal
+SSL back on under SSL/TLS, Edge Certificates. A wildcard public hostname
+such as `*.example.com` also needs a proxied `*` CNAME to
+`<tunnel id>.cfargotunnel.com`, added by hand. Turn on Always Use HTTPS in
+the zone, or Cloudflare passes plain `http://` requests through.
+
+### What each way in showed on a live host
+
+Checked on 2027-01-02 with a relay on a public VPS and a wildcard Cloudflare
+Tunnel whose connector ran on the kelso host. Direct connections through a
+forwarded port were not checked.
+
+| | Bouncer relay | Cloudflare Tunnel |
+| --- | --- | --- |
+| HTTPS ends | on the kelso host, with the gateway's certificate | at Cloudflare, with a certificate Cloudflare obtains |
+| The gateway sees | the visitor's own address | the visitor's own address, from `CF-Connecting-IP` |
+| A hostname with no Internet grant, or an unknown one | fails the TLS handshake | reaches the gateway and gets `404` |
+| Internet off | every name fails the TLS handshake | every name gets `404` |
+| Plain `http://` | redirected to HTTPS by the relay | passed through unless Always Use HTTPS is on |
+| CAA in public DNS | the gateway's record, naming its ACME account | Cloudflare's own set, which replaces it while Universal SSL is on |
+
+- **Sign-in from the internet needs a code.** A domain account signed in
+  with its password and a TOTP code on both paths. A session that already
+  exists carries over from one way in to the other without asking again.
+- **Turning access off takes seconds.** With Internet off, outside visitors
+  were cut off within two seconds through the relay and within fifteen
+  through the tunnel, and the LAN kept working. Connections already open
+  were ended as well. A web app that is open shows its own errors. It
+  recovers without a new sign-in once Internet is back on.
+- **Changing one person's grant ends their app session.** A visitor whose
+  Internet grant became Local only landed on the no-access page while the
+  hostname stayed published for someone else.
+- **A wildcard tunnel sends every name to the gateway.** A stranger's
+  request for `www` arrived within minutes of the DNS record. The gateway
+  answers `404`, but the names are no longer hidden as they are behind the
+  relay. Per-host public hostnames, which were not tried, keep other names
+  away from the tunnel.
+- **A connector on the kelso host shares its peer address.** It arrived
+  from the gateway's own Docker network address, as does every other
+  program on the host that reaches port 443. Anything there that learns
+  the Origin Server Name can claim any visitor address.
+- **Neither path covers app ports.** An app's own port answered on the LAN
+  with no sign-in, whatever its grants, and did not answer from outside.
+  See [your network can reach your apps directly](../../docs/security.md#your-network-can-reach-your-apps-directly).
+
 ## At home, DNS picks the way in
 
 A device at home goes wherever DNS sends it. If public DNS points the
@@ -646,9 +692,9 @@ Cloudflare in front of it, or reach it only over a VPN.
 
 ### Still to verify
 
-- **The LAN and the internet:** that a Cloudflare Tunnel's requests carry
-  its headers, and that a connection through Docker's userland proxy arrives
-  from the network gateway the frontend reads from its default route.
+- **The LAN and the internet:** that a connection through Docker's
+  userland proxy arrives from the network gateway the frontend reads from
+  its default route. Direct connections through a forwarded port.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it
