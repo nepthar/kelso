@@ -19,16 +19,6 @@ and tells the frontend whether a request may go through to apps behind
 sign-in. Its state is one SQLite database, `gateway.db`, in the `data`
 volume. The two trust each other by `link_key`, which kelso makes.
 
-**Updating an existing gateway for TOTP.** With the gateway stopped, run
-these statements once on its `data/gateway.db` before starting the new
-bundle. Kelso generates the new `totp_key` secret. Keep it with the database
-when restoring or users will need to replace their authenticators locally.
-
-```sql
-ALTER TABLE domain_accounts ADD COLUMN totp BLOB;
-ALTER TABLE domain_accounts ADD COLUMN totp_step INTEGER;
-```
-
 ## Set it up
 
 DNS-01 proves you control a domain by writing a DNS record, so no port has

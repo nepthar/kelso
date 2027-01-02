@@ -53,8 +53,6 @@ CREATE TABLE domain_accounts (
   username TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
-  totp BLOB,
-  totp_step INTEGER,
   salt BLOB NOT NULL,
   hash BLOB NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
