@@ -18,6 +18,7 @@
     <select id="scheme" name="scheme">{% for s in ["http", "https"] %}<option{{ " selected" if form.get("scheme") == s }}>{{ s }}</option>{% endfor %}</select></div>
   <label class="check"><input type="checkbox" name="lan" value="1"{{ " checked" if form.get("lan") }}> Let anyone on your network open it</label>
   <p class="muted">Without this, no one can open it until you give access in Apps or People. Internet access requires a grant covering Internet.</p>
+  <p class="muted">Over https the destination's certificate is not checked.</p>
   <div class="form-buttons"><button class="default">Add route</button><a class="btn" href="/admin/apps">Cancel</a></div>
 </form>
 </div>
