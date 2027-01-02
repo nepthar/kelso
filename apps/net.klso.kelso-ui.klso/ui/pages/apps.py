@@ -167,15 +167,12 @@ def sign_in_parts(app):
 
 
 def sign_in_status(declared):
-  """(text, kind, popup) for one route: all parts, some, or none."""
+  """(text, kind, popup) for one route."""
   if not declared:
     return "Sign in not supported", "", ""
   have = [says for part, says in SIGN_IN_PARTS.items() if part in declared]
-  lack = [says for part, says in SIGN_IN_PARTS.items() if part not in declared]
   popup = "This route supports:\n" + "\n".join(f"- {says}" for says in have)
-  if lack:
-    popup += "\nNot defined:\n" + "\n".join(f"- {says}" for says in lack)
-  return "Supports sign in", "attention" if lack else "ok", popup
+  return "Supports sign in", "ok", popup
 
 
 def running_units(app):

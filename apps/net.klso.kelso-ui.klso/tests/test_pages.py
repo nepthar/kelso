@@ -1242,9 +1242,9 @@ def test_sign_in_is_one_status_per_route_on_the_info_card(client, fake, monkeypa
     "- API client access\n- auth endpoints"
   )
   assert f'class="status ok" title="{full}"' in rows["main"]
-  assert "Supports sign in" in rows["main"] and "Not defined" not in rows["main"]
-  assert 'class="status attention"' in rows["console"]
-  assert "Not defined:\n- API client access\n- auth endpoints" in rows["console"]
+  only_web = "This route supports:\n- signing in with linked accounts via web"
+  assert f'class="status ok" title="{only_web}"' in rows["console"]
+  assert "Supports sign in" in rows["main"] and "attention" not in info
   access_card = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
   assert "Host access" in access_card and "route detail" not in access_card
 
