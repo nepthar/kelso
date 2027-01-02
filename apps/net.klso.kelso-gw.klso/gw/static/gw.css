@@ -82,7 +82,8 @@ table.grants .status { font-size: 12px; }
 .fields { display: flex; flex-direction: column; gap: 6px; }
 .fields > .field-row-stacked { margin: 0; }
 .suffix { display: flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--ink-3); }
-.suffix input { flex: 1; }
+.suffix input { flex: 1; min-width: 8rem; }
+.field-row-stacked .suffix select { flex: none; width: auto; max-width: 60%; }
 dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
 #domain-step { width: min(46rem, calc(100vw - 28px)); }
 #domain-step .card { flex: none; margin: 4px 0 0; }

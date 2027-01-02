@@ -176,12 +176,12 @@ route("admin-notes", "sh.parker.notes", name="admin", desc="Manage users and set
 route("media", "net.klso.demo-media", name="main", desc="TV shows and movies")
 route("music-media", "net.klso.demo-media", name="music", desc="Music library")
 route("paperless", "net.klso.paperless", MEALIE)
-route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
+route("tv-media", "route:tv-media", made_by="admin", address="10.0.0.20")
 set_network(
   gw.policy, "sh.parker.notes", "notes.example.com", scope="lan", grant="pass"
 )
 set_network(
-  gw.policy, "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
+  gw.policy, "route:tv-media", "tv-media.example.com", scope="lan", grant="pass"
 )
 store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
 store.set_host_token("preview-token")

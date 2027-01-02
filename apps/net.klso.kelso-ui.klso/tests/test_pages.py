@@ -1004,6 +1004,19 @@ def test_an_app_card_offers_an_update_on_its_version(client, fake):
   assert '<span class="mono">0.6.0</span>' in cards["kelso-ui"]
 
 
+def test_an_app_card_says_when_a_restart_is_required(client, fake, monkeypatch):
+  (ui,) = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  assert ">restart required</button>" not in client.get("/apps").text
+  monkeypatch.setitem(ui, "lists", [*ui["lists"], "attention", "needs_restart"])
+  cards = _tiles(client.get("/apps").text)
+  note = (
+    cards["kelso-ui"].split(">restart required</button>")[0].rsplit("<button", 1)[1]
+  )
+  assert 'class="job-open tile-update"' in note
+  assert 'data-action="Restart"' in note and 'data-verb="restart"' in note
+  assert ">restart required</button>" not in cards["immich"]
+
+
 def test_an_app_card_offers_a_newer_image_and_needs_attention(
   client, fake, monkeypatch
 ):
@@ -1198,6 +1211,42 @@ def test_a_page_reached_from_another_has_a_back_arrow(client, fake):
   assert '<a class="back" href="/routes"' in client.get("/routes/new").text
   assert '<a class="back" href="/volumes"' in client.get("/volumes/new").text
   assert 'class="back"' not in client.get("/volumes").text
+
+
+def test_sign_in_is_one_status_per_route_on_the_info_card(client, fake, monkeypatch):
+  def item(level, *source):
+    return {
+      "category": "Sign-in",
+      "level": level,
+      "summary": "route detail " + "/".join(source),
+      "details": [],
+      "source": ["sign_in", *source],
+    }
+
+  gray = '<span class="status"><span class="mark"></span>Sign in not supported'
+  assert client.get("/apps/kelso-ui").text.count(gray) == 2
+  declared = [
+    item("info", "main"),
+    item("caution", "main", "open_paths"),
+    item("caution", "main", "login_paths"),
+    item("caution", "main", "check"),
+    item("info", "console"),
+  ]
+  access = [*fakekelsod.APP_DETAIL["access"], *declared]
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "access", access)
+  text = client.get("/apps/kelso-ui").text
+  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
+  rows = {r.split("</td>")[0]: r for r in info.split('<tr><td class="key">')[1:]}
+  full = (
+    "This route supports:\n- signing in with linked accounts via web\n"
+    "- API client access\n- auth endpoints"
+  )
+  assert f'class="status ok" title="{full}"' in rows["main"]
+  only_web = "This route supports:\n- signing in with linked accounts via web"
+  assert f'class="status ok" title="{only_web}"' in rows["console"]
+  assert "Supports sign in" in rows["main"] and "attention" not in info
+  access_card = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
+  assert "Host access" in access_card and "route detail" not in access_card
 
 
 def test_a_proxied_app_lists_its_connections(client, fake):
