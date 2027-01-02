@@ -34,8 +34,9 @@ def jobs() -> JobRunner:
 
 
 @pytest.fixture
-def client(jobs: JobRunner) -> TestClient:
-  return TestClient(create_app(jobs))
+def client(jobs: JobRunner):
+  with TestClient(create_app(jobs)) as c:
+    yield c
 
 
 def read_log(job) -> str:
@@ -1189,6 +1190,56 @@ def test_kelso_ui_expects_the_api_version_kelsod_speaks():
   )
   needs = re.search(r"^NEEDS_API = (\d+)$", web.read_text(), re.M)
   assert needs and int(needs[1]) == API_VERSION
+
+
+def test_fakekelsod_contract_matches_real_kelsod(kelso_env, client):
+  import importlib.util
+
+  fake_path = (
+    Path(__file__).parent.parent
+    / "apps"
+    / "net.klso.kelso-ui.klso"
+    / "tests"
+    / "fakekelsod.py"
+  )
+  spec = importlib.util.spec_from_file_location("_fakekelsod_contract", fake_path)
+  assert spec and spec.loader
+  fakekelsod = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(fakekelsod)
+
+  assert kelso_env.start("basic-features", "admin_user=root").returncode == 0
+  # Check that every GET shape kelso-ui tests against still exists in real kelsod.
+  endpoints = [
+    ("/version", "/version"),
+    ("/apps", "/apps"),
+    (f"/apps/{APP}", "/apps/kelso-ui"),
+    (f"/apps/{APP}/config-request", "/apps/kelso-ui/config-request"),
+    (f"/apps/{APP}/logs", "/apps/kelso-ui/logs"),
+    (f"/apps/{APP}/diff", "/apps/kelso-ui/diff"),
+    ("/catalog", "/catalog"),
+    ("/repos", "/repos"),
+    ("/volumes", "/volumes"),
+    ("/host-volumes", "/host-volumes"),
+    ("/config", "/config"),
+    ("/backups", "/backups"),
+    ("/gateway-providers", "/gateway-providers"),
+    ("/gateway-providers/web/routes", "/gateway-providers/web/routes"),
+    ("/cron", "/cron"),
+    ("/builtins", "/builtins"),
+    ("/cleanup", "/cleanup"),
+    ("/activity?limit=2000", "/activity?limit=2000"),
+    ("/metrics?prefix=host_&hours=1", "/metrics?prefix=host_&hours=1"),
+    ("/host", "/host"),
+  ]
+  for real_path, fake_path_key in endpoints:
+    resp = client.get(real_path)
+    assert resp.status_code == 200, f"{real_path}: {resp.status_code} {resp.text}"
+    real_body = resp.json()
+    fake_body = fakekelsod.GET[fake_path_key]
+    assert set(fake_body) <= set(real_body), (
+      f"{real_path}: fakekelsod expects keys {sorted(set(fake_body) - set(real_body))} "
+      f"missing from real kelsod ({sorted(real_body)})"
+    )
 
 
 def test_the_scheduled_backup_backs_up_everything(kelso_env, client, jobs):

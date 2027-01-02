@@ -5,16 +5,21 @@ import ipaddress
 import os
 import secrets
 import ssl
-import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from string import Template
 from urllib.parse import parse_qs, urlsplit
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from kelso.lib.config import Config
 from kelso.lib.configflow import ConfigResponse
@@ -198,18 +203,37 @@ class _Server(HTTPServer):
 
 def certificate(folder: Path, host: str) -> tuple[Path, Path]:
   try:
-    ipaddress.ip_address(host)
-    name = f"IP:{host}"
+    san: x509.GeneralName = x509.IPAddress(ipaddress.ip_address(host))
   except ValueError:
-    name = f"DNS:{host}"
+    san = x509.DNSName(host)
+  private = ec.generate_private_key(ec.SECP256R1())
+  subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Kelso setup")])
+  now = datetime.now(UTC)
+  built = (
+    x509.CertificateBuilder()
+    .subject_name(subject)
+    .issuer_name(subject)
+    .public_key(private.public_key())
+    .serial_number(x509.random_serial_number())
+    .not_valid_before(now - timedelta(minutes=5))
+    .not_valid_after(now + timedelta(days=2))
+    .add_extension(x509.SubjectAlternativeName([san]), critical=False)
+    .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+    .add_extension(
+      x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
+    )
+    .sign(private, hashes.SHA256())
+  )
   cert, key = folder / "cert.pem", folder / "key.pem"
-  command = ["openssl", "req", "-x509", "-newkey", "ec", "-nodes", "-days", "2"]
-  command += ["-pkeyopt", "ec_paramgen_curve:prime256v1"]
-  command += ["-subj", "/CN=Kelso setup", "-addext", f"subjectAltName={name}"]
-  command += ["-keyout", str(key), "-out", str(cert)]
-  result = subprocess.run(command, capture_output=True, text=True)
-  if result.returncode:
-    raise RuntimeError(f"openssl could not make a certificate: {result.stderr}")
+  key.write_bytes(
+    private.private_bytes(
+      serialization.Encoding.PEM,
+      serialization.PrivateFormat.PKCS8,
+      serialization.NoEncryption(),
+    )
+  )
+  key.chmod(0o600)
+  cert.write_bytes(built.public_bytes(serialization.Encoding.PEM))
   return cert, key
 
 

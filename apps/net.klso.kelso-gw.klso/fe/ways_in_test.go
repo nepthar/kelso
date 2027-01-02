@@ -226,7 +226,8 @@ func (l *lyingRelay) send(client, sni, raw string) *http.Response {
 	home, visitor := net.Pipe()
 	l.conns <- reportedConn{Conn: home, remote: net.TCPAddrFromAddrPort(netip.MustParseAddrPort(client))}
 	tc := tls.Client(visitor, &tls.Config{ServerName: sni, RootCAs: l.w.pki.Roots})
-	defer tc.Close()
+	// Close the unbuffered pipe first so tls.Conn.Close does not wait 5s to send close_notify.
+	defer func() { visitor.Close(); tc.Close() }()
 	tc.SetDeadline(time.Now().Add(10 * time.Second))
 	if _, err := io.WriteString(tc, raw); err != nil {
 		t.Fatal(err)
@@ -314,6 +315,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 }
 
 func TestRelayedVisitorAddresses(t *testing.T) {
+	t.Parallel()
 	w := newWays(t)
 	w.mustPush(w.doc("gated.example.com", "open.example.com"))
 	lie := w.lyingRelay()
@@ -495,6 +497,7 @@ func TestRelayCarriesOnlyNamedNames(t *testing.T) {
 }
 
 func TestRelayGoneAndBack(t *testing.T) {
+	t.Parallel()
 	w := newWays(t)
 	doc := w.doc("open.example.com", "tlsapp.example.com")
 	doc.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Hosts: []string{"tlsapp.example.com"}}}}
@@ -758,6 +761,7 @@ func TestWebConnector(t *testing.T) {
 }
 
 func TestSwitchingOffEndsOpenConnections(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	doc := h.baseline()
 	doc.Hosts[1].Internet = true
@@ -895,6 +899,7 @@ func TestPausingDuringForwardAuthOpensNothing(t *testing.T) {
 }
 
 func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
 	doc := h.baseline()
 	doc.Hosts[0].Internet, doc.Hosts[1].Internet = true, true
@@ -989,6 +994,7 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 // TestSwapsUnderLoadOnEveryWayIn swaps upstreams and Internet switches while
 // visitors come directly, through the relay and through a web gateway.
 func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
+	t.Parallel()
 	w := newWays(t)
 	other := startRaw(t, "other", nil)
 	connectors := []connectorDoc{{Name: "cloudflare", ServerName: serverName, Peer: sourcePeer, AddressHeader: "CF-Connecting-IP"}}

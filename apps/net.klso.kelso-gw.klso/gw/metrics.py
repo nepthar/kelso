@@ -48,7 +48,15 @@ class Minute(NamedTuple):
 
 
 # Why the relay refuses a connection: each is published from 0.
-REFUSALS = ("full", "address-limit", "unknown-name", "no-hostname", "busy", "closed", "stalled")
+REFUSALS = (
+  "full",
+  "address-limit",
+  "unknown-name",
+  "no-hostname",
+  "busy",
+  "closed",
+  "stalled",
+)
 
 
 class Graph(NamedTuple):
@@ -292,7 +300,10 @@ class Metrics:
       "# TYPE gw_relay_addresses gauge",
       f"gw_relay_addresses {r.get('addresses', 0)}",
       "# TYPE gw_relay_refused_total counter",
-      *(f'gw_relay_refused_total{{reason="{_label(k)}"}} {n}' for k, n in refused.items()),
+      *(
+        f'gw_relay_refused_total{{reason="{_label(k)}"}} {n}'
+        for k, n in refused.items()
+      ),
       "# TYPE gw_relay_bytes_total counter",
       f'gw_relay_bytes_total{{direction="in"}} {r.get("bytes_in", 0)}',
       f'gw_relay_bytes_total{{direction="out"}} {r.get("bytes_out", 0)}',
@@ -323,15 +334,22 @@ class Metrics:
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
-      by = lambda name, label: _by_label(metrics, prefix, name, label)
+
+      def by(name, label):
+        return _by_label(metrics, prefix, name, label)
+
       # Sign-in attempts are not counted by app: by what was signed in to, a
       # word such as domain_account.
       kinds = by("gw_sign_in_attempts_total", "kind")
       kinds = {k.replace("_", " "): b for k, b in kinds.items()}
       graphs = [
-        _graph_stacked("Requests a second", by("gw_requests_total", "app"), since, until),
+        _graph_stacked(
+          "Requests a second", by("gw_requests_total", "app"), since, until
+        ),
         _graph_stacked("Sign-in attempts a second", kinds, since, until),
-        _graph_stacked("Throttled a second", by("gw_throttled_total", "app"), since, until),
+        _graph_stacked(
+          "Throttled a second", by("gw_throttled_total", "app"), since, until
+        ),
       ]
       bytes_by = by("gw_relay_bytes_total", "direction")
       relay = _graph_lines(
@@ -394,9 +412,9 @@ def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
   floor = [0.0] * len(times)
   series = []
   for name, b in shown.items():
-    top = [low + b.get(t, 0.0) for low, t in zip(floor, times)]
-    up = _line(list(zip(times, top)), peak, since, until)
-    down = _line(list(zip(times, floor))[::-1], peak, since, until)
+    top = [low + b.get(t, 0.0) for low, t in zip(floor, times, strict=True)]
+    up = _line(list(zip(times, top, strict=True)), peak, since, until)
+    down = _line(list(zip(times, floor, strict=True))[::-1], peak, since, until)
     series.append((name, f"{up} {down}"))
     floor = top
   return Graph(title, peak, series=series, stacked=True)

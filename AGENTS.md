@@ -109,10 +109,12 @@ For the README, docs and UI.
   subagent a document gets a document's worth of code.
 - **Tests cost my token budget.** Don't run the full suite unless asked. Run
   one test or file when you need it to trust a change; none for cosmetic ones.
-- **"Test it" means `./check.sh`.** It runs every suite in about a minute, with
-  kelso-gw and a Bouncer relay in real containers, and prints only failures.
-  Don't go to a live host unless asked, or unless the change touches what
-  `docs/testing.md` says only a live host shows. Then name that part and ask.
+- **"Test it" means `./check.sh`.** It runs every unit suite in parallel
+  without touching Docker, and prints only failures. Use `./check.sh docker`
+  for the real-container integration tests (kelso-gw with a Bouncer relay,
+  restic, and image resolution). Don't go to a live host unless asked, or
+  unless the change touches what `docs/testing.md` says only a live host shows.
+  Then name that part and ask.
 
 ## Conventions
 
@@ -171,8 +173,10 @@ For the README, docs and UI.
 ## Reviewing a branch
 
 Review against the branch it was cut from (`devel` if it exists, else `main`).
-Read the changed code, not just the diff. Run the full suite (`./check.sh`)
-and report it: the exception to the token-budget rule. Look for, in order:
+Read the changed code, not just the diff. Run the unit suites (`./check.sh`)
+and report it: the exception to the token-budget rule. Also run `./check.sh
+docker` when the branch touches containers, restic, or image resolution. Look
+for, in order:
 
 1. **Bugs.**
 2. **Trust.** What can each part reach, and is that the least it needs? Say

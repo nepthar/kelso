@@ -35,10 +35,12 @@ type Proxy struct {
 	stats  *Stats
 	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Refuses private addresses. nil means dial.
-	dialPublic   func(ctx context.Context, network, addr string) (net.Conn, error)
-	slots        chan struct{} // outbound client connections
-	ingressSlots chan struct{} // ingress client connections; nil shares slots
-	idle         time.Duration // close a connection quiet both ways this long; 0 for never
+	dialPublic     func(ctx context.Context, network, addr string) (net.Conn, error)
+	slots          chan struct{} // outbound client connections
+	ingressSlots   chan struct{} // ingress client connections; nil shares slots
+	idle           time.Duration // close a connection quiet both ways this long; 0 for never
+	udpIdle        time.Duration // 0 uses default udpIdle constant
+	maxUDPSessions int           // 0 uses default maxUDPSessions constant
 
 	bind     string             // address listeners bind to; "" for every address
 	addrs    map[portKey]string // full listen addresses overriding bind, for 80 and 443

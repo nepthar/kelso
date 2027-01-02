@@ -343,6 +343,26 @@ def test_kelsod_can_start_with_its_own_jobs_counted_as_just_run(kelso_env):
   assert all(b["next_at"] for b in jobs.builtins(ctx()) if b["schedule"])
 
 
+def test_scheduler_isolates_a_failing_submission(kelso_env):
+  from kelso.daemon.scheduler import Scheduler
+
+  seen: list[str] = []
+
+  def submit(verb: str) -> None:
+    seen.append(verb)
+    if len(seen) == 1:
+      raise RuntimeError("queue full")
+
+  Scheduler(submit, startup_jobs=True).submit_due(ctx())
+  assert set(seen) == {
+    "cron-tick",
+    "host-metrics",
+    "volume-metrics",
+    "metrics-rollup",
+    "image-check",
+  }
+
+
 def test_scheduled_backups_have_one_switch(kelso_env):
   refused = kelso_env.run("cron", "disable", "scheduled-backup")
   assert refused.returncode == 1

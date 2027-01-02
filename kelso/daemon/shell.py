@@ -30,9 +30,11 @@ EXITED = 1000
 IDLE = 4000
 REFUSED = 4001
 
-# Not preexec_fn: it is unsafe in a threaded process.
+# Not preexec_fn: it is unsafe in a threaded process. Reset SIGHUP in case
+# the parent ignored it, so closing the PTY master hangs up the child.
 _CTTY = """\
-import fcntl, os, sys, termios
+import fcntl, os, signal, sys, termios
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 try:
     os.execvp(sys.argv[1], sys.argv[1:])

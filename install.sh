@@ -41,10 +41,10 @@ ASK
   local user joined_docker=no failed=0
   user="$(id -un)"
 
-  if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v openssl >/dev/null; then
-    say "Installing git, curl and openssl"
+  if ! command -v git >/dev/null || ! command -v curl >/dev/null; then
+    say "Installing git and curl"
     sudo apt-get update </dev/null
-    sudo apt-get install -y git curl openssl </dev/null
+    sudo apt-get install -y git curl </dev/null
   fi
 
   if ! command -v docker >/dev/null; then

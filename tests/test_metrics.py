@@ -45,6 +45,8 @@ def test_volume_metrics_records_each_directory(kelso_env):
 
 
 def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
+  Times = namedtuple("Times", "user system idle")
+  readings = iter([Times(10.0, 0.0, 90.0), Times(40.0, 10.0, 150.0)])
   kelso_env.set_containers(
     [
       {
@@ -67,14 +69,25 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
       },
     ]
   )
-  monkeypatch.setattr("kelso.lib.metric.cpu_used_since_last", lambda: 0.4)
-  monkeypatch.setattr("kelso.lib.metric.mem_used_ratio", lambda: 0.5)
-  monkeypatch.setattr("kelso.lib.metric.swap_used_ratio", lambda: 0.1)
+  monkeypatch.setattr("kelso.lib.metric._cpu_before", None)
+  monkeypatch.setattr("kelso.lib.metric.psutil.cpu_times", lambda: next(readings))
+  assert cpu_used_since_last() is None
+  monkeypatch.setattr(
+    "kelso.lib.metric.psutil.virtual_memory",
+    lambda: SimpleNamespace(total=1000, available=500),
+  )
+  monkeypatch.setattr(
+    "kelso.lib.metric.psutil.swap_memory",
+    lambda: SimpleNamespace(total=1000, percent=10.0),
+  )
+  monkeypatch.setattr(
+    "kelso.lib.metric.psutil.disk_usage",
+    lambda _p: SimpleNamespace(total=1000, used=250),
+  )
   monkeypatch.setattr(
     "kelso.lib.metric.kelso_disks",
     lambda _ctx: [KelsoDisk("/dev/root", Path("/"), ("data",))],
   )
-  monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.25)
 
   ctx = kelso_env.ctx()
   run_job("host-metrics", {}, scheduled=True)
@@ -106,8 +119,8 @@ def test_cpu_used_since_last_averages_over_the_gap(monkeypatch):
 
 
 def test_record_host_stats_samples_cpu_until_it_has_a_gap(kelso_env, monkeypatch):
-  monkeypatch.setattr("kelso.lib.metric.cpu_used_since_last", lambda: None)
-  monkeypatch.setattr("kelso.lib.metric.cpu_used_ratio", lambda: 0.3)
+  monkeypatch.setattr("kelso.lib.metric._cpu_before", None)
+  monkeypatch.setattr("psutil.cpu_percent", lambda interval=None: 30.0)
   ctx = kelso_env.ctx()
   record_host_stats(ctx)
   assert ctx.read_gauges("host_cpu")["gauge/host_cpu_used_ratio"].value == 0.3
@@ -144,22 +157,38 @@ def test_pct_parses_docker_percent():
 
 
 def test_record_host_stats_skips_unavailable_gauges(kelso_env, monkeypatch):
-  monkeypatch.setattr("kelso.lib.metric.cpu_used_since_last", lambda: None)
-  monkeypatch.setattr("kelso.lib.metric.cpu_used_ratio", lambda: None)
-  monkeypatch.setattr("kelso.lib.metric.mem_used_ratio", lambda: None)
-  monkeypatch.setattr("kelso.lib.metric.swap_used_ratio", lambda: None)
+  monkeypatch.setattr("kelso.lib.metric._cpu_before", None)
+  monkeypatch.setattr("psutil.cpu_percent", lambda interval=None: 0.0)
+  monkeypatch.setattr(
+    "kelso.lib.metric.psutil.virtual_memory",
+    lambda: SimpleNamespace(total=0, available=0),
+  )
+  monkeypatch.setattr(
+    "kelso.lib.metric.psutil.swap_memory",
+    lambda: SimpleNamespace(total=0, percent=0.0),
+  )
   monkeypatch.setattr(
     "kelso.lib.metric.kelso_disks",
-    lambda _ctx: [KelsoDisk("/dev/root", Path("/"), ("data",))],
+    lambda _ctx: [
+      KelsoDisk("/dev/missing", Path("/missing"), ("data",)),
+      KelsoDisk("/dev/root", Path("/"), ("temp",)),
+    ],
   )
-  monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.3)
+
+  def usage(mount: str):
+    if mount == "/missing":
+      raise OSError("gone")
+    return SimpleNamespace(total=1000, used=300)
+
+  monkeypatch.setattr("kelso.lib.metric.psutil.disk_usage", usage)
   ctx = kelso_env.ctx()
   n = record_host_stats(ctx)
-  assert n == 2
-  assert (
-    ctx.read_gauges("host_drive_used_ratio/")["gauge/host_drive_used_ratio/root"].value
-    == 0.3
-  )
+  assert n == 3
+  gauges = ctx.read_gauges("host_")
+  assert "gauge/host_mem_used_ratio" not in gauges
+  assert "gauge/host_swap_used_ratio" not in gauges
+  assert "gauge/host_drive_used_ratio/missing" not in gauges
+  assert gauges["gauge/host_drive_used_ratio/root"].value == 0.3
 
 
 def test_record_volume_sizes_skips_missing_host_paths(kelso_env):

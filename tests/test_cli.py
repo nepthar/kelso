@@ -2004,10 +2004,11 @@ def test_every_shipped_bundle_loads(kelso_env):
   ]
   assert shipped, "no bundles found in apps/ or demo-apps/"
 
+  skip = shutil.ignore_patterns("__pycache__", ".venv", ".pytest_cache", ".DS_Store")
   for app_id, source in shipped:
     dest = kelso_env.local_repo / source.name
     if source.is_dir():
-      shutil.copytree(source, dest, dirs_exist_ok=True)
+      shutil.copytree(source, dest, ignore=skip, dirs_exist_ok=True)
     else:
       shutil.copy2(source, dest)
     fresh = kelso_env.ctx()

@@ -23,6 +23,14 @@ type udpSession struct {
 // Each client address gets its own socket towards the target, so replies can
 // be told apart; a session ends after udpIdle without traffic either way.
 func (p *Proxy) relayUDP(pc net.PacketConn, stop <-chan struct{}, name string, target func() udpRule) {
+	idle := p.udpIdle
+	if idle <= 0 {
+		idle = udpIdle
+	}
+	limit := p.maxUDPSessions
+	if limit <= 0 {
+		limit = maxUDPSessions
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	closed := false
@@ -69,11 +77,11 @@ func (p *Proxy) relayUDP(pc net.PacketConn, stop <-chan struct{}, name string, t
 		if ok {
 			mu.Unlock()
 			s.ctr.bytesOut.Add(int64(n))
-			s.up.SetReadDeadline(time.Now().Add(udpIdle))
+			s.up.SetReadDeadline(time.Now().Add(idle))
 			s.up.Write(buf[:n])
 			continue
 		}
-		if dialing[key] || len(sessions)+len(dialing) >= maxUDPSessions {
+		if dialing[key] || len(sessions)+len(dialing) >= limit {
 			mu.Unlock()
 			continue
 		}
@@ -105,12 +113,12 @@ func (p *Proxy) relayUDP(pc net.PacketConn, stop <-chan struct{}, name string, t
 			mu.Unlock()
 
 			ctr.bytesOut.Add(int64(len(pkt)))
-			up.SetReadDeadline(time.Now().Add(udpIdle))
+			up.SetReadDeadline(time.Now().Add(idle))
 			up.Write(pkt)
 
 			back := make([]byte, 65535)
 			for {
-				up.SetReadDeadline(time.Now().Add(udpIdle))
+				up.SetReadDeadline(time.Now().Add(idle))
 				k, err := up.Read(back)
 				if err != nil {
 					break

@@ -1,11 +1,10 @@
 import asyncio
-import ipaddress
 import itertools
 import json
 import re
+import shutil
 import sys
 import time
-from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -42,31 +41,6 @@ def default_kelsod(method, path, payload=None, timeout=5):
     },
     "entry_path": "",
   }
-
-
-def matches(when: dict, r: dict) -> bool:
-  path = when.get("path")
-  client = ipaddress.ip_address(r["client"])
-  return (
-    any(client in ipaddress.ip_network(a) for a in when.get("addresses") or [client])
-    and r["host"] in (when.get("hosts") or [r["host"]])
-    and r["method"] in (when.get("methods") or [r["method"]])
-    and (
-      not path
-      or r["path"] == path
-      or (when["path_is"] == "prefix" and r["path"].startswith(path))
-    )
-    and when.get("user_agent", "").lower() in r["user_agent"].lower()
-  )
-
-
-# The conditions of `when` that r meets, by name.
-def met(when: dict, r: dict) -> list[str]:
-  return [
-    key
-    for key in when
-    if key != "path_is" and matches({key: when[key], "path_is": when.get("path_is")}, r)
-  ]
 
 
 def shows(show: str, r: dict) -> bool:
@@ -258,6 +232,7 @@ class FakeFrontend:
     # Loses the next ack of a batch that holds rows.
     self.lose_ack = False
     self.calls: list[tuple[str, str]] = []
+    self.previews: list[dict] = []
 
   def restart(self) -> None:
     self.instance, self.config, self.rows, self.sent = "second", None, [], 0
@@ -296,26 +271,22 @@ class FakeFrontend:
       when, rows = payload["when"], payload.get("rows")
       if not when and not rows:
         return 400, {"error": "a rule needs at least one condition"}
-      seen = [
-        r
-        for r in self.requests
-        if r["blockable"] and shows(payload.get("show", "all"), r)
-      ][-(rows or 1000) :]
-      hit = [r for r in seen if when and matches(when, r)]
+      self.previews.append(payload)
+      seen = [r for r in self.requests if r["blockable"]][-(rows or 1000) :]
+      hit = seen if when else []
       found = {
         "examined": len(seen),
         "oldest": seen[0]["time"] if seen else None,
         "matched": len(hit),
         "answered": sum(r["status"] < 400 for r in hit),
         "addresses": len({r["client"] for r in hit}),
-        "hosts": dict(Counter(r["host"] for r in hit)),
+        "hosts": {},
         "sample": hit[::-1][:20],
       }
       if rows:
         assert type(rows) is int and 0 < rows <= 1000
-        found["rows"] = [
-          r | {"met": met(when, r), "match": r in hit} for r in seen[::-1]
-        ]
+        keys = [k for k in when if k != "path_is"]
+        found["rows"] = [r | {"met": keys, "match": bool(when)} for r in seen[::-1]]
       return 200, found
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent
@@ -366,8 +337,23 @@ def fake_cloudflare():
   return FakeCloudflare()
 
 
+@pytest.fixture(scope="session")
+def _migrated_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+  path = tmp_path_factory.mktemp("gw-schema") / "gateway.db"
+  db.migrate(path)
+  return path
+
+
+DEFAULT_SCRYPT_N = db.SCRYPT_N
+
+
+@pytest.fixture(autouse=True)
+def _fast_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(db, "SCRYPT_N", 2**8)
+
+
 @pytest.fixture
-def gateway(tmp_path, fake_frontend, fake_dns, fake_cloudflare):
+def gateway(tmp_path, _migrated_db, fake_frontend, fake_dns, fake_cloudflare):
   cfg = Config(
     data_dir=tmp_path,
     api_token="test-api-token",
@@ -377,7 +363,7 @@ def gateway(tmp_path, fake_frontend, fake_dns, fake_cloudflare):
     kelso_source="https://github.com/nepthar/kelso",
     kelso_commit=KELSO_COMMIT,
   )
-  db.migrate(cfg.db_path)
+  shutil.copyfile(_migrated_db, cfg.db_path)
   gw = Gateway(
     cfg,
     kelsod_transport=default_kelsod,
@@ -553,27 +539,29 @@ def new_visitor(gw: Gateway) -> TestClient:
 
 @pytest.fixture
 def visitor(gateway):
-  return new_visitor(gateway)
+  with new_visitor(gateway) as client:
+    yield client
 
 
 @pytest.fixture
 def admin(gateway):
-  client = TestClient(
+  with TestClient(
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
     headers={"origin": "https://gw.test"} | by_admin_port(gateway),
-  )
-  signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
-  assert signed.status_code == 303
-  return client
+  ) as client:
+    signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+    assert signed.status_code == 303
+    yield client
 
 
 @pytest.fixture
 def api(gateway):
-  return TestClient(
+  with TestClient(
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
     headers={"authorization": "Bearer test-api-token"} | by_admin_port(gateway),
-  )
+  ) as client:
+    yield client

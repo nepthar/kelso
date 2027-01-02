@@ -25,7 +25,9 @@ def recent(path, origin="lan", via="direct", client="10.0.0.9", rule="", **more)
 
 def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend):
   def only(**params):
-    return [r["path"] for r in admin.get("/admin/live/requests", params=params).json()["rows"]]
+    return [
+      r["path"] for r in admin.get("/admin/live/requests", params=params).json()["rows"]
+    ]
 
   assert only() == []
   fake_frontend.host_bytes["home.example.com"] = 120
@@ -64,7 +66,9 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
   assert only(**{"from": "lan"}) == ["/recipes", "/late"] == only(host="a.example.com")
   assert only(host="a.example.com", **{"from": "internet"}) == []
   assert only() == ["/recipes", "/late", "/next"]
-  fake_frontend.requests.extend(recent("/busy", host="b.example.com") for _ in range(101))
+  fake_frontend.requests.extend(
+    recent("/busy", host="b.example.com") for _ in range(101)
+  )
   assert only() == ["/busy"] * 100
   assert only(host="a.example.com") == ["/recipes", "/late"]
   assert only(**{"from": "internet"}) == ["/next"]
@@ -94,10 +98,23 @@ def test_live_shows_all_allowed_or_denied(admin, api, fake_frontend, show, paths
 
 def test_live_relay_refusal_has_no_http_response(admin, fake_frontend):
   fake_frontend.requests = [
-    recent("", "internet", "relay", method="", status=0, ms=0, blockable=False, refusal="unknown-name")
+    recent(
+      "",
+      "internet",
+      "relay",
+      method="",
+      status=0,
+      ms=0,
+      blockable=False,
+      refusal="unknown-name",
+    )
   ]
   [row] = admin.get("/admin/live/requests?from=internet").json()["rows"]
-  assert (row["from"], row["status"], row["ms"]) == ("internet, relay", "Unknown host", None)
+  assert (row["from"], row["status"], row["ms"]) == (
+    "internet, relay",
+    "Unknown host",
+    None,
+  )
   assert not row["blockable"]
 
 

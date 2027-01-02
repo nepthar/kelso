@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -287,5 +290,85 @@ func TestIngressHasOwnSlots(t *testing.T) {
 	got, err := io.ReadAll(c)
 	if err != nil || string(got) != "hi:ok" {
 		t.Fatalf("ingress blocked by outbound slots: %q, %v", got, err)
+	}
+}
+
+func TestUDPSessionCapDialFailureAndIdleExpiry(t *testing.T) {
+	p := listenerProxy(t)
+	p.udpIdle = 80 * time.Millisecond
+	p.maxUDPSessions = 1
+
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			pc.WriteTo(append([]byte("ok:"), buf[:n]...), from)
+		}
+	}()
+
+	var dials atomic.Int32
+	baseDial := p.dial
+	p.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) == 1 {
+			return nil, errors.New("transient dial failure")
+		}
+		return baseDial(ctx, network, addr)
+	}
+
+	udpPort := freePort(t, "udp")
+	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("udp :%d s %s", udpPort, pc.LocalAddr().String()))); err != nil {
+		t.Fatal(err)
+	}
+
+	u1, err := net.Dial("udp4", fmt.Sprintf("127.0.0.1:%d", udpPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u1.Close()
+	buf := make([]byte, 100)
+
+	// First packet triggers a dial error; dialing[key] must be cleared so a retry succeeds.
+	u1.Write([]byte("first"))
+	u1.SetReadDeadline(time.Now().Add(80 * time.Millisecond))
+	if _, err := u1.Read(buf); err == nil {
+		t.Fatal("expected first packet to fail dial")
+	}
+	u1.SetReadDeadline(time.Now().Add(time.Second))
+	u1.Write([]byte("second"))
+	n, err := u1.Read(buf)
+	if err != nil || string(buf[:n]) != "ok:second" {
+		t.Fatalf("retry after dial error: got %q, %v", buf[:n], err)
+	}
+
+	// Second client is dropped while maxUDPSessions=1 is occupied.
+	u2, err := net.Dial("udp4", fmt.Sprintf("127.0.0.1:%d", udpPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u2.Close()
+	u2.Write([]byte("capped"))
+	u2.SetReadDeadline(time.Now().Add(40 * time.Millisecond))
+	if _, err := u2.Read(buf); err == nil {
+		t.Fatal("expected second client to be dropped at maxUDPSessions=1")
+	}
+
+	// After udpIdle elapses, u1's session expires and u2 can claim the slot.
+	time.Sleep(120 * time.Millisecond)
+	u2.SetReadDeadline(time.Now().Add(time.Second))
+	u2.Write([]byte("after-idle"))
+	n, err = u2.Read(buf)
+	if err != nil || string(buf[:n]) != "ok:after-idle" {
+		t.Fatalf("after idle expiry: got %q, %v", buf[:n], err)
+	}
+	if dials.Load() < 3 {
+		t.Fatalf("expected fresh dial after idle expiry, got %d dials", dials.Load())
 	}
 }
