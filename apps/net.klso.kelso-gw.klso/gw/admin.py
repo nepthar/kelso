@@ -906,9 +906,9 @@ def build_admin(gw) -> FastAPI:
     try:
       if domain not in store.domains:
         raise ValueError("Choose one of this gateway's domains.")
-      if not apps.host_ok(sub, domain):
+      if "." in sub or not apps.host_ok(sub, domain):
         raise ValueError(
-          "A name is letters, digits and dashes, such as nas or tv.media."
+          "A name is letters, digits and dashes, such as nas or tv-media."
         )
       if (nearest := store.domain_of(host)) != domain:
         raise ValueError(

@@ -33,6 +33,9 @@
         args={'app': id}) }}</span>
     {%- elif app.get('version') %}<span><span class="tile-label">version</span> <span class="mono">{{ app.version }}</span></span>{% endif %}
     {% if 'needs_reload' in app.get('lists', []) %}{{ view_changes(id) }}{% endif %}
+    {% if 'needs_restart' in app.get('lists', []) %}<span>{{ job_button('restart required', 'restart', cls='tile-update', action='Restart',
+        title='Restart ' ~ name, args={'app': id},
+        desc='Settings, volume binds or route assignments changed since ' ~ id ~ ' started. Restarting stops it and starts it again so they take effect.', warn=self_note(id)) }}</span>{% endif %}
     <span><span class="tile-label">volumes</span> <span class="mono">{{ app.get('volume_count', 0) }}</span></span>
   </div>
   <div class="tile-foot">

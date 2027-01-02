@@ -1004,6 +1004,19 @@ def test_an_app_card_offers_an_update_on_its_version(client, fake):
   assert '<span class="mono">0.6.0</span>' in cards["kelso-ui"]
 
 
+def test_an_app_card_says_when_a_restart_is_required(client, fake, monkeypatch):
+  (ui,) = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  assert ">restart required</button>" not in client.get("/apps").text
+  monkeypatch.setitem(ui, "lists", [*ui["lists"], "attention", "needs_restart"])
+  cards = _tiles(client.get("/apps").text)
+  note = (
+    cards["kelso-ui"].split(">restart required</button>")[0].rsplit("<button", 1)[1]
+  )
+  assert 'class="job-open tile-update"' in note
+  assert 'data-action="Restart"' in note and 'data-verb="restart"' in note
+  assert ">restart required</button>" not in cards["immich"]
+
+
 def test_an_app_card_offers_a_newer_image_and_needs_attention(
   client, fake, monkeypatch
 ):

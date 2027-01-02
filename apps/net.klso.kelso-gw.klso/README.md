@@ -83,8 +83,8 @@ select **Internet** when sharing each app you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
-destination's certificate is not checked. A name may be nested, such as
-`tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
+destination's certificate is not checked. A name is one label, such as
+`tv-media`, not a nested one such as `tv.media`.
 
 ### Several domains
 
