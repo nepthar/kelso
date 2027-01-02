@@ -9,6 +9,8 @@
 {% macro coverage(cell) %}
   {% if not cell.users and not cell.anyone %}
     <span class="muted">No one</span>
+  {% elif cell.all_accounts %}
+    {% if cell.anyone %}<strong>Anyone</strong>{{ " (app clients only)" if cell.anyone.level.value == "api" }} · {% endif %}All domain accounts
   {% elif cell.anyone %}
     <strong>Anyone</strong>
     {% if cell.anyone.level.value == "api" %}

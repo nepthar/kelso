@@ -6,7 +6,7 @@
 {% macro client_access(g) -%}{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}{%- endmacro %}
 
 {% macro sentence(g, name) -%}
-Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
+Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account or "themselves" }}</b>{% endif %}
 {%- endmacro %}
 
 {#- What a route lets app clients do without a browser sign-in. -#}
@@ -29,7 +29,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
     <td><b>{{ app_name(g.app) | capitalize }}</b><span class="sub">{{ g.host }}</span></td>
     {% endif %}
     <td>{{ network(g) }}</td>
-    <td data-label="{{ access_label }}">{% if g.account is none %}{{ client_access(g) }}{% elif g.app_account %}{{ g.app_account }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
+    <td data-label="{{ access_label }}">{% if g.account is none %}{{ client_access(g) }}{% elif g.level.value == "user" %}{{ g.app_account or "Themselves" }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
     {{ grant_controls(row, for_app or visitor is not none) }}
   </tr>
 {% endfor %}
@@ -71,7 +71,7 @@ data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scop
       <select id="grant-person" name="visitor" required>
         <option value="">Choose a person</option>
         {% for d in people %}<option value="{{ d.id }}" data-name="{{ d.username }}"{{ " disabled" if not d.active }}>{{ d.name or d.username }}{% if d.name %} ({{ d.username }}){% endif %}{{ " (deactivated)" if not d.active }}</option>{% endfor %}
-        <optgroup label="Group access"><option value="anyone" data-name="Anyone">Anyone (no gateway sign-in)</option></optgroup>
+        <optgroup label="Group access"><option value="all" data-name="All domain accounts">All domain accounts</option><option value="anyone" data-name="Anyone">Anyone (no gateway sign-in)</option></optgroup>
       </select></div>
     {% else %}
     <input type="hidden" name="visitor" value="{{ visitor }}" data-name="{{ name }}">
@@ -80,7 +80,7 @@ data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scop
       <select id="grant-target" name="target" required>
       <option value="">Choose an app</option>
       {% for app, route in targets %}
-      <option value="{{ app.id }}/{{ route.host }}" data-name="{{ app.name | capitalize }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-sign-in{% endif %}{% if route.sign_in.lists_accounts %} data-lists-accounts{% endif %}>{{ app.name | capitalize }} · {{ route.host }}</option>
+      <option value="{{ app.id }}/{{ route.host }}" data-name="{{ app.name | capitalize }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-sign-in{% endif %}{% if route.sign_in.sends_headers %} data-header{% endif %}{% if route.sign_in.lists_accounts %} data-lists-accounts{% endif %}>{{ app.name | capitalize }} · {{ route.host }}</option>
       {% endfor %}
       </select></div>
     <fieldset><legend>Where can they use it?</legend>
@@ -91,6 +91,10 @@ data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scop
     <label class="check" hidden><input type="checkbox" name="api">App clients only</label>
     {% endif %}
     {% if visitor != "anyone" %}
+    <div id="grant-self" hidden>
+      <label class="check"><input type="checkbox" name="self">Sign in as themselves</label>
+      <span class="sub">Send each domain username to the app. This gives access to any matching app account, including for people added later.</span>
+    </div>
     <details id="grant-link" hidden>
       <summary></summary>
       <div class="field-row-stacked">

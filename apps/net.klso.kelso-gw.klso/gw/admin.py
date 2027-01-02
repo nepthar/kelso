@@ -720,7 +720,8 @@ def build_admin(gw) -> FastAPI:
       internet_off=bool(store.settings.get("internet_off")),
       targets=[(app, route)] if store.signs_in(host) else [],
       people=store.domain_accounts(),
-      grants=[r for r in grants if r.grant.account is not None],
+      grants=[r for r in grants if isinstance(r.grant.account, int)],
+      members=[r for r in grants if r.grant.account == "all"],
       anyone=[r for r in grants if r.grant.account is None],
     )
 
@@ -790,7 +791,7 @@ def build_admin(gw) -> FastAPI:
     id: int | None = None,
     app: str = "",
     host: str = "",
-    account: int | None = None,
+    account: int | Literal["all"] | None = None,
     scope: db.Scope = db.Scope.ANY,
     level: Level = Level.PASS,
     app_account: str = "",
@@ -963,6 +964,7 @@ def build_admin(gw) -> FastAPI:
     return await _pushed(request, "/admin/apps")
 
   def _domain_accounts_page(request, error="", status=200, add=None):
+    saved = store.grants()
     return _admin_page(
       request,
       "domain_accounts.html",
@@ -971,7 +973,8 @@ def build_admin(gw) -> FastAPI:
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),
-      anyone_grants=sum(g["account"] is None for g in store.grants()),
+      anyone_grants=sum(g["account"] is None and not g["all_accounts"] for g in saved),
+      member_grants=sum(g["all_accounts"] for g in saved),
       add=add,
     )
 
@@ -995,6 +998,7 @@ def build_admin(gw) -> FastAPI:
       error=error,
       domain_account=domain_account,
       grants=gw.grant_view.rows(aid),
+      members=[row for row in gw.grant_view.rows("all") if row.editable],
       anyone=[row for row in gw.grant_view.rows(None) if row.editable],
       targets=_targets(routes.loaded()),
       browsers=store.domain_account_sessions(aid),
@@ -1002,22 +1006,20 @@ def build_admin(gw) -> FastAPI:
       link_expires=store.password_link_expires(aid),
     )
 
-  def _anyone_page(request, error="", status=200):
+  @admin.get(ACCOUNTS + "/anyone")
+  @admin.get(ACCOUNTS + "/all")
+  async def admin_group(request: Request):
+    members = request.url.path.endswith("/all")
     return _admin_page(
       request,
-      "anyone.html",
-      status,
-      title="Anyone",
+      "group.html",
+      title="All domain accounts" if members else "Anyone",
+      group="all" if members else "anyone",
       here=ACCOUNTS,
       back=ACCOUNTS,
-      error=error,
-      grants=gw.grant_view.rows(None),
+      grants=gw.grant_view.rows("all" if members else None),
       targets=_targets(routes.loaded()),
     )
-
-  @admin.get(ACCOUNTS + "/anyone")
-  async def admin_anyone(request: Request):
-    return _anyone_page(request)
 
   @admin.get(ACCOUNTS + "/{aid}")
   async def admin_domain_account(request: Request, aid: int):
@@ -1055,6 +1057,7 @@ def build_admin(gw) -> FastAPI:
       return _domain_accounts_page(request, str(e), 400, add=form)
     token = store.new_password_link(aid)
     _did("added and issued a set password link for", aid)
+    await gw.push()
     return _show_password_link(request, aid, token)
 
   @admin.post(ACCOUNTS + "/{aid}/password")

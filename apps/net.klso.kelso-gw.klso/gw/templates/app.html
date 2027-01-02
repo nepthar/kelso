@@ -24,9 +24,11 @@
 {% if grants %}<div class="scroll">{{ grant_table(grants, for_app=true) }}</div>
 {% else %}{{ empty("No individual access.") }}{% endif %}
 {% endcall %}
-{% call card("Group Access", cls="access-card", note="Shared with everyone, even without signing in" if anyone else "") %}
+{% call card("Group Access", cls="access-card", note="Anyone includes guests." if anyone else "") %}
 {% if anyone %}<div class="scroll">{{ grant_table(anyone, for_app=true) }}</div>
-{% else %}{{ empty("No group access.") }}{% endif %}
+{% endif %}
+{% if members %}<div class="scroll">{{ grant_table(members, for_app=true) }}</div>{% endif %}
+{% if not members and not anyone %}{{ empty("No group access.") }}{% endif %}
 {% endcall %}
 <details>
 <summary>Route details</summary>

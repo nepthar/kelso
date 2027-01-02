@@ -33,26 +33,31 @@ has its own login, visitors can still use it.
 4. Reload the edited bundle. `kelso sign-in test <app> <account>` previews
    the headers with secrets hidden. Use `--route <name>` for several routes.
    This sends no request to the app.
-5. On a host with kelso-gw, assign the route and ask the operator to
-   use **Apps** to link a person to an existing app account.
-   Open the app in a browser and confirm that it shows the expected person.
+5. On a host with kelso-gw, assign the route. For an app that uses domain
+   usernames directly, follow the example below. For an app with its own
+   accounts, link each person to the intended app account in **Apps**.
 
 ## Open to read, signed in to post
 
-The bundle can't say who gets in. The operator grants that on the gateway.
-With kind `header`, write the app to serve a request without a verified
-name as a reader and one with a verified name as someone who may post.
-Tell the operator that is the split you want. They keep the route open to
-Anyone (Normal) and give each person who posts a User grant linked to an
-app account.
+Use the header example above. Show the page to everyone. Require a verified
+name on every request that writes a post, and take the author from that name.
+The app needs no login page or gateway links.
 
-Because Anyone can open the route, the gateway passes a browser straight
-through with no headers until that browser has signed in to this app, even
-if the person is signed in to the gateway. They sign in by opening the app
-from the gateway's Home page or by following a link to `/.kelso/open` on
-the app's own host. Show a "Sign in" link to `/.kelso/open` when no
-verified name arrived. That path exists only behind kelso-gw. It is
-missing in a local preview and on the app's host port.
+Ask the operator for two grants on the hostname in **Apps → Give access**.
+
+| Who | Network | Choice |
+| --- | --- | --- |
+| Anyone | Local network | Browser and app clients |
+| All domain accounts | Local network | Sign in as themselves |
+
+Anyone includes guests. The second grant sends the local username, such as
+`john`, for every active account, including people added later. Use this only
+when the domain usernames belong to the right people in the app.
+
+Test the direct link in a signed-out browser. Reading should work and posting
+should fail. Sign in at Home and revisit the same link. Confirm the app shows
+your username and saves a post under it. Use the gateway address for both
+checks. The app's own port bypasses the gateway.
 
 ## Seeing a name in the local preview
 
@@ -94,8 +99,7 @@ the TV signed in. Manage that device in Jellyfin.
   request carries the header again. A visitor signs out on the gateway's
   sign-in host.
 - With kind `session` it ends the app session, and the visitor sees the
-  app's own login. Opening the app from the gateway's sign-in host, or
-  `https://<app host>/.kelso/open`, signs them in again.
+  app's own login. Opening the app from Home signs them in again.
 - A phone or TV app, or a server fetching `/.well-known/`, cannot follow a
   browser to the gateway's sign-in page. List the prefixes those clients use
   in `[sign_in.<route>] open_paths`, such as `["/api/"]`, and only those: lower-case

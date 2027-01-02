@@ -2,14 +2,14 @@
 {% from "grants.html" import add_button, change_dialog, grant_dialog, grant_table %}
 {% from "macros.html" import status_dialog %}
 {% from "shared.html" import card, empty %}
-{% block headnote %}Everyone who connects, signed in or not{% endblock %}
+{% block headnote %}{{ "Everyone signed in, including accounts added later" if group == "all" else "Everyone who connects, signed in or not" }}{% endblock %}
 {% block actions %}{% if targets %}{{ add_button() }}{% endif %}{% endblock %}
 {% block content %}
 {% call card("Group Access", cls="access-card") %}
 {% if grants %}
-<div class="scroll">{{ grant_table(grants, "anyone") }}</div>
+<div class="scroll">{{ grant_table(grants, group) }}</div>
 {% else %}
-{{ empty("Anyone has no grants. Only domain accounts with a grant can connect.") }}
+{{ empty("No grants for all domain accounts." if group == "all" else "Anyone has no grants. Only domain accounts with a grant can connect.") }}
 {% endif %}
 {% endcall %}
 {% endblock %}
@@ -17,7 +17,7 @@
 {% block dialogs %}
 {{ status_dialog() }}
 {{ change_dialog() }}
-{% if targets %}{{ grant_dialog(targets, "anyone", "Anyone") }}{% endif %}
+{% if targets %}{{ grant_dialog(targets, group, title) }}{% endif %}
 {% endblock %}
 
 {% block scripts %}

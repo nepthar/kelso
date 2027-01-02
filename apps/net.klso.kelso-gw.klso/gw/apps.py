@@ -24,7 +24,7 @@ OWN = "route:"
 # RFC 6265 token and cookie-octets: neither needs quoting or escaping.
 COOKIE_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
-OUR_COOKIE_PREFIX = "__Host-kelso_gw"
+OUR_COOKIE_PREFIXES = ("__host-kelso_gw", "__secure-kelso_")
 # Lower bound stops a browser looping; upper is the longest its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
 # Paths an app might resolve somewhere other than how they read.
@@ -373,9 +373,7 @@ def _checked(result: dict, accepts: list[str]) -> dict:
     if not fits_header(value):
       raise RuntimeError(f"the header {name} has a value no header can carry")
   for name, value in result.get("cookies", {}).items():
-    if not COOKIE_NAME.fullmatch(name) or name.lower().startswith(
-      OUR_COOKIE_PREFIX.lower()
-    ):
+    if not COOKIE_NAME.fullmatch(name) or name.lower().startswith(OUR_COOKIE_PREFIXES):
       raise RuntimeError(f"it cannot set a cookie named {name!r}")
     if not COOKIE_VALUE.fullmatch(value):
       raise RuntimeError(f"the cookie {name} has a value no browser would keep")

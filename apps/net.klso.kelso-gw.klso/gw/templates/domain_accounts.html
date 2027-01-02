@@ -29,6 +29,11 @@
 <div class="scroll"><table class="rows people">
   <thead><tr><th>Name</th><th>Covers</th><th>Grants</th></tr></thead>
   <tbody>
+  <tr data-href="/admin/domain-accounts/all">
+    <td class="name"><a href="/admin/domain-accounts/all">All domain accounts</a></td>
+    <td class="covers">Everyone signed in, including accounts added later</td>
+    <td>{{ count(member_grants, "grant") }}</td>
+  </tr>
   <tr data-href="/admin/domain-accounts/anyone">
     <td class="name"><a href="/admin/domain-accounts/anyone">Anyone</a></td>
     <td class="covers">Everyone who connects, signed in or not</td>

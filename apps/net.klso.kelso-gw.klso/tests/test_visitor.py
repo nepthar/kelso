@@ -42,10 +42,10 @@ def setup_mealie(gw, app_account="family"):
   return uid
 
 
-def forward_auth(client, host, cookie="", accept="text/html"):
+def forward_auth(client, host, cookie="", accept="text/html", uri="/recipes?x=1"):
   headers = {
     "x-forwarded-host": host,
-    "x-forwarded-uri": "/recipes?x=1",
+    "x-forwarded-uri": uri,
     "x-forwarded-proto": "https",
     "x-forwarded-for": "10.0.0.9",
     "accept": accept,
@@ -107,7 +107,7 @@ def test_sign_in_as_account(gateway, visitor):
   assert forward_auth(visitor, MEALIE_HOST, f"kelso_gw_host={token}").status_code == 302
 
   home = visitor.get(f"{AUTH}/")
-  assert f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text
+  assert f'href="https://{MEALIE_HOST}/"' in home.text
 
 
 def test_an_app_slow_to_sign_a_visitor_in_is_not_waited_for(
@@ -435,7 +435,7 @@ def test_a_paused_app_refuses_access_and_keeps_its_auth(gateway, visitor):
   assert (
     gateway.store.route_settings("net.klso.mealie", "mealie.example.com") == db.Access()
   )
-  assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 302
+  assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 404
 
 
 def setup_open_mealie(gw):
@@ -1241,7 +1241,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
 
   locked = post_password(visitor, start, PASSWORD, address="203.0.113.4")
   assert locked.status_code == 429 and "Try again in" in locked.text
-  for url in (start.headers["location"], f"https://{MEALIE_HOST}/.kelso/open"):
+  for url in (start.headers["location"], f"https://{MEALIE_HOST}/.kelso/callback"):
     page = visitor.get(url, headers=INTERNET)
     assert page.status_code == 429 and "Try again in" in page.text
   metrics = TestClient(gateway.metrics_app).get("/metrics").text

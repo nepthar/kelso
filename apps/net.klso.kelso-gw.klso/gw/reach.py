@@ -130,6 +130,8 @@ def reach(policy: HostPolicy, who: GrantKey) -> Reach:
   own = who.visitor is not None and policy.grants.get(who)
   anyone = policy.grants.get(GrantKey(who.network))
   match bool(own), bool(anyone):
+    case _ if grant.account == "all":
+      why = "through All domain accounts"
     case _ if who.visitor is None:
       why = ""
     case True, True if own.level is anyone.level:

@@ -13,7 +13,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from db import Access, Scope
 
@@ -43,8 +43,8 @@ NETWORKS = {
 class Grant(NamedTuple):
   app: str
   host: str
-  # A domain account. None is Anyone.
-  account: int | None
+  # None includes guests. "all" is every active domain account.
+  account: int | Literal["all"] | None
   scope: Scope
   level: Level
   app_account: str | None = None
@@ -106,6 +106,7 @@ class HostPolicy:
   grants: dict[GrantKey, Grant] = field(default_factory=dict)
   # The networks where some domain account has a grant.
   sign_in_helps: frozenset[Network] = frozenset()
+  identifies: frozenset[Network] = frozenset()
 
   @property
   def host(self) -> str:
@@ -202,6 +203,10 @@ def account_problem(sign_in, name):
 
 def grant_problem(sign_in, g: Grant) -> str:
   """What the route lacks for this grant."""
+  if g.account == "all" and g.level is Level.USER:
+    if g.app_account is not None or not sign_in.sends_headers:
+      return "All domain accounts can sign in only as themselves on a header route."
+    return ""
   match g.level:
     case Level.USER:
       return account_problem(sign_in, g.app_account or "")
@@ -227,10 +232,13 @@ def covers(grants: Iterable[Grant], network: Network) -> list[Grant]:
   return [g for g in grants if network in NETWORKS[g.scope]]
 
 
+def priority(g: Grant) -> tuple[int, int, bool]:
+  audience = 0 if g.account is None else 1 if g.account == "all" else 2
+  return RANK[g.level], audience, g.scope != Scope.ANY
+
+
 def strongest(covering: Iterable[Grant]) -> Grant:
-  """The one that applies, of one visitor's grants that cover a network: the
-  most access, then the one saved for that network alone."""
-  return max(covering, key=lambda g: (RANK[g.level], g.scope != Scope.ANY))
+  return max(covering, key=priority)
 
 
 def host_policy(
@@ -239,13 +247,18 @@ def host_policy(
   access: Access,
   grants: Iterable[Grant] = (),
   *,
+  active_names: dict[int, str] | None = None,
   local_off: bool = False,
   internet_off: bool = False,
 ) -> HostPolicy:
   """`grants` are those for this app and host, Anyone's and active accounts'."""
   by_visitor: dict[int | None, list[Grant]] = defaultdict(list)
   for g in grants:
-    by_visitor[g.account].append(g)
+    if g.account == "all":
+      for aid in active_names or {}:
+        by_visitor[aid].append(g)
+    else:
+      by_visitor[g.account].append(g)
 
   has_internet = any(
     gives(route.sign_in, strongest(covering))
@@ -264,6 +277,8 @@ def host_policy(
       if not open_on[network] or not covering:
         continue
       if grant := gives(route.sign_in, strongest(covering)):
+        if grant.account == "all" and grant.level is Level.USER:
+          grant = grant._replace(app_account=active_names[visitor])
         counting[GrantKey(network, visitor)] = grant
   sign_in_helps = frozenset(k.network for k in counting if k.visitor is not None)
   return HostPolicy(
@@ -275,4 +290,7 @@ def host_policy(
     offered=offered,
     grants=counting,
     sign_in_helps=sign_in_helps,
+    identifies=frozenset(
+      k.network for k, g in counting.items() if g.level is Level.USER
+    ),
   )

@@ -141,7 +141,7 @@ Use a live host only for what these leave out:
 - kelsod's sockets: signing in to apps, and the Status page's charts and app icons
 - Upgrading a gateway that already has data
 - A browser on an app's own address: its cookies, going to `home` to sign in and
-  back, the `/.kelso/open` handoff, websockets and event streams
+  back, direct links to open header apps, session launches from Home, websockets and event streams
 - IPv6 visitors, NAT and real network delays
 
 ## Live tests

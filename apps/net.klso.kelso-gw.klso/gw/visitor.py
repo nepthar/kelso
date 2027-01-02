@@ -27,6 +27,7 @@ from policy import (
   Grant,
   GrantKey,
   HostPolicy,
+  Level,
   Network,
   decide,
 )
@@ -92,8 +93,8 @@ def app_card(app: apps.App, browses) -> AppCard | None:
     p = browses(app.id, route.host)
     if not p:
       continue
-    # Home must establish a personal identity even on a public host.
-    url = f"{apps.origin(route.host)}/{'.kelso/open' if p.app_account else ''}"
+    launch = p.app_account and route.sign_in.starts_app_sessions
+    url = f"{apps.origin(route.host)}/{'.kelso/open' if launch else ''}"
     links.append(AppLink(route.name, route.host, url, p.app_account))
   if not links:
     return None
@@ -196,9 +197,26 @@ def build_visitor(gw) -> FastAPI:
         return None
     return host
 
-  def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
+  def _home_hint(response, signed_in):
+    if not store.sign_in_domain:
+      return
+    response.set_cookie(
+      web.HOME_HINT,
+      "1" if signed_in else "",
+      domain=store.sign_in_domain,
+      max_age=web.COOKIE_MAX_AGE if signed_in else 0,
+      secure=True,
+      httponly=True,
+      samesite="lax",
+    )
+
+  def _to_sign_in(
+    request: Request, app: apps.App, ret: str, *, passive=False
+  ) -> RedirectResponse:
     state = request.cookies.get(app_web.state_cookie) or secrets.token_urlsafe(24)
     query = urlencode({"app": app.id, "return": ret, "state": db.digest(state)})
+    if passive:
+      query += "&passive=1"
     url = f"{apps.origin(gw.auth_host)}/sign-in?{query}"
     response = RedirectResponse(url, status_code=302)
     web.set_cookie(response, app_web.state_cookie, state, web.STATE_SECONDS)
@@ -264,6 +282,19 @@ def build_visitor(gw) -> FastAPI:
 
     r = _auth_request(request, hp)
     answer = decide(hp, r)
+    if (
+      isinstance(answer, Allow)
+      and r.web_navigating
+      and r.who.visitor is None
+      and not r.has_token
+      and hp.route.sign_in.sends_headers
+      and r.who.network in hp.identifies
+      and (grant := hp.grant_for(r.who))
+      and grant.level is Level.PASS
+      and request.cookies.get(web.HOME_HINT) == "1"
+    ):
+      back = f"{apps.origin(hp.host)}/{_uri(request).lstrip('/')}"
+      return _to_sign_in(request, hp.app, back, passive=True)
     match answer:
       case Allow(check_token=True):
         answer = await _check_token(request, hp, answer)
@@ -475,6 +506,7 @@ def build_visitor(gw) -> FastAPI:
     app: str = "",
     ret: str = Query("", alias="return"),
     state: str = "",
+    passive: bool = False,
   ):
     if not _is_auth_host(request):
       return Response(status_code=404)
@@ -485,6 +517,10 @@ def build_visitor(gw) -> FastAPI:
       return refusal
     session = _visitor_session(request)
     if not session:
+      if passive and _browses(request, found.id, host, None):
+        response = RedirectResponse(ret, status_code=303)
+        _home_hint(response, False)
+        return response
       return _app_sign_in_page(request, found, ret, state)
     return _send_to_app(request, session, found, ret, state)
 
@@ -537,13 +573,15 @@ def build_visitor(gw) -> FastAPI:
     if outcome.kind is Link.SIGN_IN_AGAIN:
       return _to_sign_in(request, app, ret)
     response = RedirectResponse(outcome.landing, status_code=302)
+    web.set_cookie(response, app_web.host_cookie, outcome.token)
+    if not p.app_account and app.routes[host].sign_in.sends_headers:
+      return response
     cookies = outcome.cookies or {}
     for name in request.cookies:
-      if name != app_web.host_cookie and name not in cookies:
+      if name not in (app_web.host_cookie, web.HOME_HINT) and name not in cookies:
         response.delete_cookie(name, path="/", secure=True)
     # Not "cookies": that clears the whole domain's, the sign-in host's included.
     response.headers["Clear-Site-Data"] = '"storage"'
-    web.set_cookie(response, app_web.host_cookie, outcome.token)
     for name, value in cookies.items():
       # Not set_cookie: it would quote a value holding / or =.
       # Not HttpOnly: the app's own script may read it.
@@ -557,7 +595,11 @@ def build_visitor(gw) -> FastAPI:
   async def open_app(request: Request):
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
-    if not app or not store.signs_in(host):
+    if (
+      not app
+      or not store.signs_in(host)
+      or not app.routes[host].sign_in.starts_app_sessions
+    ):
       return Response(status_code=404)
     return _to_sign_in(request, app, f"{apps.origin(host)}/")
 
@@ -612,7 +654,7 @@ def build_visitor(gw) -> FastAPI:
     session = _visitor_session(request)
     if session:
       return _own_page(request, session, error, status)
-    return app_web.page(
+    response = app_web.page(
       request,
       "home.html",
       status,
@@ -621,10 +663,13 @@ def build_visitor(gw) -> FastAPI:
       error=error,
       saved=SAVED.get(request.query_params.get("saved", ""), ""),
     )
+    if request.cookies.get(web.HOME_HINT):
+      _home_hint(response, False)
+    return response
 
   def _own_page(request, session, error="", status=200, settings=False, setup=None):
     aid = session["domain_account_id"]
-    return app_web.page(
+    response = app_web.page(
       request,
       "own.html",
       status,
@@ -639,6 +684,9 @@ def build_visitor(gw) -> FastAPI:
       error=error,
       saved=SAVED.get(request.query_params.get("saved", ""), ""),
     )
+    if request.cookies.get(web.HOME_HINT) != "1":
+      _home_hint(response, True)
+    return response
 
   @visitor.get("/")
   async def sign_in_home(request: Request):
@@ -815,6 +863,7 @@ def build_visitor(gw) -> FastAPI:
     else:
       response = _send_to_app(request, session, found, ret, state)
     web.set_cookie(response, app_web.visitor_cookie, token)
+    _home_hint(response, True)
     return response
 
   def _own_session(request: Request):
@@ -999,6 +1048,7 @@ def build_visitor(gw) -> FastAPI:
       store.end_visitor_session(session["id"])
     response = RedirectResponse(to, status_code=303)
     response.delete_cookie(app_web.visitor_cookie, path="/", secure=True)
+    _home_hint(response, False)
     return response
 
   @visitor.post("/own/sessions/{sid}/end")

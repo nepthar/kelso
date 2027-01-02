@@ -408,6 +408,7 @@ bypasses these checks.
 | Who | Network | Access |
 | --- | --- | --- |
 | Anyone, including signed-in visitors | Local, Internet or Any | App only or Normal |
+| All domain accounts | Local, Internet or Any | Normal or User (Themselves on header routes) |
 | A domain account | Local, Internet or Any | Normal or User (an app account) |
 
 Normal leaves sign-in to the app. User adds automatic sign-in on routes that
@@ -415,9 +416,21 @@ support it. If the app stops offering the account, Normal remains. App only
 requires declared open paths, login paths or a token check. A TV authenticates
 to the app directly and cannot establish a domain account through its token.
 
-The gateway expands Any onto both networks when settings change. Grants add
-access. User includes Normal, which includes App only. Between two User grants,
-the one for the specific network wins. For example, John with User(alice) on
+Themselves supplies the local username in the configured header. It includes
+future accounts. On an open header route a browser signed in at Home can follow
+a direct link. A domain cookie containing only `1` tells the gateway to check
+Home on a page visit. The session cookie stays on Home. Without a session the
+browser returns as a guest. A direct link to an open session app leaves the
+app's own login alone. Launch it from Home to use the mapped account.
+
+Grants add access. For a visitor on a network, the first difference wins.
+
+1. User before Normal before App only.
+2. A personal grant before All domain accounts before Anyone.
+3. A grant for that network before Any.
+
+A personal User grant on Any therefore overrides Themselves on Local. Among
+personal grants, John with User(alice) on
 Any and User(bob) on Local gets Bob at home and Alice on the internet.
 If Bob disappears from the app's account list, Local falls back to Normal.
 Alice still applies on the internet. People names the missing account

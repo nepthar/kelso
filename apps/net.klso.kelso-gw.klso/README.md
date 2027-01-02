@@ -563,7 +563,14 @@ A domain account can have a different grant for each hostname. A grant
 can let Johnny through to Jellyfin's own sign-in or automatically sign him
 in as the app account `family`. If that app account becomes unavailable,
 Johnny still has Normal access. Choose Local network, Internet or both.
-A specific network wins when two grants name different app accounts.
+For an app that trusts a username header, choose **All domain accounts**
+and **Sign in as themselves** to send each local username automatically.
+This includes new accounts and gives them access to any matching app accounts.
+To admit guests at home as well, keep **Anyone** on Local with Normal access.
+Guests can sign in at Home and revisit the app directly.
+
+User beats Normal. For the same access a person beats a group, then a
+specific network beats both networks.
 Apps shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
 for each network.
 

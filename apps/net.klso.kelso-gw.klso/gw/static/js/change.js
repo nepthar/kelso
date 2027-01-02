@@ -116,6 +116,8 @@ if (editor) {
   const link = document.getElementById("grant-link");
   const accountsNote = document.getElementById("grant-accounts-note");
   const person = () => visitor.dataset.name || visitor.selectedOptions?.[0]?.dataset.name;
+  const group = () => visitor.value === "all";
+  const selfBox = document.getElementById("grant-self");
   const anyone = () => visitor.value === "anyone";
   const route = () => target.selectedOptions[0];
   let id, asked, accountsAsked, timer, account, accountsCache = {};
@@ -168,12 +170,16 @@ if (editor) {
     }
   }
 
-  function fit(value = "") {
+  function fit(value = "", level = "") {
     accountsAsked?.abort();
     setNote();
     const app = route().dataset;
     if (api) api.parentElement.hidden = !anyone() || (!api.checked && !("api" in app));
-    if (anyone()) {
+    if (selfBox) {
+      selfBox.hidden = !group() || !("header" in app);
+      editor.elements.self.checked = !selfBox.hidden && level === "user";
+    }
+    if (anyone() || group()) {
       if (link) link.hidden = true;
       return;
     }
@@ -187,12 +193,12 @@ if (editor) {
 
   function grant() {
     const at = target.value.indexOf("/");
-    const name = anyone() ? "" : account.value.trim();
+    const name = anyone() || group() ? "" : account.value.trim();
     return {
       app: target.value.slice(0, at), host: target.value.slice(at + 1),
       scope: lan.checked ? (internet.checked ? "any" : "lan") : "internet",
-      level: name ? "user" : anyone() && api.checked ? "api" : "pass", app_account: name,
-      ...(anyone() ? {} : { account: Number(visitor.value) }),
+      level: name || (group() && editor.elements.self.checked) ? "user" : anyone() && api.checked ? "api" : "pass", app_account: name,
+      ...(anyone() ? {} : { account: group() ? "all" : Number(visitor.value) }),
     };
   }
 
@@ -225,7 +231,7 @@ if (editor) {
     lan.checked = wanted.scope !== "internet";
     internet.checked = wanted.scope !== "lan";
     if (api) api.checked = wanted.level === "api";
-    fit(wanted.appAccount);
+    fit(wanted.appAccount, wanted.level);
     go.textContent = id ? "Save changes" : "Give access";
     const where = target.parentElement.hidden ? ` to ${route().textContent}` : "";
     box.querySelector("h2").textContent = id ? `Change access for ${person()}${where}`

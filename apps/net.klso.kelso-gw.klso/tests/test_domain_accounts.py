@@ -66,14 +66,101 @@ def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
   assert sign_in(visitor, password="wrong").status_code == 401
   assert sign_in(visitor, "Johnny@example.com").status_code == 303
   home = visitor.get(f"{AUTH}/")
-  assert (
-    f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text and "as steve" in home.text
-  )
+  assert f'href="https://{MEALIE_HOST}/"' in home.text and "as steve" in home.text
   # By the name shown, not the app id.
   assert re.findall(r"<b>(.*?)</b>", home.text) == ["bread", "mealie"]
 
   assert post(visitor, "/sign-out").status_code == 303
   assert 'name="username"' in visitor.get(f"{AUTH}/").text
+
+
+def test_open_header_app_discovers_home_identity(gateway, admin, visitor):
+  add_mealie(
+    gateway,
+    auth=False,
+    sign_in={
+      "kind": "header",
+      "header_names": ["X-Forwarded-User"],
+      "open_paths": ["/public/"],
+      "login_paths": ["/login"],
+    },
+  )
+  body = grant_body(MEALIE_HOST, "all", level="user")
+  created = admin.post("/api/grants", json=body)
+  assert created.status_code == 201
+  gid = created.json()["id"]
+  add_account(gateway.store, "johnny", "Johnny", PASSWORD)
+  guest = forward_auth(visitor, MEALIE_HOST)
+  assert guest.status_code == 200 and "x-forwarded-user" not in guest.headers
+
+  signed = sign_in(visitor)
+  hint = f"{web.HOME_HINT}={signed.cookies[web.HOME_HINT]}"
+  assert "Domain=example.com" in signed.headers["set-cookie"]
+  # A browser signed in before the hint existed gets it on Home.
+  v_cookie = (
+    f"{gateway.web.visitor_cookie}={signed.cookies[gateway.web.visitor_cookie]}"
+  )
+  healed = visitor.get(f"{AUTH}/", headers={"cookie": v_cookie})
+  assert f"{web.HOME_HINT}=1" in healed.headers["set-cookie"]
+
+  fetch = forward_auth(visitor, MEALIE_HOST, hint, accept="application/json")
+  assert fetch.status_code == 200 and fetch.headers["cookie"] == ""
+  login_nav = forward_auth(visitor, MEALIE_HOST, hint, uri="/login")
+  assert login_nav.status_code == 302
+  assert "kelso-gw-count" not in login_nav.headers
+  assert "kelso-gw-login" not in login_nav.headers
+
+  start = forward_auth(visitor, MEALIE_HOST, hint)
+  assert start.status_code == 302
+  sent = visitor.get(start.headers["location"])
+  linked = visitor.get(
+    sent.headers["location"], headers={"cookie": f"{hint}; {state_cookie(start)}"}
+  )
+  assert linked.headers["location"] == f"https://{MEALIE_HOST}/recipes?x=1"
+  assert not any(
+    c.startswith(f"{web.HOME_HINT}=") for c in linked.headers.get_list("set-cookie")
+  )
+  cookie = f"{hint}; {web.HOST_COOKIE}={linked.cookies[web.HOST_COOKIE]}"
+  allowed = forward_auth(visitor, MEALIE_HOST, cookie)
+  assert allowed.headers["x-forwarded-user"] == "johnny"
+  assert allowed.headers["cookie"] == ""
+
+  # Updating or deleting an All domain accounts grant clears host links.
+  assert (
+    admin.put(f"/api/grants/{gid}", json=body | {"level": "pass"}).status_code == 200
+  )
+  assert gateway.store.q("SELECT * FROM host_links") == []
+  assert admin.put(f"/api/grants/{gid}", json=body).status_code == 200
+  start2 = forward_auth(visitor, MEALIE_HOST, hint)
+  relinked = visitor.get(
+    visitor.get(start2.headers["location"]).headers["location"],
+    headers={"cookie": f"{hint}; {state_cookie(start2)}"},
+  )
+  assert gateway.store.q("SELECT * FROM host_links")
+  assert admin.delete(f"/api/grants/{gid}").status_code == 200
+  assert gateway.store.q("SELECT * FROM host_links") == []
+
+  # An App-only header route never redirects open paths to Home.
+  alice = add_account(gateway.store, "alice", "Alice", PASSWORD)
+  grant_account(gateway.policy, MEALIE, MEALIE_HOST, alice, "alice")
+  set_network(gateway.policy, MEALIE, MEALIE_HOST, scope="lan", grant="api")
+  public = forward_auth(visitor, MEALIE_HOST, hint, uri="/public/info")
+  assert public.status_code == 200 and "x-forwarded-user" not in public.headers
+
+  # Restore open + All domain accounts to verify stale hint clearing on sign-out.
+  set_network(gateway.policy, MEALIE, MEALIE_HOST, scope="lan", grant="pass")
+  signed_out = post(visitor, "/sign-out")
+  assert web.HOME_HINT in signed_out.headers["set-cookie"]
+  home_stale = visitor.get(f"{AUTH}/", headers={"cookie": hint})
+  assert "Max-Age=0" in home_stale.headers["set-cookie"]
+  stale = forward_auth(
+    visitor,
+    MEALIE_HOST,
+    f"{hint}; {web.HOST_COOKIE}={relinked.cookies[web.HOST_COOKIE]}",
+  )
+  back = visitor.get(stale.headers["location"])
+  assert back.headers["location"] == f"https://{MEALIE_HOST}/recipes?x=1"
+  assert "Max-Age=0" in back.headers["set-cookie"]
 
 
 def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor):
@@ -122,7 +209,7 @@ def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   # If access is withdrawn before the callback on the app's host, /sign-out
   # would go to the app, so only Your apps is shown.
   grant_account(gateway.policy, MEALIE, MEALIE_HOST, uid)
-  start = visitor.get(f"https://{MEALIE_HOST}/.kelso/open")
+  start = forward_auth(visitor, MEALIE_HOST)
   visitor_cookie = (
     f"{gateway.web.visitor_cookie}={refused.cookies[gateway.web.visitor_cookie]}"
   )
@@ -574,7 +661,9 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert granted.status_code == 201
   saved = granted.json()
   assert saved == grant | {"app_account": "family", "id": saved["id"]}
-  assert [dict(g) for g in grants_of(gateway.store, uid)] == [saved]
+  assert [dict(g) for g in grants_of(gateway.store, uid)] == [
+    saved | {"all_accounts": 0}
+  ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/change.js" in page
   assert "as <b>family</b>" in page and "password-link" not in page
@@ -625,7 +714,7 @@ def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, vi
   cookie = {"cookie": state_cookie(start)}
   linked = visitor.get(callback, headers=cookie | INTERNET)
   assert linked.status_code == 403 and "set-cookie" not in linked.headers
-  for path in ("/.kelso/open", "/.kelso/handoff"):
+  for path in ("/.kelso/callback", "/.kelso/handoff"):
     assert (
       visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET).status_code == 403
     )
@@ -675,14 +764,14 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
     (
       {"notes": ("main", "header", False), "pad": ("pad", "header", True)},
       "steve",
-      "pad/.kelso/open",
+      "pad/",
       [],
     ),
     (
       {"music": ("music", None, True), "tv": ("tv", "header", True)},
       "steve",
       None,
-      ["music/", "tv/.kelso/open"],
+      ["music/", "tv/"],
     ),
     ({"notes": ("main", "header", False)}, "steve", None, []),
   ],

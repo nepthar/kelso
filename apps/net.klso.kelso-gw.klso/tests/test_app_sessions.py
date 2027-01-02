@@ -10,8 +10,9 @@ from conftest import (
   revoke_account,
   set_network,
 )
-from test_domain_accounts import HEADERS, PASSWORD, post
+from test_domain_accounts import HEADERS, PASSWORD, post, sign_in
 from test_visitor import AUTH, INTERNET, asked, forward_auth, state_cookie
+from web import HOME_HINT
 
 STORAGE = "net.klso.demo-login-storage"
 HOST = "storage.example.com"
@@ -230,6 +231,17 @@ def test_a_session_ended_while_the_app_answers_is_not_linked_by_the_next_with_it
   assert gateway.store.q("SELECT * FROM host_links") == []
 
 
+def test_open_session_app_keeps_its_own_login_until_launched(gateway, visitor, kelsod):
+  add_johnny(gateway)
+  set_network(gateway.policy, STORAGE, HOST, scope="lan", grant="pass")
+  signed = sign_in(visitor)
+  cookie = f"{HOME_HINT}={signed.cookies[HOME_HINT]}; app=family"
+  direct = forward_auth(visitor, HOST, cookie)
+  assert direct.status_code == 200 and direct.headers["cookie"] == "app=family"
+  assert not starts(kelsod)
+  assert f"https://{HOST}/.kelso/open" in visitor.get(f"{AUTH}/").text
+
+
 def test_open_links_the_browser_again(gateway, visitor, kelsod):
   add_johnny(gateway)
   cookie = f"{HOST_COOKIE}={link(visitor).cookies[HOST_COOKIE]}"
@@ -271,6 +283,7 @@ def test_passing_through_leaves_an_old_app_session_to_the_sweep(
   [
     {"cookies": {"bad name": "v"}},
     {"cookies": {"__Host-kelso_gw_host": "v"}},
+    {"cookies": {HOME_HINT: "1"}},
     {"cookies": {"app": "caf\u00e9"}},
     {"cookies": {"app": "a\r\nSet-Cookie: x=y"}},
     {"cookies": {"app": 1}},

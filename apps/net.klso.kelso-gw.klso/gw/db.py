@@ -389,10 +389,12 @@ class Store:
 
   def grant_like(self, app, host, account, scope):
     return self.one(
-      "SELECT id FROM grants WHERE app = ? AND host = ? AND account IS ? AND scope = ?",
+      "SELECT id FROM grants WHERE app = ? AND host = ? AND account IS ?"
+      " AND all_accounts = ? AND scope = ?",
       app,
       host,
-      account,
+      None if account == "all" else account,
+      account == "all",
       scope,
     )
 
@@ -401,10 +403,12 @@ class Store:
     with self._tx():
       if gid is not None:
         self.delete_grant(gid)
+      all_accounts = account == "all"
+      saved_account = None if all_accounts else account
       cur = self._conn.execute(
-        "INSERT INTO grants (id, app, host, account, scope, level, app_account)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (gid, app, host, account, scope, level, app_account),
+        "INSERT INTO grants (id, app, host, account, scope, level, app_account, all_accounts)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (gid, app, host, saved_account, scope, level, app_account, all_accounts),
       )
       self._grant_changed(app, host, account)
     return cur.lastrowid
@@ -415,11 +419,14 @@ class Store:
       if not row:
         return
       self.q("DELETE FROM grants WHERE id = ?", gid)
-      self._grant_changed(row["app"], row["host"], row["account"])
+      account = "all" if row["all_accounts"] else row["account"]
+      self._grant_changed(row["app"], row["host"], account)
 
   def _grant_changed(self, app, host, account):
     self.grants_version += 1
-    if account is None:
+    if account == "all":
+      self.end_host_links(app, host)
+    elif account is None:
       self.invalidate(host, app)
     else:
       self.end_host_links(app, host, account)
@@ -610,6 +617,12 @@ class Store:
       SESSIONS + " WHERE v.domain_account_id = ? ORDER BY v.last_seen DESC", aid
     )
     return [row for row in rows if self._live(row)]
+
+  def active_names(self):
+    return {
+      row["id"]: row["username"]
+      for row in self.q("SELECT id, username FROM domain_accounts WHERE active")
+    }
 
   def usernames(self):
     return self.q("SELECT id, username FROM domain_accounts")

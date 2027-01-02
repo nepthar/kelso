@@ -11,7 +11,7 @@ def from_row(row) -> Grant:
   return Grant(
     row["app"],
     row["host"],
-    row["account"],
+    "all" if row["all_accounts"] else row["account"],
     Scope(row["scope"]),
     Level(row["level"]),
     row["app_account"],
@@ -50,12 +50,14 @@ class Policy:
       if row["account"] is None or row["active"]:
         counting[row["app"], row["host"]].append(from_row(row))
     self._counting = dict(counting)
+    active = store.active_names()
     return {
       host: host_policy(
         app,
         route,
         store.route_settings(app.id, host),
         counting[app.id, host],
+        active_names=active,
         local_off=bool(store.settings.get("local_off")),
         internet_off=bool(store.settings.get("internet_off")),
       )
@@ -96,7 +98,7 @@ class Policy:
     account = g.account if gid is None else self.get(gid).account
     name = g.app_account if g.level is Level.USER else None
     g = g._replace(id=gid, account=account, app_account=name)
-    if account is not None and not self.store.domain_account(account):
+    if isinstance(account, int) and not self.store.domain_account(account):
       raise ValueError("That domain account no longer exists.")
     match account is None, g.level:
       case True, Level.USER:
