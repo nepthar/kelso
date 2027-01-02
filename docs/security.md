@@ -146,8 +146,10 @@ still answered through kelso-gw on that host.
   userland proxy or a forwarder on the host carries is from the internet. On
   Docker Desktop that is every visitor. One thing it cannot see: a front proxy
   on your network that adds none of those headers, such as one passing TCP
-  straight through, makes every visitor look like the LAN. None of this has
-  been checked on a live host.
+  straight through, makes every visitor look like the LAN. On a live Linux
+  host, LAN visitors arrived with their own addresses, and a tunnel
+  connector on the host arrived from the Docker network's address and
+  counted as the internet. A forwarded port has not been checked.
 - **An app's `open_paths` and `login_paths` skip the gateway's sign-in.** Its
   bundle lists them in `[sign_in.<route>]`, for API clients, `/.well-known/` files and
   the app's own login, and the app's access card shows them before it loads.

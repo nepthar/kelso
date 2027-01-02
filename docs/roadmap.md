@@ -96,12 +96,34 @@ box means the end-to-end result still needs confirmation.
   member with a Local grant found the app at `home.<domain>`, opened it
   and saved an entry. A second account saw no such app and got 403 at its
   link. After sign-out the link asked for sign-in again.
-- [ ] **Internet access.** Exercise each [documented way in](../apps/net.klso.kelso-gw.klso/README.md#the-lan-and-the-internet)
+- [x] **Internet access.** Exercise each [documented way in](../apps/net.klso.kelso-gw.klso/README.md#the-lan-and-the-internet)
   from outside the LAN. For direct connections, Bouncer and Cloudflare
   Tunnel, check a signed-in visit, a private hostname and turning access
   back off. Document the observed limits, including where TLS ends,
   visitor addresses, relay CAA requirements, TOTP for internet sign-in and
   [direct access to app ports on the LAN](security.md#your-network-can-reach-your-apps-directly).
+
+  Passed 2027-01-02 for Bouncer and Cloudflare Tunnel on a disposable
+  Ubuntu host at `ec245a7`, with the relay on a public VPS, two outside
+  machines and a phone off Wi-Fi. Direct connections were not run: the
+  test network forwards no ports. On both paths a visitor signed in with
+  a password and a code and used Jellyfin, the gateway recorded the
+  visitor's own address, and turning Internet off cut every name off
+  within seconds while the LAN kept working. Making a visitor's grant
+  Local only, through the relay, ended their app session. Not run:
+  removing a route's last Internet grant.
+
+  Through the relay, HTTPS ends on the host, and a hostname with no
+  Internet grant fails the TLS handshake. Through a wildcard tunnel,
+  HTTPS ends at Cloudflare, every name reaches the gateway, and a private
+  or unknown one gets `404`, as does every name with Internet off.
+  Cloudflare passed plain HTTP through. Universal SSL, which the tunnel
+  needs, replaced the domain's CAA answer with Cloudflare's own. Setup
+  took two tries: turning the relay off left hand-made wildcard records
+  in place, and the first tunnel hostname was made for the bare domain.
+  App ports answered on the LAN with no sign-in and did not answer from
+  outside. The [gateway guide](../apps/net.klso.kelso-gw.klso/README.md#what-each-way-in-showed-on-a-live-host)
+  has the limits.
 - [ ] **Release instructions agree.** Compare the [README](../README.md),
   installer, public guides, shipped agent help and release notes. Check
   the version and commands against the candidate, including which build
