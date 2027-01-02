@@ -35,6 +35,12 @@
 {% endif %}
 {% endcall %}
 
+{% if members %}
+{% call card("All domain accounts", cls="access-card") %}
+<div class="scroll">{{ grant_table(members) }}</div>
+<div class="card-buttons"><a href="/admin/domain-accounts/all">Manage access for all domain accounts</a></div>
+{% endcall %}
+{% endif %}
 {% if anyone %}
 {% call card("Group Access", cls="access-card", note="Shared with everyone, including " ~ d.username) %}
 <div class="scroll">{{ grant_table(anyone) }}</div>

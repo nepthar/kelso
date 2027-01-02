@@ -38,7 +38,7 @@
     <td class="mono" data-label="Host">{{ g.host or "No hostname" }}</td>
     <td data-label="Network">{{ network(g) }}</td>
     <td data-label="Access">{{ "Browser" if g.account is not none else client_access(g) }}</td>
-    <td data-label="Linked account">{{ g.app_account or "—" }}</td>
+    <td data-label="Linked account">{{ (g.app_account or "Themselves") if g.level.value == "user" else "—" }}</td>
     {{ grant_controls(row) }}
   </tr>
 {% endfor %}

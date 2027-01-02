@@ -2192,6 +2192,49 @@ def test_a_change_says_what_it_does_before_it_is_saved(gateway, admin):
   assert grants_of(store, uid) and not store.route_settings(app, MEALIE_HOST).paused
 
 
+def test_all_domain_accounts(gateway, admin):
+  add_mealie(gateway, auth=False)
+  add_wiki(gateway)
+  policy, store = gateway.policy, gateway.store
+  app = "net.klso.mealie"
+  uid = store.add_domain_account("john", "")
+  body = grant_body(MEALIE_HOST, "all", level="user")
+  assert "Sign in as john" in grant_test(admin, "create", **body)
+  url = "/api/grants"
+  assert admin.post(url, json=body | {"app_account": "admin"}).status_code == 400
+  wiki = grant_body("wiki.example.com", "all", level="user", app="net.klso.wiki")
+  assert admin.post(url, json=wiki).status_code == 400
+  saved = admin.post(url, json=body)
+  assert saved.status_code == 201 and saved.json()["account"] == "all"
+  assert admin.post(url, json=body).status_code == 400
+  for path in (
+    "/admin/grants",
+    "/admin/domain-accounts/all",
+    f"/admin/apps/{MEALIE_HOST}",
+    f"/admin/domain-accounts/{uid}",
+  ):
+    page = admin.get(path)
+    assert "All domain accounts" in page.text and "Themselves" in page.text
+
+  def name(aid):
+    return policy.browses(app, MEALIE_HOST, Network.LAN, aid).app_account
+
+  assert name(None) is None and name(uid) == "john"
+  assert policy.browses(app, MEALIE_HOST, Network.INTERNET, uid) is None
+  jane = store.add_domain_account("jane", "")
+  assert name(jane) == "jane"
+  store.set_active(jane, False)
+  assert name(jane) is None
+  store.set_active(jane, True)
+  assert name(jane) == "jane"
+  grant_account(policy, app, MEALIE_HOST, uid)
+  assert name(uid) == "john"
+  grant_account(policy, app, MEALIE_HOST, uid, "chef")
+  assert name(uid) == "chef"
+  assert admin.delete(f"{url}/{saved.json()['id']}").status_code == 200
+  assert name(jane) is None and name(uid) == "chef"
+
+
 def test_editing_a_grant_changes_it_in_place(gateway, admin):
   uid = setup_mealie(gateway)
   add_wiki(gateway)
@@ -2278,11 +2321,11 @@ def test_domain_accounts_count_grants(gateway, admin):
     page = re.sub(r"<[^>]+>", "", admin.get("/admin/domain-accounts").text)
     return re.findall(r"\d+ grants?\b", page)
 
-  assert counts() == ["1 grant", "1 grant"]
+  assert counts() == ["1 grant", "0 grants", "1 grant"]
   people, groups = check_page(admin, "/admin/domain-accounts").text.split("Groups</h2>")
   assert f'data-href="/admin/domain-accounts/{uid}"' in people
   assert "/admin/domain-accounts/anyone" not in people
-  assert groups.count("<tr data-href=") == 1
+  assert groups.count("<tr data-href=") == 2
   assert '<a href="/admin/domain-accounts/anyone">Anyone</a>' in groups
   assert "Everyone who connects, signed in or not" in groups
   assert '<span class="mono">1</span> grant</td>' in groups
@@ -2303,7 +2346,7 @@ def test_domain_accounts_count_grants(gateway, admin):
   for account in (None, uid):
     more = Grant("net.klso.mealie", MEALIE_HOST, account, db.Scope.INTERNET, Level.PASS)
     gateway.policy.create(more)
-  assert counts() == ["2 grants", "2 grants"]
+  assert counts() == ["2 grants", "0 grants", "2 grants"]
 
 
 def test_simple_preview_requires_immediate_access(gateway, admin):

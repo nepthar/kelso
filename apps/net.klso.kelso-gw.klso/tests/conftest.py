@@ -437,7 +437,8 @@ def anyone_grants(store, app, host) -> dict[str, str]:
   return {
     g["scope"]: g["level"]
     for g in store.grants()
-    if (g["app"], g["host"], g["account"]) == (app, host, None)
+    if not g["all_accounts"]
+    and (g["app"], g["host"], g["account"]) == (app, host, None)
   }
 
 

@@ -389,10 +389,12 @@ class Store:
 
   def grant_like(self, app, host, account, scope):
     return self.one(
-      "SELECT id FROM grants WHERE app = ? AND host = ? AND account IS ? AND scope = ?",
+      "SELECT id FROM grants WHERE app = ? AND host = ? AND account IS ?"
+      " AND all_accounts = ? AND scope = ?",
       app,
       host,
-      account,
+      None if account == "all" else account,
+      account == "all",
       scope,
     )
 
@@ -401,10 +403,13 @@ class Store:
     with self._tx():
       if gid is not None:
         self.delete_grant(gid)
+      all_accounts = account == "all"
+      if all_accounts:
+        account = None
       cur = self._conn.execute(
-        "INSERT INTO grants (id, app, host, account, scope, level, app_account)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (gid, app, host, account, scope, level, app_account),
+        "INSERT INTO grants (id, app, host, account, scope, level, app_account, all_accounts)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (gid, app, host, account, scope, level, app_account, all_accounts),
       )
       self._grant_changed(app, host, account)
     return cur.lastrowid
@@ -610,6 +615,12 @@ class Store:
       SESSIONS + " WHERE v.domain_account_id = ? ORDER BY v.last_seen DESC", aid
     )
     return [row for row in rows if self._live(row)]
+
+  def active_names(self):
+    return {
+      row["id"]: row["username"]
+      for row in self.q("SELECT id, username FROM domain_accounts WHERE active")
+    }
 
   def usernames(self):
     return self.q("SELECT id, username FROM domain_accounts")

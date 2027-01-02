@@ -77,7 +77,7 @@ class GrantPayload(BaseModel):
   app: str
   host: str
   # A domain account. None is Anyone. An update keeps the grant's own.
-  account: int | None = None
+  account: int | Literal["all"] | None = None
   scope: Scope
   level: Level
   app_account: str = ""

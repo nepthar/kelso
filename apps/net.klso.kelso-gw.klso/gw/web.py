@@ -17,6 +17,8 @@ ADMIN_COOKIE = "__Host-kelso_gw_admin"
 # Set when a browser is sent to sign in; the answer is taken only from the
 # browser that holds it.
 STATE_COOKIE = "__Host-kelso_gw_state"
+# Only a hint to check Home. No session or account data travels to sibling hosts.
+HOME_HINT = "__Secure-kelso_home"
 STATE_SECONDS = 3600
 COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
@@ -148,6 +150,7 @@ class Web:
       self.visitor_cookie,
       self.host_cookie,
       self.state_cookie,
+      HOME_HINT,
       self.admin_cookie,
     }
 

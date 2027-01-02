@@ -107,7 +107,7 @@ def test_sign_in_as_account(gateway, visitor):
   assert forward_auth(visitor, MEALIE_HOST, f"kelso_gw_host={token}").status_code == 302
 
   home = visitor.get(f"{AUTH}/")
-  assert f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text
+  assert f'href="https://{MEALIE_HOST}/"' in home.text
 
 
 def test_an_app_slow_to_sign_a_visitor_in_is_not_waited_for(
@@ -435,7 +435,7 @@ def test_a_paused_app_refuses_access_and_keeps_its_auth(gateway, visitor):
   assert (
     gateway.store.route_settings("net.klso.mealie", "mealie.example.com") == db.Access()
   )
-  assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 302
+  assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 404
 
 
 def setup_open_mealie(gw):

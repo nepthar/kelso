@@ -16,6 +16,7 @@ from policy import (
   gives,
   grant_problem,
   host_policy,
+  priority,
   strongest,
 )
 from reach import OVER, SCOPE_NAMES, Preview, section
@@ -85,21 +86,29 @@ class GrantView:
     found = {pair: [] for pair, _ in self.store.saved_access()}
     for row in self.store.grants():
       anyone = row["account"] is None
-      name = "Anyone" if anyone else row["username"]
+      name = (
+        "All domain accounts"
+        if row["all_accounts"]
+        else "Anyone"
+        if anyone
+        else row["username"]
+      )
       found[row["app"], row["host"]].append(
         (name, anyone or bool(row["active"]), from_row(row))
       )
     return found
 
   def _host_rows(self, app, host, saved):
-    """Compare each grant only with the same visitor's on the same route."""
     policy = self.policy.owned(app, host)
     editable = bool(policy and policy.primary)
-    by_account: dict[int | None, list[Grant]] = {}
+    by_account: dict[int | Literal["all"] | None, list[Grant]] = {}
     for _, _, g in saved:
       by_account.setdefault(g.account, []).append(g)
     for name, active, g in saved:
-      yield GrantRow(g, name, self._state(g, active, by_account[g.account]), editable)
+      theirs = by_account[g.account]
+      if isinstance(g.account, int):
+        theirs = theirs + by_account.get("all", [])
+      yield GrantRow(g, name, self._state(g, active, theirs), editable)
 
   def all_rows(self) -> list[GrantRow]:
     """Every saved grant, even if its account or route is no longer active."""
@@ -110,18 +119,21 @@ class GrantView:
     ]
     return sorted(rows, key=lambda r: (r.name.casefold(), r.grant.host, r.grant.app))
 
-  def rows(self, account: int | None) -> list[GrantRow]:
+  def rows(self, account: int | Literal["all"] | None) -> list[GrantRow]:
     """This visitor's own, by host. None is Anyone."""
     rows = []
     for (app, host), saved in self._all_saved().items():
-      mine = [item for item in saved if item[2].account == account]
-      rows.extend(self._host_rows(app, host, mine))
+      rows.extend(
+        row for row in self._host_rows(app, host, saved) if row.grant.account == account
+      )
     return sorted(rows, key=lambda row: (row.grant.host, row.grant.app))
 
   def host_rows(self, app: str, host: str) -> list[GrantRow]:
     saved = self._all_saved().get((app, host), [])
     return sorted(
-      self._host_rows(app, host, saved), key=lambda row: row.name.casefold()
+      self._host_rows(app, host, saved),
+      key=lambda row: priority(row.grant),
+      reverse=True,
     )
 
   def _state(self, g: Grant, active: bool, theirs: list[Grant]) -> State:
@@ -167,6 +179,8 @@ class GrantView:
   def _beaten_note(beaten: dict[Network, Grant], networks) -> str:
     def named(g):
       over = f"over {OVER[g.scope]}"
+      if g.account == "all":
+        return f"to All domain accounts {over}"
       return over + (f" as {g.app_account}" if g.app_account else "")
 
     if len(beaten) == len(networks) and len(set(beaten.values())) == 1:
@@ -190,7 +204,7 @@ class GrantView:
       and (saved or self.store.route_settings(app, host) != Access())
     ]
 
-  def broken(self) -> list[tuple[str, int | None, str, str]]:
+  def broken(self) -> list[tuple[str, int | Literal["all"] | None, str, str]]:
     """The host, account, its name and the problem of each grant that gives less
     than it says."""
     found = []
@@ -227,7 +241,7 @@ class GrantView:
     """One row per route with Local and Internet cells."""
 
     def for_network(app, route, counting, network):
-      by_visitor: dict[int | None, list[Grant]] = {}
+      by_visitor: dict[int | Literal["all"] | None, list[Grant]] = {}
       for g in counting:
         if network in NETWORKS[g.scope]:
           by_visitor.setdefault(g.account, []).append(g)
@@ -252,6 +266,7 @@ class GrantView:
         ):
           alerts.append("Domain account sign-in is locked down.")
       return {
+        "all_accounts": "all" in by_visitor,
         "users": users,
         "anyone": anyone,
         "unavailable": unavailable,
@@ -287,7 +302,7 @@ class GrantView:
         old, new = self.policy.get(gid), None
     pairs = dict.fromkeys((x.app, x.host) for x in (old, new) if x)
     previews = [self._test_host(app, host, old, new) for app, host in pairs]
-    if new is not None and new.account is not None and len(previews) == 1:
+    if new is not None and isinstance(new.account, int) and len(previews) == 1:
       preview = previews[0]
       previews[0] = preview._replace(summary=preview.addition_summary(new))
     return previews
@@ -297,7 +312,7 @@ class GrantView:
     policy = self.policy.owned(app, host)
     if not policy or not policy.primary:
       return Preview(host, [], "This grant does nothing now, so no one loses access.")
-    if account is not None and not self.store.domain_account(account)["active"]:
+    if isinstance(account, int) and not self.store.domain_account(account)["active"]:
       return Preview(host, [], "This account is deactivated, so nothing changes now.")
     access = self.store.route_settings(app, host)
     saved = self.policy.counting(app, host)
@@ -309,7 +324,7 @@ class GrantView:
       policy,
       (access, saved),
       (access, after),
-      subject=account,
+      subject=account if isinstance(account, int) else None,
       # Their other grants may cover a network this one never touches.
       touched={n for x in here for n in NETWORKS[x.scope]},
       # Shown as it will be once the host is open, or a closed host hides it.
@@ -337,6 +352,7 @@ class GrantView:
   def test_network_on(self, network: Network) -> list[Preview]:
     """What turning Local or Internet back on would open."""
     names, found = self.names(), []
+    active = self.store.active_names()
     local_off = False if network is Network.LAN else self._local_off()
     internet_off = False if network is Network.INTERNET else self._internet_off()
     for host, policy in sorted(self.policy.hosts.items()):
@@ -348,6 +364,7 @@ class GrantView:
         policy.route,
         self.store.route_settings(app, host),
         self.policy.counting(app, host),
+        active_names=active,
         local_off=local_off,
         internet_off=internet_off,
       )
@@ -405,8 +422,10 @@ class GrantView:
     local_off, internet_off = self._local_off(), self._internet_off()
     names = self.names()
 
+    active = self.store.active_names()
+
     def built(saved, **how):
-      return host_policy(policy.app, policy.route, *saved, **how)
+      return host_policy(policy.app, policy.route, *saved, active_names=active, **how)
 
     def opened(saved):
       return built((saved[0]._replace(**open_as), saved[1]))
