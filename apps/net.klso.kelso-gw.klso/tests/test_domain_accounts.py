@@ -165,7 +165,9 @@ def test_local_only_accounts_skip_the_password_check_on_the_internet(gateway, vi
     assert response.headers["kelso-gw-count"] == "1"
 
 
-def test_authenticator_setup_and_replacement_require_a_local_session(gateway, visitor):
+def test_authenticator_setup_and_replacement_require_a_local_session(
+  gateway, visitor, caplog
+):
   uid = add_johnny(gateway)
   assert sign_in(visitor).status_code == 303
   url = f"{AUTH}/settings?authenticator"
@@ -187,11 +189,16 @@ def test_authenticator_setup_and_replacement_require_a_local_session(gateway, vi
       ).status_code
       == 403
     )
+    assert post(visitor, "/own/totp", token="é").status_code == 400
     retry = post(visitor, "/own/totp", **(data | {"current": "wrong"}))
     assert retry.status_code == 401 and secret in retry.text
     assert post(visitor, "/own/totp", **(data | {"code": "x"})).status_code == 400
     assert bool(gateway.store.enrolled("johnny")) == (action == "Replace")
-    assert post(visitor, "/own/totp", **data).status_code == 303
+    caplog.clear()
+    with caplog.at_level("INFO"):
+      assert post(visitor, "/own/totp", **data).status_code == 303
+    assert "authenticator set domain_account=johnny" in caplog.text
+    assert secret not in caplog.text and data["token"] not in caplog.text
     account = check(gateway, "johnny", PASSWORD)
     assert account["id"] == uid and secret.encode() not in account["totp"]
     assert not gateway.store.accept_code(account, data["code"])
@@ -212,7 +219,9 @@ def test_internet_sign_in_needs_password_and_one_unused_code(gateway, visitor):
       data=dict(username="johnny", password=password, code=code),
     )
 
-  assert attempt(code, "wrong").status_code == 401
+  wrong = attempt(code, "wrong")
+  assert wrong.status_code == 401
+  assert "johnny does not have access to this page." in wrong.text
   assert attempt("").status_code == 401
   assert attempt(code).status_code == 303
   post(visitor, "/sign-out")

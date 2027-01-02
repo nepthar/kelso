@@ -691,14 +691,9 @@ def build_visitor(gw) -> FastAPI:
     source = request.headers.get(frontend.SOURCE_HEADER)
     attempt = "domain sign-in %s address=%s domain_account=%s source=%s"
     internet = not web.from_lan(request)
-    error = (
-      "Wrong username, password or code." if internet else "Wrong username or password."
-    )
 
     async def verify():
-      nonlocal error
       if internet and not store.enrolled(name):
-        error = f"{name} does not have access to this page."
         return None
       account = await store.check_domain_account(name, password)
       if internet and account and not store.accept_code(account, code.strip()):
@@ -727,6 +722,10 @@ def build_visitor(gw) -> FastAPI:
     if not domain_account or not store.unchanged_domain_account(domain_account):
       log.info(attempt, "wrong", address, "-", source or "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None, source=source)
+      error = "Wrong username or password."
+      if internet:
+        who = name if 0 < len(name) <= 32 else "This user"
+        error = f"{who} does not have access to this page. Check your username, password and authenticator code."
       return _guess(again(error, 401))
     log.info(attempt, "ok", address, name, source or "-")
     gw.metrics.attempt(
@@ -802,7 +801,7 @@ def build_visitor(gw) -> FastAPI:
         request, session, "Set up your authenticator on the local network.", 403
       )
     try:
-      data = setup_tokens.decrypt(token, ttl=600).decode()
+      data = setup_tokens.decrypt(token.encode(), ttl=600).decode()
     except InvalidToken:
       data = ""
     if not data.startswith(session["cookie_hash"]):
@@ -820,6 +819,12 @@ def build_visitor(gw) -> FastAPI:
         secret,
       )
     store.set_totp(session["domain_account_id"], secret, step)
+    log.info(
+      "domain account authenticator set domain_account=%s address=%s source=%s",
+      session["username"],
+      web.client_address(request),
+      request.headers.get(frontend.SOURCE_HEADER, "-"),
+    )
     return RedirectResponse("/settings?saved=totp", status_code=303)
 
   @visitor.post("/own/password")

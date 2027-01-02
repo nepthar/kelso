@@ -185,8 +185,9 @@ still answered through kelso-gw on that host.
 - **Domain accounts need a password locally and a TOTP code as well over
   the internet.** Someone with the password on the local network can sign in
   and replace the authenticator. Sessions started locally keep working away
-  from home wherever grants allow. The internet sign-in error distinguishes
-  accounts with an authenticator from other usernames. The gateway encrypts
+  from home wherever grants allow. Internet sign-in uses the same
+  refusal for all invalid credentials. Accounts without an authenticator
+  skip password verification, so response times can differ. The gateway encrypts
   authenticator keys in its database with the `totp_key` secret.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
   shrug off the scanning every public address gets. For more than that, put a

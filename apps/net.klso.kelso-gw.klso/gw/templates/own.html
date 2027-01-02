@@ -70,7 +70,7 @@
     {% if local %}
     <div class="form-buttons"><a class="btn" href="/settings?authenticator#authenticator">{{ "Replace" if d.enrolled else "Set up" }} authenticator</a></div>
     {% else %}
-    <p>Connect to the local network to change your authenticator.</p>
+    <p>Connect to the local network to {{ "replace" if d.enrolled else "set up" }} your authenticator.</p>
     {% endif %}
     {% endif %}
   </div>
