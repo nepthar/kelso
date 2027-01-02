@@ -32,6 +32,11 @@ longer has. Known renames: `kelso_address` is now `route_address`;
 `repos_root` and `docker_in_vm` are gone, delete the lines. Edit
 `config.toml` and run it again.
 
+`unknown kind` names a `[gateway_provider.<tag>]` whose kind this version
+no longer has: `pangolin` and `nginx_proxy_manager` were removed. Ask the
+operator before deleting the table and a `default_gateway_provider` that
+names its tag.
+
 ## If an app's id changed in its repo
 
 After `kelso repo update`, an app whose bundle was renamed has no source:

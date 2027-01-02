@@ -8,7 +8,8 @@ Before starting it, declare a host volume and bind `files` to it:
 
 ```
 kelso system host-volume --add files=/some/dir --readonly
-kelso start demo-volumes --bind files=files
+kelso config demo-volumes volume.files=files
+kelso start demo-volumes
 kelso logs demo-volumes
 ```
 
