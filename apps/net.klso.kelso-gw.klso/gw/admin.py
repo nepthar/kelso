@@ -436,6 +436,7 @@ def build_admin(gw) -> FastAPI:
       no_domain=not store.domains,
       local_off=bool(store.settings.get("local_off")),
       local_active=sum(h.open_on(Network.LAN) for h in gw.policy.hosts.values()),
+      internet_offered=any(h.offered for h in gw.policy.hosts.values()),
       internet_active=sum(
         h.open_on(Network.INTERNET) for h in gw.policy.hosts.values()
       ),
