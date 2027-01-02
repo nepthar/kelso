@@ -3,6 +3,7 @@ passwords as scrypt hashes.
 """
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -16,6 +17,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
 
+import pyotp
+from cryptography.fernet import Fernet, InvalidToken
 from yoyo import get_backend, read_migrations
 
 PATH = Path(os.environ.get("GW_DATA", "/data")) / "gateway.db"
@@ -81,6 +84,17 @@ def migrate(path=PATH):
     backend.apply_migrations(backend.to_apply(read_migrations(str(MIGRATIONS))))
 
 
+def totp_step(secret, code):
+  if len(code) != 6 or not code.isascii() or not code.isdigit():
+    return None
+  otp = pyotp.TOTP(secret)
+  now = int(time.time()) // otp.interval
+  for step in (now, now - 1, now + 1):
+    if hmac.compare_digest(otp.generate_otp(step), code):
+      return step
+  return None
+
+
 def digest(token):
   return hashlib.sha256(token.encode()).hexdigest()
 
@@ -101,7 +115,11 @@ class Domain(NamedTuple):
 
 
 class Store:
-  def __init__(self, path: Path):
+  def __init__(self, path: Path, totp_key: str):
+    if not totp_key:
+      raise ValueError("Set totp_key in the gateway configuration.")
+    key = hashlib.sha256(totp_key.encode()).digest()
+    self._cipher = Fernet(base64.urlsafe_b64encode(key))
     self.path = path
     self._on_sign_ins_ended = None
     self._conn: sqlite3.Connection | None = None
@@ -444,7 +462,8 @@ class Store:
 
   def domain_account(self, aid):
     return self.one(
-      "SELECT id, username, name, email, active, created, hash = x'' AS no_password"
+      "SELECT id, username, name, email, active, created, hash = x'' AS no_password,"
+      " totp IS NOT NULL AS enrolled"
       " FROM domain_accounts WHERE id = ?",
       aid,
     )
@@ -461,6 +480,40 @@ class Store:
     self.grants_version += 1
     return cur.lastrowid
 
+  def enrolled(self, username):
+    return self.one(
+      "SELECT 1 FROM domain_accounts WHERE username = ? AND active AND totp IS NOT NULL",
+      username,
+    )
+
+  def set_totp(self, aid, secret, step):
+    self.q(
+      "UPDATE domain_accounts SET totp = ?, totp_step = ? WHERE id = ?",
+      self._cipher.encrypt(secret.encode()),
+      step,
+      aid,
+    )
+
+  def accept_code(self, account, code):
+    if not account["totp"]:
+      return False
+    try:
+      secret = self._cipher.decrypt(account["totp"]).decode()
+    except InvalidToken:
+      return False
+    step = totp_step(secret, code)
+    if step is None:
+      return False
+    return (
+      self.one(
+        "UPDATE domain_accounts SET totp_step = ? WHERE id = ? AND totp_step < ? RETURNING id",
+        step,
+        account["id"],
+        step,
+      )
+      is not None
+    )
+
   async def check_domain_account(self, username, password):
     row = self.one("SELECT * FROM domain_accounts WHERE username = ?", username)
     salt = row["salt"] if row else b"no such name 16b"
@@ -472,9 +525,10 @@ class Store:
 
   def unchanged_domain_account(self, row):
     return self.one(
-      "SELECT * FROM domain_accounts WHERE id = ? AND hash = ? AND active = 1",
+      "SELECT * FROM domain_accounts WHERE id = ? AND hash = ? AND totp IS ? AND active = 1",
       row["id"],
       row["hash"],
+      row["totp"],
     )
 
   def set_profile(self, aid, name, email):
@@ -488,7 +542,9 @@ class Store:
     with self._tx():
       self.end_domain_account_sessions(aid)
       self.q(
-        "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", *NO_PASSWORD, aid
+        "UPDATE domain_accounts SET salt = ?, hash = ?, totp = NULL, totp_step = NULL WHERE id = ?",
+        *NO_PASSWORD,
+        aid,
       )
       return self.new_password_link(aid)
 

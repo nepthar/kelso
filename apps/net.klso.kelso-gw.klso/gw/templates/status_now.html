@@ -20,6 +20,9 @@
     <div class="net-ranges">{% for cidr in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] + (extra_lan_subnets | list) %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
   {% endcall %}
   {% call network_card("internet", "Internet", internet_off) %}
+    {% if not internet_off and not internet_offered %}
+    <div>{{ status("Internet is enabled but no grants provide access", "warning") }}</div>
+    {% endif %}
     {% if internet_off %}Off
     {% elif not internet %}{{ internet_active }} route{{ "" if internet_active == 1 else "s" }} active
     {% elif not live_internet %}Relay status unavailable

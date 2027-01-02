@@ -3,6 +3,7 @@ import re
 import time
 
 import db
+import pyotp
 import pytest
 import web
 from conftest import (
@@ -142,6 +143,93 @@ def test_wrong_passwords_are_limited(gateway, visitor):
   assert sign_in(visitor).status_code == 429
 
 
+def test_local_only_accounts_skip_the_password_check_on_the_internet(gateway, visitor):
+  add_johnny(gateway)
+  assert 'name="code"' not in visitor.get(f"{AUTH}/").text
+  assert 'name="code"' in visitor.get(f"{AUTH}/", headers=INTERNET).text
+  start = forward_auth(visitor, MEALIE_HOST)
+  page = visitor.get(start.headers["location"], headers=INTERNET)
+  assert 'name="code"' in page.text
+  gateway.store.check_domain_account = lambda *_: pytest.fail("password checked")
+  for name in ("Johnny@example.com", "unknown"):
+    response = visitor.post(
+      f"{AUTH}/domain-sign-in",
+      headers=HEADERS | INTERNET,
+      data={"username": name, "password": PASSWORD} | asked(start),
+    )
+    assert response.status_code == 401
+    assert (
+      f"{name.split('@')[0].lower()} does not have access to this page."
+      in response.text
+    )
+    assert response.headers["kelso-gw-count"] == "1"
+
+
+def test_authenticator_setup_and_replacement_require_a_local_session(
+  gateway, visitor, caplog
+):
+  uid = add_johnny(gateway)
+  assert sign_in(visitor).status_code == 303
+  url = f"{AUTH}/settings?authenticator"
+  away = visitor.get(url, headers=INTERNET)
+  assert away.status_code == 200 and 'action="/own/totp"' not in away.text
+  for action in ("Set up", "Replace"):
+    assert action + " authenticator" in visitor.get(f"{AUTH}/settings").text
+    setup = check_page(visitor, url)
+    secret = setup.context["setup"]["secret"]
+    assert secret in setup.text and 'class="segno"' in setup.text
+    data = dict(
+      current=PASSWORD,
+      token=setup.context["setup"]["token"],
+      code=pyotp.TOTP(secret).now(),
+    )
+    assert (
+      visitor.post(
+        f"{AUTH}/own/totp", headers=HEADERS | INTERNET, data=data
+      ).status_code
+      == 403
+    )
+    assert post(visitor, "/own/totp", token="é").status_code == 400
+    retry = post(visitor, "/own/totp", **(data | {"current": "wrong"}))
+    assert retry.status_code == 401 and secret in retry.text
+    assert post(visitor, "/own/totp", **(data | {"code": "x"})).status_code == 400
+    assert bool(gateway.store.enrolled("johnny")) == (action == "Replace")
+    caplog.clear()
+    with caplog.at_level("INFO"):
+      assert post(visitor, "/own/totp", **data).status_code == 303
+    assert "authenticator set domain_account=johnny" in caplog.text
+    assert secret not in caplog.text and data["token"] not in caplog.text
+    account = check(gateway, "johnny", PASSWORD)
+    assert account["id"] == uid and secret.encode() not in account["totp"]
+    assert not gateway.store.accept_code(account, data["code"])
+    assert secret not in visitor.get(f"{AUTH}/settings").text
+  assert sign_in(visitor).status_code == 303
+
+
+def test_internet_sign_in_needs_password_and_one_unused_code(gateway, visitor):
+  uid = add_johnny(gateway)
+  otp = pyotp.TOTP(pyotp.random_base32())
+  gateway.store.set_totp(uid, otp.secret, 0)
+  code = otp.now()
+
+  def attempt(code, password=PASSWORD):
+    return visitor.post(
+      f"{AUTH}/domain-sign-in",
+      headers=HEADERS | INTERNET,
+      data=dict(username="johnny", password=password, code=code),
+    )
+
+  wrong = attempt(code, "wrong")
+  assert wrong.status_code == 401
+  assert "johnny does not have access to this page." in wrong.text
+  assert attempt("").status_code == 401
+  assert attempt(code).status_code == 303
+  post(visitor, "/sign-out")
+  assert attempt(code).status_code == 401
+  assert attempt(code).status_code == 429
+  assert sign_in(visitor).status_code == 303
+
+
 def test_wrong_passwords_limit_their_address_on_every_account(gateway, visitor):
   add_johnny(gateway)
   add_account(gateway.store, "maria", "Maria", PASSWORD)
@@ -202,6 +290,7 @@ def test_forms_from_another_site_are_refused(gateway, visitor):
   elsewhere = {"origin": "https://evil.example"}
   forms = {
     "/domain-sign-in": {"username": "johnny", "password": PASSWORD},
+    "/own/totp": {"current": PASSWORD},
     "/own/profile": {"name": "Mallory"},
     "/own/password": {"current": PASSWORD, "password": "a" * 9},
     "/set-password": {
@@ -307,9 +396,12 @@ def test_a_reset_signs_out_and_ends_the_old_password_at_once(gateway, admin, vis
   app_cookie = f"__Host-kelso_gw_host={linked.cookies['__Host-kelso_gw_host']}"
   assert forward_auth(visitor, MEALIE_HOST, app_cookie).status_code == 200
 
+  gateway.store.set_totp(uid, pyotp.random_base32(), 0)
   page = f"/admin/domain-accounts/{uid}"
+  assert "Reset password and 2FA" in check_page(admin, page).text
   password_link(admin, admin.post(f"{page}/password"))
   assert gateway.store.domain_account(uid)["active"]
+  assert not gateway.store.enrolled("johnny")
   shown = check_page(admin, page).text
   assert "Not set yet" in shown and "while the account is deactivated" not in shown
   assert gateway.store.domain_account_sessions(uid) == []
@@ -469,7 +561,8 @@ def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, vi
 def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
   gateway, visitor, fake_frontend
 ):
-  add_johnny(gateway)
+  uid = add_johnny(gateway)
+  gateway.store.set_totp(uid, pyotp.random_base32(), 0)
 
   def sign_in_from(address, password=PASSWORD):
     data = {"username": "johnny", "password": password}

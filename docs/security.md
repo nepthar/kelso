@@ -182,8 +182,13 @@ still answered through kelso-gw on that host.
   the internet with it; the LAN is never locked down, and the gateway's Status
   page lifts a lockdown. An address refused 250 times in a minute is turned away
   for a minute, with everyone behind it.
-- **A domain account is a password and nothing else.** No second factor:
-  someone who learns the password is in.
+- **Domain accounts need a password locally and a TOTP code as well over
+  the internet.** Someone with the password on the local network can sign in
+  and replace the authenticator. Sessions started locally keep working away
+  from home wherever grants allow. Internet sign-in uses the same
+  refusal for all invalid credentials. Accounts without an authenticator
+  skip password verification, so response times can differ. The gateway encrypts
+  authenticator keys in its database with the `totp_key` secret.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
   shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.

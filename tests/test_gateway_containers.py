@@ -24,6 +24,7 @@ REPO = Path(__file__).parent.parent
 BUNDLE = REPO / "apps/net.klso.kelso-gw.klso"
 PYTHON = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
 CONFIG = {
+  "totp_key": "test-totp-key",
   "link_key": "link-key",
   "api_token": "api-token",
   "admin_password": "admin-password",

@@ -31,6 +31,7 @@ const (
 // (behind a sign-in) and lan.example.com (Internet off).
 type rig struct {
 	*ways
+	data   string
 	cookie string // a signed-in admin's
 }
 
@@ -50,14 +51,14 @@ func newRig(t *testing.T) *rig {
 		_, port, _ := net.SplitHostPort(ln.Addr().String())
 		held, addrs, ports = append(held, ln), append(addrs, ln.Addr().String()), append(ports, port)
 	}
-	r := &rig{ways: newWays(t, func(f *Frontend) {
+	r := &rig{data: t.TempDir(), ways: newWays(t, func(f *Frontend) {
 		f.controller, f.admin = &url.URL{Scheme: "http", Host: addrs[0]}, &url.URL{Scheme: "http", Host: addrs[1]}
 	})}
 	logger, lines := testkit.Logger(t, "controller: ")
 	c := exec.Command("uv", "run", "--quiet", "python", "../tests/rig.py")
 	c.Dir = "../gw"
 	c.Env = append(os.Environ(),
-		"RIG_DATA="+t.TempDir(), "RIG_CONTROL="+r.control, "RIG_APP="+r.echo.url.Host,
+		"RIG_DATA="+r.data, "RIG_CONTROL="+r.control, "RIG_APP="+r.echo.url.Host,
 		"RIG_PORTS="+strings.Join(ports, ","),
 		"RIG_RELAY="+r.quic, "RIG_RELAY_KEY="+relayKey,
 		"RIG_CAA="+goodCAA,
@@ -254,6 +255,11 @@ func TestBothHalves(t *testing.T) {
 		form := resp.Request.URL.Query()
 		form.Set("username", "rig")
 		form.Set("password", password)
+		code, err := os.ReadFile(filepath.Join(r.data, "code"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		form.Set("code", string(code))
 		req, _ := http.NewRequest("POST", "https://home.example.com/domain-sign-in", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", "https://home.example.com")

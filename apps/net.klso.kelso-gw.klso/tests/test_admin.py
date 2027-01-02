@@ -1034,7 +1034,7 @@ def test_migrating_keeps_each_apps_auth_and_drops_its_routes(tmp_path):
 
   db.migrate(path)
 
-  store = db.Store(path)
+  store = db.Store(path, "test-totp-key")
   store.put_domain("example.com", "")
   # Routes start over at 0021: kelso sends them again.
   assert not apps.RouteCache(store).loaded()
@@ -1453,7 +1453,7 @@ def test_route_access_upgrade_and_restart(tmp_path):
       (app,),
     )
   db.migrate(path)
-  store = db.Store(path)
+  store = db.Store(path, "test-totp-key")
   store.put_domain("example.com", "")
   kiosk = "kiosk-mealie.example.com"
   original = db.Access(paused=True)
@@ -1583,6 +1583,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
   )
   off = check_page(admin, "/admin/status")
   assert re.search(r"<div>\s*Off\s*</div>", off.text) and "1 route active" in off.text
+  assert "Internet is enabled but no grants provide access" not in off.text
   assert "Internet · Off" in check_page(admin, "/admin/apps").text
   assert fake_frontend.config["internet_off"]
   assert not any(h["internet"] for h in fake_frontend.config["hosts"])
@@ -1617,7 +1618,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
 def test_fresh_database_starts_with_internet_off(tmp_path):
   path = tmp_path / "fresh.db"
   db.migrate(path)
-  store = db.Store(path)
+  store = db.Store(path, "test-totp-key")
   try:
     assert store.settings.get("internet_off") == "1"
     assert not store.settings.get("local_off")
@@ -2420,12 +2421,15 @@ def test_status_switches_and_settings_network_ranges(gateway, admin, fake_fronte
   assert 'class="status-toggle"' in detail and 'role="switch"' in detail
   assert 'data-scope="lan"' in detail
 
+  warning = "Internet is enabled but no grants provide access"
+  assert warning not in status
   # Deactivating or deleting the sole Internet-granted account updates offered.
   assert (
     admin.post(f"/admin/domain-accounts/{uid}/active", data={"active": "0"}).status_code
     == 303
   )
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is False
+  assert warning in admin.get("/admin/status/now").text
   assert (
     "This account is deactivated."
     in check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
@@ -2435,6 +2439,7 @@ def test_status_switches_and_settings_network_ranges(gateway, admin, fake_fronte
     == 303
   )
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is True
+  assert warning not in admin.get("/admin/status/now").text
   assert admin.post(f"/admin/domain-accounts/{uid}/delete").status_code == 303
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is False
 

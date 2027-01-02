@@ -100,7 +100,7 @@ box means the end-to-end result still needs confirmation.
   from outside the LAN. For direct connections, Bouncer and Cloudflare
   Tunnel, check a signed-in visit, a private hostname and turning access
   back off. Document the observed limits, including where TLS ends,
-  visitor addresses, relay CAA requirements, password-only sign-in and
+  visitor addresses, relay CAA requirements, TOTP for internet sign-in and
   [direct access to app ports on the LAN](security.md#your-network-can-reach-your-apps-directly).
 - [ ] **Release instructions agree.** Compare the [README](../README.md),
   installer, public guides, shipped agent help and release notes. Check
@@ -152,9 +152,8 @@ Parked post-0.6 reminders, not committed specs.
   Kelso if someone needs one.
 
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
-  the internet" list: a second factor for domain accounts, limits on guessing
-  from many addresses, and a way
-  to learn that the frontend's Go image or modules need updating.
+  the internet" list: limits on guessing from many addresses
+  and a way to learn that the frontend's Go image or modules need updating.
 - **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.
 - **Kelso auth, the rest.** `headers` in a `session` result, and bundle

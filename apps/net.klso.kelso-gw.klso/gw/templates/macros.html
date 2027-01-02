@@ -58,12 +58,13 @@
 
 {#- The username and password form of the sign-in host. `app`, `ret` and `state`
   send the browser on to an app afterwards. -#}
-{% macro domain_sign_in_form(error="", app=none, ret="", state="") -%}
+{% macro domain_sign_in_form(internet, error="", app=none, ret="", state="") -%}
 {% if error %}{{ notice(error, kind="error") }}{% endif %}
 <form method="post" action="/domain-sign-in">
   {% if app %}<input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="return" value="{{ ret }}"><input type="hidden" name="state" value="{{ state }}">{% endif %}
   <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
   <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+  {% if internet %}<label>Authenticator code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="6 digits"></label>{% endif %}
   <button class="default">Sign in</button>
 </form>
 {%- endmacro %}

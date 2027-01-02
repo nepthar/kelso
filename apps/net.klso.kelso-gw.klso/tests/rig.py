@@ -18,6 +18,7 @@ import db  # noqa: E402
 import dns.message  # noqa: E402
 import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
+import pyotp  # noqa: E402
 import server  # noqa: E402
 import uvloop  # noqa: E402
 from policy import Grant, Level  # noqa: E402
@@ -33,6 +34,7 @@ cfg = server.Config(
   data_dir=Path(rig["RIG_DATA"]),
   api_token=rig["RIG_API_TOKEN"],
   admin_password=rig["RIG_PASSWORD"],
+  totp_key="test-totp-key",
   link_key=rig["RIG_LINK_KEY"],
 )
 # It prints an empty table for every migration.
@@ -83,6 +85,9 @@ for name, auth, internet, sign_in in (
     level = Level.API if auth else Level.PASS
     gw.policy.create(Grant(app, f"{name}.example.com", None, scope, level))
 rig_account = gw.store.add_domain_account("rig", "Rig")
+otp = pyotp.TOTP(pyotp.random_base32())
+gw.store.set_totp(rig_account, otp.secret, 0)
+(cfg.data_dir / "code").write_text(otp.now())
 asyncio.run(gw.store.set_password(rig_account, rig["RIG_PASSWORD"]))
 gw.policy.create(
   Grant("net.klso.gated", "gated.example.com", rig_account, db.Scope.ANY, Level.PASS)

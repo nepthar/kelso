@@ -21,6 +21,7 @@ api_token      = { secret = true, default = "auto", desc = "Used by kelso to man
 # host.docker.internal:N. Empty, the app uses the socket.
 sign_in_api_address = { default = "", desc = "host:port of kelsod's sign-in API, instead of its socket" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
+totp_key      = { secret = true, default = "auto", desc = "Encrypts authenticator keys in gateway.db" }
 link_key      = { secret = true, default = "auto", desc = "Lets the gateway's two units trust each other" }
 
 [volumes]
@@ -65,6 +66,7 @@ GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_SIGN_IN_DOMAIN      = "${sign_in_domain}"
 GW_EXTRA_LAN_SUBNETS   = "${extra_lan_subnets}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
+GW_TOTP_KEY            = "${totp_key}"
 GW_LINK_KEY            = "${link_key}"
 GW_ID                  = "${klso.kelso_id}"
 GW_KELSO_SOURCE        = "${klso.source}"
