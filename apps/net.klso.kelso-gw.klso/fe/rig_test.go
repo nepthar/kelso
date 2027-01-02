@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -255,18 +256,31 @@ func TestBothHalves(t *testing.T) {
 		form := resp.Request.URL.Query()
 		form.Set("username", "rig")
 		form.Set("password", password)
+		submit := func(form url.Values) *http.Response {
+			req, _ := http.NewRequest("POST", "https://home.example.com/domain-sign-in", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Origin", "https://home.example.com")
+			resp, err := browser.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp
+		}
+		resp = submit(form)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := regexp.MustCompile(`name="challenge" value="([^"]+)"`).FindSubmatch(body)
+		if match == nil {
+			t.Fatal("missing authenticator challenge")
+		}
 		code, err := os.ReadFile(filepath.Join(r.data, "code"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		form.Set("code", string(code))
-		req, _ := http.NewRequest("POST", "https://home.example.com/domain-sign-in", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Origin", "https://home.example.com")
-		resp, err = browser.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		resp = submit(url.Values{"challenge": {string(match[1])}, "code": {string(code)}})
 		resp.Body.Close()
 		return resp
 	}

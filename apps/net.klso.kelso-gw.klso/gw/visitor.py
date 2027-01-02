@@ -3,6 +3,7 @@ import hmac
 import logging
 import math
 import secrets
+import sqlite3
 import time
 from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
@@ -40,6 +41,8 @@ log = logging.getLogger("kelso.gw")
 NOT_SERVED = Deny(403, "Access denied.")
 # How long an app may take to sign a visitor in.
 SIGN_IN_SECONDS = 5
+CHALLENGE_SECONDS = 300
+MAX_CHALLENGES = 64
 BAD_REQUEST = Deny(400, "Invalid address.")
 
 DOMAIN_SIGN_IN = "Signing in with a domain account"
@@ -55,6 +58,18 @@ SAVED = {
   "password": "Password changed. Your other browsers were signed out.",
   "new-password": "Password saved. Sign in with it.",
 }
+
+
+class SignInExpired(Exception):
+  pass
+
+
+class PendingSignIn(NamedTuple):
+  expires: float
+  account: sqlite3.Row
+  app: str
+  ret: str
+  state: str
 
 
 class AppLink(NamedTuple):
@@ -125,6 +140,7 @@ def build_visitor(gw) -> FastAPI:
 
   setup_tokens = Fernet(Fernet.generate_key())
   codes: dict[str, dict] = {}
+  challenges: dict[str, PendingSignIn] = {}
 
   visitor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
   visitor.mount("/.kelso/static", StaticFiles(directory=STATIC), name="static")
@@ -436,7 +452,6 @@ def build_visitor(gw) -> FastAPI:
       request,
       "sign_in.html",
       status,
-      internet=not web.from_lan(request),
       app=app,
       host=host,
       ret=ret,
@@ -601,7 +616,6 @@ def build_visitor(gw) -> FastAPI:
       request,
       "home.html",
       status,
-      internet=not web.from_lan(request),
       domain=store.sign_in_domain,
       welcome=store.settings["welcome"],
       error=error,
@@ -639,9 +653,15 @@ def build_visitor(gw) -> FastAPI:
     session = _visitor_session(request)
     if not session:
       return RedirectResponse("/", status_code=303)
-    if web.from_lan(request) and "authenticator" in request.query_params:
+    if "authenticator" in request.query_params and _can_set_totp(request, session):
       return _own_settings(request, session, secret=pyotp.random_base32())
     return _own_page(request, session, settings=True)
+
+  def _can_set_totp(request, session):
+    return (
+      web.from_lan(request)
+      or not store.domain_account(session["domain_account_id"])["enrolled"]
+    )
 
   def _own_settings(request, session, error="", status=200, secret=None):
     if not secret:
@@ -665,6 +685,7 @@ def build_visitor(gw) -> FastAPI:
     request: Request,
     username: str = Form(""),
     password: str = Form(""),
+    challenge: str = Form(""),
     code: str = Form(""),
     app: str = Form(""),
     ret: str = Form("", alias="return"),
@@ -672,6 +693,17 @@ def build_visitor(gw) -> FastAPI:
   ):
     if refusal := _not_our_form(request):
       return refusal
+
+    def expired():
+      challenges.pop(challenge, None)
+      return app_web.message(request, "Sign-in expired. Sign in again.", 401)
+
+    pending = challenges.get(challenge)
+    if challenge:
+      if not pending or pending.expires <= time.monotonic():
+        return expired()
+      app, ret, state = pending.app, pending.ret, pending.state
+      username = pending.account["username"]
     found = routes.loaded().get(app) if app else None
     host = found and _return_host(request, found, ret)
     if app and not host:
@@ -681,7 +713,19 @@ def build_visitor(gw) -> FastAPI:
     locks = [(found.id, found.name)] if found else []
     locks.append((SIGN_IN, DOMAIN_SIGN_IN))
 
+    def ask_code(error="", status=200):
+      return app_web.page(
+        request,
+        "authenticator.html",
+        status,
+        challenge=challenge,
+        error=error,
+        username=name,
+      )
+
     def again(error, status):
+      if challenge:
+        return ask_code(error, status)
       if found:
         return _app_sign_in_page(request, found, ret, state, status, error)
       return _home(request, error, status)
@@ -690,14 +734,20 @@ def build_visitor(gw) -> FastAPI:
     name = username.strip().lower().removesuffix("@" + store.sign_in_domain)
     source = request.headers.get(frontend.SOURCE_HEADER)
     attempt = "domain sign-in %s address=%s domain_account=%s source=%s"
-    internet = not web.from_lan(request)
+
+    verified_name = name if pending else None
 
     async def verify():
-      if internet and not store.enrolled(name):
+      if not pending:
+        return await store.check_domain_account(name, password)
+      if pending.expires <= time.monotonic() or challenge not in challenges:
+        raise SignInExpired
+      account = store.unchanged_domain_account(pending.account)
+      if not account:
+        raise SignInExpired
+      if not store.accept_code(account, code.strip()):
         return None
-      account = await store.check_domain_account(name, password)
-      if internet and account and not store.accept_code(account, code.strip()):
-        return None
+      del challenges[challenge]
       return account
 
     started = time.monotonic()
@@ -708,25 +758,49 @@ def build_visitor(gw) -> FastAPI:
         verify,
         before=lambda: _guard(request, *locks),
       )
+    except SignInExpired:
+      return expired()
     except LockedDown as e:
       return _locked_down(request, e.name, e.left)
     if wait:
-      log.info(attempt, "refused", address, "-", source or "-")
+      log.info(attempt, "refused", address, verified_name or "-", source or "-")
       gw.metrics.attempt(
-        "domain_account", "refused", address, app or None, source=source
+        "domain_account", "refused", address, app or None, verified_name, source=source
       )
       _throttled(DOMAIN_SIGN_IN)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
     await web.steady(started)
     # The account can be reset or deactivated during that wait too.
-    if not domain_account or not store.unchanged_domain_account(domain_account):
-      log.info(attempt, "wrong", address, "-", source or "-")
-      gw.metrics.attempt("domain_account", "wrong", address, app or None, source=source)
-      error = "Wrong username or password."
-      if internet:
-        who = name if 0 < len(name) <= 32 else "This user"
-        error = f"{who} does not have access to this page. Check your username, password and authenticator code."
+    if pending and not store.unchanged_domain_account(pending.account):
+      return expired()
+    if not domain_account or (
+      not pending and not store.unchanged_domain_account(domain_account)
+    ):
+      log.info(attempt, "wrong", address, verified_name or "-", source or "-")
+      gw.metrics.attempt(
+        "domain_account", "wrong", address, app or None, verified_name, source=source
+      )
+      error = (
+        "Wrong or expired authenticator code."
+        if challenge
+        else "Wrong username or password."
+      )
       return _guess(again(error, 401))
+    if (
+      not challenge and not web.from_lan(request) and domain_account["totp"] is not None
+    ):
+      now = time.monotonic()
+      for key in [k for k, entry in challenges.items() if entry.expires <= now]:
+        del challenges[key]
+      if len(challenges) >= MAX_CHALLENGES:
+        del challenges[next(iter(challenges))]
+      if not found:
+        ret = state = ""
+      challenge = secrets.token_urlsafe(24)
+      challenges[challenge] = PendingSignIn(
+        now + CHALLENGE_SECONDS, domain_account, app, ret, state
+      )
+      return ask_code()
     log.info(attempt, "ok", address, name, source or "-")
     gw.metrics.attempt(
       "domain_account", "ok", address, app or None, name, source=source
@@ -764,6 +838,12 @@ def build_visitor(gw) -> FastAPI:
     store.set_profile(session["domain_account_id"], name, email)
     return RedirectResponse("/settings?saved=profile", status_code=303)
 
+  def _replacement_refusal(request, session):
+    if not _can_set_totp(request, session):
+      return _own_settings(
+        request, session, "Replace your authenticator on the local network.", 403
+      )
+
   async def _current_password(request, session, current, secret=None):
     name = session["username"]
     try:
@@ -775,12 +855,14 @@ def build_visitor(gw) -> FastAPI:
       )
     except LockedDown as e:
       return _locked_down(request, e.name, e.left)
+    if not _visitor_session(request):
+      return RedirectResponse("/", status_code=303)
+    if secret and (refusal := _replacement_refusal(request, session)):
+      return refusal
     if wait:
       _throttled(DOMAIN_SIGN_IN)
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _own_settings(request, session, error, 429, secret)
-    if not _visitor_session(request):
-      return RedirectResponse("/", status_code=303)
     if not right:
       return _guess(
         _own_settings(request, session, "Wrong current password.", 401, secret)
@@ -796,10 +878,8 @@ def build_visitor(gw) -> FastAPI:
     session, refusal = _own_session(request)
     if refusal:
       return refusal
-    if not web.from_lan(request):
-      return _own_settings(
-        request, session, "Set up your authenticator on the local network.", 403
-      )
+    if refusal := _replacement_refusal(request, session):
+      return refusal
     try:
       data = setup_tokens.decrypt(token.encode(), ttl=600).decode()
     except InvalidToken:

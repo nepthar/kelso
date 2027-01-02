@@ -350,7 +350,7 @@ forwarded port were not checked.
 | Plain `http://` | redirected to HTTPS by the relay | passed through unless Always Use HTTPS is on |
 | CAA in public DNS | the gateway's record, naming its ACME account | Cloudflare's own set, which replaces it while Universal SSL is on |
 
-- **Sign-in from the internet needs a code.** A domain account signed in
+- **An enrolled account needs a code over the internet.** We signed in
   with its password and a TOTP code on both paths. A session that already
   exists carries over from one way in to the other without asking again.
 - **Turning access off takes seconds.** With Internet off, outside visitors
@@ -498,7 +498,7 @@ Settings and Manual under **Advanced**.
   person can choose their own password. A link works once, for 24 hours,
   and a newer one ends it. **Reset password and 2FA** signs the account out
   everywhere and removes both the password and the authenticator. The owner
-  needs to set up an authenticator locally again for internet sign-in.
+  can sign in with the new password and set up an authenticator again.
   A link does not work while its account is deactivated, and never activates it.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, sources, and the ACME account the
@@ -584,15 +584,17 @@ to sign in and return to the requested hostname. A sign-in ends after
 14 days without a visit. Moving between Local and Internet keeps the
 session. Each app's grants still apply on the network you are using.
 
-Locally, sign in with your username and password. For internet sign-in,
-open **Settings → Internet sign-in → Set up authenticator** while local.
-Scan the QR code with a TOTP app or enter the setup key. Confirm with your
-current password and a six-digit code. If you lose your phone, sign in
-locally and choose **Replace authenticator**.
+Enter your username and password. If you have an authenticator and are
+signing in over the internet, the next screen asks for a six-digit code.
+Each code works once. Local sign-in always takes just your password.
 
-Over the internet, enter your username, password and a fresh code on the
-same screen. Each code works once. Accounts without an authenticator can
-only start a session locally.
+To add an authenticator from either network, open **Settings → Internet
+sign-in → Set up authenticator**. Scan the QR code with a TOTP app or enter
+the setup key. Confirm with your current password and a code from the app.
+
+To replace an authenticator, sign in locally and choose **Replace
+authenticator**. If you lose your phone and cannot connect locally, ask
+the operator to reset your password and 2FA.
 
 The sign-in host's front page shows:
 
@@ -616,7 +618,8 @@ Signing out there signs that browser out of every app on the domain.
 
 **Per-address limits**, fixed in the code, slow one noisy client (an IPv6
 address counts by its `/64`), each minute: 5 wrong
-domain account passwords or dead password links, 5 wrong admin passwords, and 20
+domain account passwords, authenticator codes or dead password links,
+5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are

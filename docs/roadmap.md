@@ -100,7 +100,7 @@ box means the end-to-end result still needs confirmation.
   from outside the LAN. For direct connections, Bouncer and Cloudflare
   Tunnel, check a signed-in visit, a private hostname and turning access
   back off. Document the observed limits, including where TLS ends,
-  visitor addresses, relay CAA requirements, TOTP for internet sign-in and
+  visitor addresses, relay CAA requirements, optional TOTP for internet sign-in and
   [direct access to app ports on the LAN](security.md#your-network-can-reach-your-apps-directly).
 
   Passed 2027-01-02 for Bouncer and Cloudflare Tunnel on a disposable
