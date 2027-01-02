@@ -37,6 +37,26 @@ has its own login, visitors can still use it.
    use **Apps** to link a person to an existing app account.
    Open the app in a browser and confirm that it shows the expected person.
 
+## Open to read, signed in to post
+
+The bundle can't say who gets in. The operator grants that on the gateway.
+With kind `header`, write the app to serve a request without a verified
+name as a reader and one with a verified name as someone who may post.
+Tell the operator that is the split you want. They keep the route open to
+Anyone and link each person who posts to an app account.
+
+## Seeing a name in the local preview
+
+A workstation preview has no gateway, so no header arrives, and Kelso has
+no mode that signs you in. `kelso sign-in test` shows the headers and
+hides the secret. Do not read the secret to send them yourself.
+
+Give the app a setting of its own instead, such as
+`dev_user = { default = "" }` in `[config]`, and have it use that name
+when set. Run `kelso config <app> dev_user=alice` and restart. Deploy
+copies no settings, so it stays empty on the host. Mention the setting
+in the handoff note.
+
 ## When a phone or TV signs in to the app
 
 The app vouches for the client. Keep its path lists and token check in

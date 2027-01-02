@@ -32,6 +32,8 @@ a memory limit suitable for the host, such as `mem_limit = "256m"`.
 
 Keep code in the read-only `app` volume. Keep the database and anything
 the person would miss in `data`. Use `temp` for things you can recreate.
+Kelso provides no database service. Use a file under `data`, or add a
+database as a second `[run.<unit>]` container with its own `data` volume.
 Keep tool output, virtual environments and secrets out of the source folder.
 Pin image versions. If the app needs packages, lock their versions and make
 sure it can start with an empty cache. See `kelso agent-help restricted`
@@ -52,8 +54,9 @@ kelso start --dev ./ --wait
 kelso status com.example.notes
 ```
 
-Kelso skips development apps in every backup. Keep your edits in version
-control and use disposable test data.
+This local run is the preview. A host has no staging copy of an app, so
+finish here before you deploy. Kelso skips development apps in every
+backup. Keep your edits in version control and use disposable test data.
 
 Fix problems reported by `check`. Warnings are guesses worth reviewing.
 Open the printed local URL and save a sample entry. Edit the app and show
@@ -181,6 +184,10 @@ then `kelso start com.example.notes --wait`. This brings the app and its
 backed-up data back together. Entries made after that time disappear from
 the restored app. Check the link again. The workstation still holds your
 edits, so fix them before deploying again.
+
+To take the app down, the operator runs `kelso stop com.example.notes` on
+the host. `kelso rm com.example.notes` then unloads it and keeps its data
+and settings. Ask before adding `--reset` or `--purge`, which delete them.
 
 ## When deploy stops partway
 

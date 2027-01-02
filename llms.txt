@@ -1,199 +1,42 @@
 # Kelso
 
-> Kelso runs apps on a computer someone owns. An app is a folder: a
-> `manifest.toml` that says what the app needs, plus the files it ships, run
-> on a stock Docker image. This page is for an agent asked to build an app
-> for a Kelso host that already exists.
+> Kelso runs apps on a computer someone owns. An app is a folder holding a
+> `manifest.toml` and the files it ships, run on a stock Docker image. To
+> build an app for a host that already exists, install the `kelso` tool on
+> the computer where you write the code. It checks the manifest, previews
+> the app (`kelso start --dev`) and publishes it (`kelso deploy`). You can
+> write an app without the tool, but it is harder. Once installed,
+> `kelso agent-help` prints these same guides for the installed version.
 
-Two people matter. The *author* writes the app on a workstation, usually
-with you. The *operator* runs the host and publishes the app. They may be
-the same person. Ask which applies before you assume you have access to
-the host.
+Every link is under
+`https://raw.githubusercontent.com/nepthar/kelso/main/`.
 
-## First: install the `kelso` tool on the workstation
+| If you're here for | Read | Section |
+| --- | --- | --- |
+| Where the `kelso` command runs, and installing it | [kelso/agent_help/workstation.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md) | Install the tool |
+| Rules for driving `kelso` as an agent: exit codes, flags, secrets | [kelso/agent_help/index.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/index.md) | Rules that hold for every command |
+| What an app is, with a complete one to copy | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Start with a working form |
+| The example app's files | [manifest.toml](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/manifest.toml), [app/server.py](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/app/server.py) | |
+| Every manifest key: images, start command, ports, settings | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[app]`, `[run.<unit>]`, `[config]` and `[adv_config]` |
+| Previewing locally before anything is published | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Preview and edit on the workstation |
+| How code gets to the host | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | Hand the app to the operator; Deploy from the workstation |
+| What the operator must set up before a first deploy | [kelso/agent_help/workstation.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md) | Operator only, before the first deployment |
+| How the app learns who is using it | [kelso/agent_help/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md) | When the app needs a name |
+| A complete app that reads the sign-in header | [demo-apps/net.klso.demo-login-header.klso.md](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-login-header.klso.md) | |
+| Reading open to all, posting for signed-in people | [kelso/agent_help/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md) | Open to read, signed in to post |
+| Faking a signed-in user in the local preview | [kelso/agent_help/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md) | Seeing a name in the local preview |
+| Who can reach an app, on the local network and the internet | [docs/sign-in.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/sign-in.md) | The LAN and the internet |
+| Where data lives and what survives a redeploy | [docs/volumes.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/volumes.md) | The kinds |
+| How the app gets its address and name | [docs/manifest.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md) | `[run.<unit>.routes.<name>]`; `subdomain` under App options |
+| Status, logs and other everyday commands | [kelso/agent_help/index.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/index.md) | Finding your way; Over ssh |
+| Redeploying, going back and removing an app | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | The next change |
+| Deploy stopped partway | [kelso/agent_help/write-app.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md) | When deploy stops partway |
+| An app that is not running or whose link fails | [kelso/agent_help/troubleshoot.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/troubleshoot.md) | |
+| Letting an app reach a site on the internet | [kelso/agent_help/restricted.md](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/restricted.md) | |
+| Wrapping an existing upstream app | [docs/case_study.md](https://raw.githubusercontent.com/nepthar/kelso/main/docs/case_study.md) | |
+| Small examples of one feature each | [demo-apps/README.md](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/README.md) | What they show |
 
-Develop on the computer where the code is written, not over SSH on the host.
-The `kelso` tool checks a manifest, previews the app in Docker
-(`kelso start --dev`) and sends it to the host (`kelso deploy`). It also
-carries these guides for its own version: `kelso agent-help`.
-
-Run `kelso --version`. If it is missing, ask the person before installing.
-It needs Git, uv and Docker with Compose and Buildx.
-
-```bash
-uv tool install "git+https://github.com/nepthar/kelso@latest"
-kelso agent-help workstation
-kelso agent-help write-app
-```
-
-- [Set up a workstation](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md): prerequisites, install, `kelso system init` (the person runs it and keeps the recovery phrase), `dev_mode`
-- [Rules for every command](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/index.md): exit codes, `--yes`, never `--human-yes` on your own, never handle secrets
-
-You can write an app without the tool, since a bundle is only text files.
-It is harder. Nothing checks the manifest, you cannot preview it, and the
-operator finds your mistakes at deploy time. Follow the manifest reference
-closely and hand the folder to the operator.
-
-## What an app is
-
-A bundle folder named `<app id>.klso`, such as `com.example.notes.klso`. The
-folder name sets the app id. This is a complete app, the
-[Comments demo](https://github.com/nepthar/kelso/tree/main/demo-apps/net.klso.demo-comments.klso):
-a Python server on a stock image that keeps a SQLite file.
-
-```toml
-# com.example.notes.klso/manifest.toml
-[app]
-version      = "0.1.0"
-display_name = "Notes"
-description  = "A shared notebook"
-network_mode = "restrict"   # the app reaches nothing outside itself
-
-[volumes]
-app  = { kind = "app" }     # the ./app folder of the bundle, read-only
-data = { kind = "data" }    # kept and backed up
-
-[run.main]
-image       = "python:3.13-alpine"
-cmd         = ["python", "/app/server.py"]
-volumes     = { app = "/app", data = "/data" }
-healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
-
-[run.main.routes]
-main = { port = "8080" }    # the port the app listens on, on 0.0.0.0
-```
-
-Any runtime with a Docker image works. The app picks its own port and names
-it in the route. Copy the demo instead of starting from nothing.
-
-- [Writing an app](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md): the whole path, from copying the demo to a second deploy. Read this one in full.
-- [The demo's server](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-comments.klso/app/server.py): 55 lines to adapt
-- [Manifest reference](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md): every key. Sections `[app]`, `[run.<unit>]`, `[volumes]`, `[config] and [adv_config]`, `[run.<unit>.routes.<name>]`
-- [Demo apps](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/README.md): one feature per file
-- [Case study](https://raw.githubusercontent.com/nepthar/kelso/main/docs/case_study.md): wrapping an existing upstream app instead of writing one
-
-## Preview here, then publish
-
-The preview is `kelso start --dev ./ --wait` on the workstation. It prints a
-local URL and runs the folder you are editing. Its data is local and never
-backed up. Kelso has no staging copy on the host: the workstation preview is
-"work on it here first".
-
-- [Preview and edit on the workstation](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md): section of that name, with a table of which edits need a restart or a reload
-
-## How code gets to the host
-
-`kelso deploy ./ <host>`, run from the bundle folder on a workstation that
-has SSH access to the host. It copies the manifest and the `app` volume
-files with rsync, then starts the app or backs it up and updates it. There
-is no git push and nothing to build or upload by hand.
-
-If the author has no access to the host, stop at the handoff: give the
-operator the folder and a short note. Do not ask for SSH keys.
-
-- [Hand the app to the operator](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md): sections "Hand the app to the operator", "Deploy from the workstation" and "When deploy stops partway"
-- [Operator checks before a first deploy](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/workstation.md): section "Operator only, before the first deployment"
-
-## Where data lives
-
-Declare a volume and mount it. Kelso decides where it sits on the host.
-
-- `data`: state the app must not lose, such as a SQLite file. It survives
-  redeploys and is in every backup.
-- `temp`: caches. Kelso may clear it.
-- `app`: the bundle's own files, read-only. A deploy replaces them.
-
-Kelso provides no database or key-value service. Use a file under `data`,
-or add a database as a second `[run.<unit>]` container.
-
-- [Volumes](https://raw.githubusercontent.com/nepthar/kelso/main/docs/volumes.md): the kinds and which are backed up
-
-## Address and name
-
-A route gets a hostname only if the host has a gateway (kelso-gw) and a
-domain. The `main` route is published at `<subdomain>.<domain>`. The
-subdomain defaults to the last part of the app id, so `com.example.notes`
-becomes `notes.example.com`. The operator picks the gateway and can change
-the subdomain. Read the real address from `kelso status <app>` on the host.
-Without a gateway the app answers on a host port.
-
-- [Routes](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md): section `[run.<unit>.routes.<name>]`; `subdomain` is under "App options"
-
-## Who is using the app
-
-By default the app is told nothing. A route that is not `admin = true`
-starts open to everyone on the local network, with no sign-in.
-
-To learn a name, declare header sign-in. The gateway then sends the account
-name in a header you choose, with a shared secret the app must check,
-because the app's own port is reachable without the gateway.
-
-```toml
-[adv_config]
-proxy_secret = { secret = true, default = "auto" }
-
-[run.main.env]
-PROXY_SECRET = "${proxy_secret}"
-
-[sign_in.main]
-kind        = "header"
-user_header = "Remote-User"
-headers     = { X-Proxy-Secret = "${proxy_secret}" }
-```
-
-Reading open to all and posting for signed-in people works like this: the
-app serves a request without a verified name as a reader and one with a
-verified name as a poster. The bundle cannot say who gets in. The operator
-grants that in kelso-gw and links each person to an account name. Tell the
-operator which split you want.
-
-- [Fit an app to a gateway's sign-in](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/sign-in.md): section "When the app needs a name" and "Things that trip you"
-- [Header demo](https://raw.githubusercontent.com/nepthar/kelso/main/demo-apps/net.klso.demo-login-header.klso.md): a complete app that checks the header and the secret
-- [`[sign_in.<route>]`](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md): section of that name, every key
-- [How a request gets in](https://raw.githubusercontent.com/nepthar/kelso/main/docs/sign-in.md): sections "The LAN and the internet" and "How a request gets in", for what the operator can grant
-
-### Faking a user locally
-
-Kelso has no development mode that signs you in. A local preview has no
-gateway, so no header arrives. `kelso sign-in test <app> <account>` prints
-the headers a gateway would send, with the secret hidden, and sends nothing.
-You must not read the secret yourself.
-
-To see "posted by X" in the preview, give the app a setting of its own, for
-example `dev_user = { default = "" }` in `[config]`, that it treats as the
-signed-in name when set. Set it on the workstation with
-`kelso config <app> dev_user=alice`. Deploy does not copy settings, so it
-stays empty on the host. Say so in the handoff note.
-
-## Operating commands
-
-Run these on the workstation for the preview. On the host they are the
-operator's, or yours over `ssh <host> '<command>'` if the operator allows.
-
-```bash
-kelso check ./                 # check a bundle without loading it
-kelso status <app> --all       # state, routes, volumes, access, config
-kelso logs <app> --tail 50
-kelso restart <app>            # pick up code read at startup, or config
-kelso reload <app>             # pick up a manifest edit
-kelso deploy ./ <host>         # publish, and publish again after a change
-kelso backup list <app>        # on the host
-kelso restore <app> <backup>   # on the host: go back, app and data together
-kelso stop <app>
-kelso rm <app>                 # unload a stopped app; data stays
-```
-
-Going back is a restore of the backup that the update took. It also
-returns the data to that time, so ask the operator first. Ask before
-`rm --reset`, `rm --purge`, `restore`, or skipping a backup.
-
-- [The next change, and going back](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/write-app.md): section "The next change"
-- [Finding your way](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/index.md): the query commands, and running them over SSH
-- [When an app is not running](https://raw.githubusercontent.com/nepthar/kelso/main/kelso/agent_help/troubleshoot.md)
-
-## Optional
-
-- [README](https://raw.githubusercontent.com/nepthar/kelso/main/README.md): what Kelso is for
-- [Security](https://raw.githubusercontent.com/nepthar/kelso/main/docs/security.md): what Kelso protects and what it leaves to the app
-- [Network modes and connections](https://raw.githubusercontent.com/nepthar/kelso/main/docs/manifest.md): sections "Network modes" and `[connections.<name>]`, for an app that must reach a site
-- [kelso-gw](https://raw.githubusercontent.com/nepthar/kelso/main/apps/net.klso.kelso-gw.klso/README.md): the gateway, for operators
+If none of this matches, read
+[AGENTS.md](https://raw.githubusercontent.com/nepthar/kelso/main/AGENTS.md)
+and
+[README.md](https://raw.githubusercontent.com/nepthar/kelso/main/README.md).

@@ -26,6 +26,12 @@ kelso --version
 kelso agent-help
 ```
 
+Ask the workstation's owner before installing anything. An app can be
+written without the tool, since a bundle is a folder of text files, but it
+is harder. Nothing checks the manifest or previews the app, so the operator
+finds mistakes at deploy. Follow `docs/manifest.md` closely and hand over
+the folder.
+
 ## Prepare the local preview
 
 Run `kelso root`. Reuse the existing workstation root. If Kelso reports it
